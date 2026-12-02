@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Button, Spacer, Text, Tooltip } from '../lib/craft'
   import type { CodeLanguage } from '../lib/bindings'
 
   // Read-only code view: monospace text with line numbers. No editor (Monaco) yet, to keep the
@@ -30,11 +31,15 @@
 
 <figure class="code-view" class:compact>
   <figcaption>
-    <span class="lang">{languageLabel ?? LANGUAGE_LABELS[language]}</span>
-    {#if label}<span class="label">{label}</span>{/if}
-    <span class="spacer"></span>
-    <span class="muted">{lines.length} {lines.length === 1 ? 'line' : 'lines'}</span>
-    <button class="copy" onclick={copy} title="Copy to clipboard">{copied ? 'Copied' : 'Copy'}</button>
+    <span class="lang"><Text role="caption" tone="accent">{languageLabel ?? LANGUAGE_LABELS[language]}</Text></span>
+    {#if label}
+      <span class="label"><Text role="caption" truncate>{label}</Text></span>
+    {/if}
+    <Spacer />
+    <Text role="caption" shade="muted">{lines.length} {lines.length === 1 ? 'line' : 'lines'}</Text>
+    <Tooltip text="Copy to clipboard">
+      <Button size="sm" onclick={copy}>{copied ? 'Copied' : 'Copy'}</Button>
+    </Tooltip>
   </figcaption>
   <pre style:--gutter={gutter}><code>{#each lines as line, i (i)}<span class="line">{line}</span>{/each}</code></pre>
 </figure>
@@ -45,59 +50,45 @@
     flex-direction: column;
     min-height: 0;
     margin: 0;
-    border: 1px solid var(--color-border);
-    border-radius: 2px;
-    background: var(--color-code-bg);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-sm);
+    background-color: var(--dc-surface-sunken);
   }
 
   figcaption {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 3px 6px 3px 8px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-chrome);
-    font-size: 11px;
+    gap: var(--dc-space-gap-item);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-control) var(--dc-space-gap-tight) var(--dc-space-pad-regular);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background-color: var(--dc-surface-chrome);
   }
 
   .lang {
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--color-brand);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .label {
+    min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  .copy {
-    padding: 1px 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 2px;
-    background: var(--color-pane);
-    font-size: 11px;
-    cursor: pointer;
   }
 
   pre {
     flex: 1;
     min-height: 0;
     margin: 0;
-    padding: 6px 0;
+    padding: var(--dc-space-pad-control) 0;
     overflow: auto;
     counter-reset: line;
-    line-height: 1.5;
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
     tab-size: 4;
   }
 
   .compact pre {
-    max-height: 320px;
+    --dc-const-code-compact-h: 320px; /* const: altura máxima do bloco de código compacto */
+    max-height: var(--dc-const-code-compact-h);
   }
 
   code {
@@ -108,7 +99,7 @@
 
   .line {
     display: block;
-    padding-right: 12px;
+    padding-right: var(--dc-space-pad-segment);
     white-space: pre;
   }
 
@@ -118,11 +109,11 @@
     display: inline-block;
     box-sizing: content-box;
     width: var(--gutter);
-    margin-right: 12px;
-    padding: 0 6px 0 4px;
-    border-right: 1px solid var(--color-border);
+    margin-right: var(--dc-space-pad-segment);
+    padding: 0 var(--dc-space-pad-control) 0 var(--dc-space-pad-chip);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
     text-align: right;
-    color: var(--color-text-subtle);
+    color: var(--dc-text-faint);
     user-select: none;
     -webkit-user-select: none;
   }

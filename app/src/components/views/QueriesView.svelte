@@ -1,6 +1,6 @@
 <script lang="ts">
   import CodeView from '../CodeView.svelte'
-  import Icon, { type IconName } from '../Icon.svelte'
+  import { EmptyState, ListRow, SearchField, Text, Tooltip, type IconName } from '../../lib/craft'
   import type { ModelTreeDto } from '../../lib/bindings'
   import { QUERY_SECTIONS, queryItems, type QueryItem, type SelectedId } from '../../lib/model'
 
@@ -34,22 +34,25 @@
 
 <div class="queries-view">
   <nav class="query-list" aria-label="Queries and expressions">
-    <label class="search">
-      <Icon name="search" size={14} />
-      <input type="search" placeholder="Filter by name or text" bind:value={filter} aria-label="Filter queries" />
-    </label>
+    <div class="search-box">
+      <SearchField size="sm" placeholder="Filter by name or text" bind:value={filter} ariaLabel="Filter queries" />
+    </div>
     {#if items.length === 0}
-      <p class="empty-hint">{tree ? 'No M queries or DAX expressions.' : 'Open a file to see its queries.'}</p>
+      <EmptyState icon="queries" title={tree ? 'No M queries or DAX expressions.' : 'Open a file to see its queries.'} />
     {/if}
     {#each sections as { section, items: sectionItems } (section)}
       {@const shown = sectionItems.filter(visible)}
       {#if shown.length > 0}
-        <h3>{section} <span class="muted">[{shown.length}]</span></h3>
+        <h3 class="section-heading">
+          <Text role="body-strong">{section}</Text>
+          <Text role="label" shade="muted">[{shown.length}]</Text>
+        </h3>
         {#each shown as item (item.id)}
-          <button class:active={current?.id === item.id} onclick={() => onselect(item.id)} title={item.subtitle}>
-            <Icon name={ICONS[item.section]} size={14} />
-            <span>{item.name}</span>
-          </button>
+          <Tooltip text={item.subtitle} placement="right">
+            <ListRow selected={current?.id === item.id} icon={ICONS[item.section]} onclick={() => onselect(item.id)}>
+              {item.name}
+            </ListRow>
+          </Tooltip>
         {/each}
       {/if}
     {/each}
@@ -57,8 +60,8 @@
   <section class="query-body">
     {#if current}
       <header>
-        <h3>{current.name}</h3>
-        <span class="muted">{current.subtitle}</span>
+        <h3><Text role="heading">{current.name}</Text></h3>
+        <Text role="label" shade="muted">{current.subtitle}</Text>
       </header>
       <div class="code">
         {#key current.id}
@@ -66,79 +69,45 @@
         {/key}
       </div>
     {:else}
-      <p class="empty-hint">Nothing selected.</p>
+      <EmptyState icon="queries" title="Nothing selected." />
     {/if}
   </section>
 </div>
 
 <style>
   .queries-view {
+    --dc-const-queries-nav-w: 250px; /* const: largura da coluna de consultas e expressões */
     display: grid;
-    grid-template-columns: 250px minmax(0, 1fr);
+    grid-template-columns: var(--dc-const-queries-nav-w) minmax(0, 1fr);
     height: 100%;
-    background: var(--color-pane);
+    background: var(--dc-surface-panel);
   }
 
   .query-list {
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding-bottom: 12px;
-    border-right: 1px solid var(--color-border);
-    background: var(--color-chrome);
+    padding-bottom: var(--dc-space-gap-section);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-chrome);
     overflow: auto;
   }
 
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 10px 10px 4px;
-    padding: 3px 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 2px;
-    background: var(--color-pane);
-    color: var(--color-text-muted);
+  .query-list :global(.dc-tooltip-trigger) {
+    display: block;
+    width: 100%;
   }
 
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    outline: none;
-    background: transparent;
+  .search-box {
+    margin: var(--dc-space-pad-segment) var(--dc-space-pad-segment) var(--dc-space-pad-chip);
   }
 
-  h3 {
+  .section-heading {
     margin: 0;
-    padding: 10px 12px 4px;
-    font-size: 12px;
-  }
-
-  .query-list button {
+    padding: var(--dc-space-pad-segment) var(--dc-space-gap-section) var(--dc-space-pad-chip);
     display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 12px;
-    border: none;
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .query-list button span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .query-list button:hover {
-    background: var(--color-hover);
-  }
-
-  .query-list button.active {
-    background: var(--color-selected);
-    font-weight: 600;
+    align-items: baseline;
+    gap: var(--dc-space-gap-inline);
   }
 
   .query-body {
@@ -149,12 +118,12 @@
   }
 
   .query-body header {
-    padding: 4px 12px 8px;
+    padding: var(--dc-space-pad-chip) var(--dc-space-gap-section) var(--dc-space-pad-regular);
   }
 
   .query-body header h3 {
-    padding: 6px 0 2px;
-    font-size: 14px;
+    margin: 0;
+    padding: var(--dc-space-pad-control) 0 var(--dc-space-gap-tight);
   }
 
   .code {
@@ -162,6 +131,6 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
-    margin: 0 12px 12px;
+    margin: 0 var(--dc-space-gap-section) var(--dc-space-gap-section);
   }
 </style>

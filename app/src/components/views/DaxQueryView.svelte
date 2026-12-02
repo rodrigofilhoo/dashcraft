@@ -19,7 +19,19 @@
 </script>
 
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import {
+    Button,
+    EmptyState,
+    Icon,
+    IconButton,
+    Notice,
+    Select,
+    Spinner,
+    Tab,
+    TabStrip,
+    Text,
+    Tooltip,
+  } from '../../lib/craft'
   import * as backend from '../../lib/backend'
 
   // DAX query view: a query editor (line numbers, Ctrl/⌘ + / to comment), the command bar
@@ -46,6 +58,12 @@
   const tab = $derived(tabs.find((t) => t.id === active) ?? tabs[0])
   const lineCount = $derived((tab?.text.match(/\n/g)?.length ?? 0) + 1)
   const result = $derived(tab?.result?.tables[tab.resultIndex] ?? tab?.result?.tables[0] ?? null)
+  const resultOptions = $derived(
+    (tab?.result?.tables ?? []).map((_, i) => ({
+      value: String(i),
+      label: `Result ${i + 1} of ${tab?.result?.tables.length ?? 0}`,
+    })),
+  )
 
   function update(id: number, patch: Partial<DaxTab>) {
     tabs = tabs.map((t) => (t.id === id ? { ...t, ...patch } : t))
@@ -140,18 +158,25 @@
 <div class="dax-view">
   <div class="command-bar">
     {#if tab?.running}
-      <button class="run cancel" onclick={() => void cancel()} title="Cancel the running query">
-        <Icon name="stop" size={16} /> Cancel
-      </button>
+      <Tooltip text="Cancel the running query">
+        <Button variant="danger" size="sm" icon="stop" onclick={() => void cancel()}>Cancel</Button>
+      </Tooltip>
     {:else}
-      <button class="run" onclick={() => void run()} disabled={!tab || !backend.hasBackend} title="Run the query, or the selected lines (F5, Ctrl+Enter)">
-        <Icon name="play" size={16} /> Run
-      </button>
+      <Tooltip text="Run the query, or the selected lines (F5, Ctrl+Enter)">
+        <Button variant="primary" size="sm" icon="play" onclick={() => void run()} disabled={!tab || !backend.hasBackend}>
+          Run
+        </Button>
+      </Tooltip>
     {/if}
     <span class="hint">
-      {#if tab?.running}<span class="spinner" aria-hidden="true"></span> Running…
-      {:else if !hasData}No data loaded: Refresh first, or queries return empty / blank results.
-      {:else}Read-only: queries never change the model.{/if}
+      {#if tab?.running}
+        <Spinner size="sm" label="Running" />
+        <Text role="label" shade="muted">Running…</Text>
+      {:else if !hasData}
+        <Text role="label" shade="muted">No data loaded: Refresh first, or queries return empty / blank results.</Text>
+      {:else}
+        <Text role="label" shade="muted">Read-only: queries never change the model.</Text>
+      {/if}
     </span>
   </div>
 
@@ -160,9 +185,10 @@
       {#each Array.from({ length: lineCount }, (_, i) => i + 1) as n (n)}<div>{n}</div>{/each}
     </div>
     {#if tab}
+      <!-- design: allow(primitive/bypass, textarea com calha de números de linha e seleção direta) -->
       <textarea
         bind:this={editor}
-        class="editor"
+        class="editor dc-focus-ring"
         spellcheck="false"
         autocomplete="off"
         wrap="off"
@@ -177,36 +203,57 @@
 
   <section class="results" aria-label="Results">
     <header>
-      <strong>Results</strong>
+      <Text role="body-strong">Results</Text>
       {#if tab?.result && tab.result.tables.length > 1}
-        <select value={tab.resultIndex} onchange={(e) => update(tab.id, { resultIndex: Number((e.currentTarget as HTMLSelectElement).value) })} aria-label="Result table">
-          {#each tab.result.tables as _, i (i)}<option value={i}>Result {i + 1} of {tab.result.tables.length}</option>{/each}
-        </select>
+        {@const tabId = tab.id}
+        <Select
+          size="sm"
+          ariaLabel="Result table"
+          options={resultOptions}
+          value={String(tab.resultIndex)}
+          onchange={(v) => update(tabId, { resultIndex: Number(v) })}
+        />
       {/if}
       {#if result}
-        <span class="muted">
+        <Text role="label" shade="muted">
           {result.totalRows.toLocaleString()} row{result.totalRows === 1 ? '' : 's'}{result.truncated ? ` (first ${result.rows.length.toLocaleString()} shown)` : ''} · {tab?.result?.durationMs.toLocaleString()} ms
-        </span>
-        <button class="cmd" onclick={copyResult} title="Copy the result as tab-separated text"><Icon name="copy" size={14} /> {copied ? 'Copied' : 'Copy'}</button>
+        </Text>
+        <Tooltip text="Copy the result as tab-separated text">
+          <Button variant="secondary" size="sm" icon="copy" onclick={copyResult}>
+            {copied ? 'Copied' : 'Copy'}
+          </Button>
+        </Tooltip>
       {/if}
     </header>
     <div class="grid">
       {#if tab?.error}
-        <p class="error" role="alert"><Icon name="error" size={14} /> {tab.error}</p>
+        <div class="grid-state" role="alert">
+          <Notice tone="bad">
+            <span class="error-text">{tab.error}</span>
+          </Notice>
+        </div>
       {:else if tab?.cancelled && !tab.result}
-        <p class="empty-hint">The query was cancelled.</p>
+        <EmptyState icon="stop" title="The query was cancelled." />
       {:else if !tab?.result}
-        <p class="empty-hint">Run a query to see its results here.</p>
+        <EmptyState icon="play" title="Run a query to see its results here." />
       {:else if !result}
-        <p class="empty-hint">The query returned no table.</p>
+        <EmptyState icon="table" title="The query returned no table." />
       {:else}
         <table>
           <thead>
-            <tr>{#each result.columns as c, i (i)}<th class:num={c.numeric} title={`${c.name} · ${c.dataType}${c.formatString ? ` · ${c.formatString}` : ''}`}>{c.name}</th>{/each}</tr>
+            <tr>
+              {#each result.columns as c, i (i)}
+                <th class:num={c.numeric} title={`${c.name} · ${c.dataType}${c.formatString ? ` · ${c.formatString}` : ''}`}>{c.name}</th>
+              {/each}
+            </tr>
           </thead>
           <tbody>
             {#each result.rows as row, r (r)}
-              <tr>{#each row as cell, i (i)}<td class:num={result.columns[i]?.numeric} class:blank={cell.isBlank}>{cell.isBlank ? '' : cell.text}</td>{/each}</tr>
+              <tr>
+                {#each row as cell, i (i)}
+                  <td class:num={result.columns[i]?.numeric} class:blank={cell.isBlank}>{cell.isBlank ? '' : cell.text}</td>
+                {/each}
+              </tr>
             {/each}
           </tbody>
         </table>
@@ -215,129 +262,101 @@
   </section>
 
   <nav class="query-tabs" aria-label="Queries">
-    {#each tabs as t (t.id)}
-      <span class="qtab" class:active={t.id === tab?.id}>
-        <button class="qname" onclick={() => (active = t.id)}>
-          {#if t.running}<span class="spinner" aria-hidden="true" title="Running"></span>
-          {:else if t.error}<span class="state error" title="Error"><Icon name="error" size={12} /></span>
-          {:else if t.cancelled}<span class="state" title="Cancelled"><Icon name="stop" size={12} /></span>
-          {:else if t.result}<span class="state ok" title="Succeeded"><Icon name="check" size={12} /></span>{/if}
-          {t.name}
-        </button>
-        {#if tabs.length > 1}
-          <button class="qclose" onclick={() => closeTab(t.id)} title="Close the query" aria-label={`Close ${t.name}`}><Icon name="close" size={10} /></button>
-        {/if}
-      </span>
-    {/each}
-    <button class="qadd" onclick={() => addQuery('EVALUATE\n\t', false)} title="New query" aria-label="New query"><Icon name="add" size={16} /></button>
+    <TabStrip ariaLabel="Queries">
+      {#each tabs as t (t.id)}
+        <span class="qtab" class:active={t.id === tab?.id}>
+          <Tab selected={t.id === tab?.id} onclick={() => (active = t.id)}>
+            {#if t.running}
+              <Tooltip text="Running">
+                <Spinner size="sm" label="Running" />
+              </Tooltip>
+            {:else if t.error}
+              <Tooltip text="Error">
+                <span class="state error"><Icon name="error" size="sm" /></span>
+              </Tooltip>
+            {:else if t.cancelled}
+              <Tooltip text="Cancelled">
+                <span class="state"><Icon name="stop" size="sm" /></span>
+              </Tooltip>
+            {:else if t.result}
+              <Tooltip text="Succeeded">
+                <span class="state ok"><Icon name="check" size="sm" /></span>
+              </Tooltip>
+            {/if}
+            <span>{t.name}</span>
+          </Tab>
+          {#if tabs.length > 1}
+            <Tooltip text="Close the query" placement="top">
+              <IconButton icon="close" label={`Close ${t.name}`} size="sm" iconSize="sm" onclick={() => closeTab(t.id)} />
+            </Tooltip>
+          {/if}
+        </span>
+      {/each}
+    </TabStrip>
+    <Tooltip text="New query" placement="top">
+      <IconButton icon="add" label="New query" size="sm" iconSize="md" onclick={() => addQuery('EVALUATE\n\t', false)} />
+    </Tooltip>
   </nav>
 </div>
 
 <style>
   .dax-view {
+    --dc-const-gutter-w: 48px; /* const: largura fixa da calha de números de linha */
+    --dc-const-editor-min-h: 120px; /* const: altura mínima do editor de consulta DAX */
+    --dc-const-results-min-h: 100px; /* const: altura mínima da área de resultados DAX */
+    --dc-const-cell-max-w: 360px; /* const: largura máxima de coluna no grid de resultados */
     display: flex;
     flex-direction: column;
     height: 100%;
-    background: var(--color-pane);
+    background: var(--dc-surface-panel);
   }
 
   .command-bar {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 6px;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--color-border);
-  }
-
-  .run {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 14px;
-    border: none;
-    border-radius: 4px;
-    background: var(--color-brand);
-    color: #fff;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .run:hover:not(:disabled) {
-    background: var(--color-brand-hover);
-  }
-
-  .run:disabled {
-    background: var(--color-border-strong);
-    cursor: default;
-  }
-
-  .run.cancel {
-    background: var(--color-danger);
+    gap: var(--dc-space-gap-stack);
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-segment);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .state {
     display: inline-flex;
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   .state.ok {
-    color: var(--color-brand);
+    color: var(--dc-accent-strong);
   }
 
   .state.error {
-    color: var(--color-danger);
-  }
-
-  .cmd {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 26px;
-    padding: 0 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .cmd:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .cmd:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
+    color: var(--dc-status-bad-fg);
   }
 
   .hint {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    margin-left: 8px;
-    color: var(--color-text-muted);
-    font-size: 12px;
+    gap: var(--dc-space-gap-stack);
+    margin-left: var(--dc-space-gap-item);
   }
 
   .editor-wrap {
     display: flex;
     flex: 1 1 50%;
-    min-height: 120px;
-    border-bottom: 1px solid var(--color-border-strong);
+    min-height: var(--dc-const-editor-min-h);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
   }
 
   .gutter {
     flex: none;
-    width: 48px;
-    padding: 8px 8px 8px 0;
+    width: var(--dc-const-gutter-w);
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-regular) var(--dc-space-pad-regular) 0;
     overflow: hidden;
-    background: var(--color-code-bg);
-    color: var(--color-text-subtle);
-    font-family: var(--font-mono);
-    font-size: 13px;
-    line-height: 20px;
+    background: var(--dc-surface-sunken);
+    color: var(--dc-text-faint);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
     text-align: right;
     user-select: none;
     -webkit-user-select: none;
@@ -346,15 +365,15 @@
   .editor {
     flex: 1;
     min-width: 0;
-    padding: 8px 10px;
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
     border: none;
     outline: none;
     resize: none;
-    background: var(--color-pane);
-    color: var(--color-text);
-    font-family: var(--font-mono);
-    font-size: 13px;
-    line-height: 20px;
+    background: var(--dc-surface-panel);
+    color: var(--dc-text-normal);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
     tab-size: 4;
     white-space: pre;
   }
@@ -363,21 +382,16 @@
     display: flex;
     flex: 1 1 50%;
     flex-direction: column;
-    min-height: 100px;
+    min-height: var(--dc-const-results-min-h);
   }
 
   .results header {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 10px;
-    padding: 4px 10px;
-    border-bottom: 1px solid var(--color-border);
-    font-size: 12px;
-  }
-
-  .results select {
-    font-size: 12px;
+    gap: var(--dc-space-gap-item);
+    padding: var(--dc-space-pad-chip) var(--dc-space-pad-segment);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .grid {
@@ -386,19 +400,29 @@
     overflow: auto;
   }
 
+  .grid-state {
+    margin: var(--dc-space-pad-segment);
+  }
+
+  .error-text {
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    white-space: pre-wrap;
+  }
+
   table {
     border-collapse: collapse;
-    font-size: 12px;
+    font-size: var(--dc-type-body-size);
     white-space: nowrap;
   }
 
   th,
   td {
-    max-width: 360px;
-    padding: 3px 10px;
+    max-width: var(--dc-const-cell-max-w);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-segment);
     overflow: hidden;
-    border-right: 1px solid var(--color-border);
-    border-bottom: 1px solid var(--color-border);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
     text-align: left;
     text-overflow: ellipsis;
   }
@@ -406,8 +430,8 @@
   th {
     position: sticky;
     top: 0;
-    background: var(--color-chrome);
-    font-weight: 600;
+    background: var(--dc-surface-chrome);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .num {
@@ -416,102 +440,30 @@
   }
 
   tbody tr:nth-child(even) {
-    background: #fafafa;
-  }
-
-  .error {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin: 10px;
-    color: var(--color-danger);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    white-space: pre-wrap;
+    background: var(--dc-state-stripe);
   }
 
   .query-tabs {
     display: flex;
     flex: none;
-    height: var(--pagetabs-height);
-    border-top: 1px solid var(--color-border);
-    background: var(--color-pagetabs);
+    align-items: center;
+    gap: var(--dc-space-gap-inline);
+    height: var(--dc-layout-pagetabs);
+    padding-right: var(--dc-space-pad-chip);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-chrome);
+    overflow-x: auto;
   }
 
   .qtab {
-    position: relative;
     display: inline-flex;
     align-items: center;
-    border-right: 1px solid var(--color-border);
+    gap: var(--dc-space-gap-tight);
+    padding-right: var(--dc-space-pad-chip);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .qtab.active {
-    background: var(--color-pane);
-  }
-
-  .qtab.active::after {
-    content: '';
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: 3px;
-    background: var(--color-brand);
-  }
-
-  .qname {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 100%;
-    padding: 0 8px 0 16px;
-    border: none;
-    background: transparent;
-    font-size: 13px;
-    cursor: pointer;
-  }
-
-  .qtab.active .qname {
-    font-weight: 600;
-  }
-
-  .qclose,
-  .qadd {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    margin-right: 6px;
-    border: none;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .qadd {
-    width: 40px;
-    height: 100%;
-    margin: 0;
-  }
-
-  .qclose:hover,
-  .qadd:hover {
-    background: var(--color-hover);
-  }
-
-  .spinner {
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--color-border);
-    border-top-color: var(--color-brand);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
+    background: var(--dc-surface-panel);
   }
 </style>

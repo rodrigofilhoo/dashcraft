@@ -95,28 +95,28 @@ export interface Segment {
 }
 
 /**
- * Token colours on the editor's background (`--color-code-bg`, #fbfbfb), each at least 4.5:1
- * (tests/daxEditor.test.ts); names and operators keep the text colour.
+ * Token colours as Craft CSS variables (`--dc-code-*`) on `--dc-surface-sunken`, checked across
+ * light, dark, and high-contrast themes in `tests/daxEditor.test.ts`.
  */
 export const TOKEN_COLORS: Record<DaxTokenKind, string | null> = {
-  keyword: '#0037da',
-  function: '#7a4b00',
-  userFunction: '#7a4b00',
-  string: '#a31515',
-  number: '#0b6a3d',
-  dateTime: '#0b6a3d',
-  comment: '#3b6e22',
-  variable: '#5c2e91',
-  parameter: '#5c2e91',
-  queryParameter: '#5c2e91',
-  measure: '#0f5b8f',
+  keyword: 'var(--dc-code-keyword)',
+  function: 'var(--dc-code-function)',
+  userFunction: 'var(--dc-code-function)',
+  string: 'var(--dc-code-string)',
+  number: 'var(--dc-code-number)',
+  dateTime: 'var(--dc-code-number)',
+  comment: 'var(--dc-code-comment)',
+  variable: 'var(--dc-code-variable)',
+  parameter: 'var(--dc-code-variable)',
+  queryParameter: 'var(--dc-code-variable)',
+  measure: 'var(--dc-code-measure)',
   table: null,
   column: null,
   operator: null,
 }
 
-/** The text background the token colours are checked against. */
-export const CODE_BACKGROUND = '#fbfbfb'
+/** The text background token the syntax colours are checked against. */
+export const CODE_BACKGROUND = '--dc-surface-sunken'
 
 /**
  * Splits `text` into runs of one token colour and one squiggle. Tokens do not overlap; marks

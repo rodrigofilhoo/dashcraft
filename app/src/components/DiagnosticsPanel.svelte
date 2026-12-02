@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon, { type IconName } from './Icon.svelte'
+  import { EmptyState, Icon, IconButton, Link, Tab, TabStrip, Tooltip, type IconName } from '../lib/craft'
   import type { DetectionDto, DiagnosticDto, SeverityDto } from '../lib/bindings'
 
   let {
@@ -27,21 +27,25 @@
 
 <section class="diagnostics-panel" aria-label="Diagnostics">
   <header>
-    <div class="tabs" role="tablist">
-      <button role="tab" aria-selected={tab === 'diagnostics'} class:active={tab === 'diagnostics'} onclick={() => (tab = 'diagnostics')}>
-        Diagnostics ({diagnostics.length})
-      </button>
-      <button role="tab" aria-selected={tab === 'detection'} class:active={tab === 'detection'} onclick={() => (tab = 'detection')}>
-        Detection
-      </button>
+    <div class="tabs-wrap">
+      <TabStrip ariaLabel="Diagnostics">
+        <Tab selected={tab === 'diagnostics'} onclick={() => (tab = 'diagnostics')}>
+          Diagnostics ({diagnostics.length})
+        </Tab>
+        <Tab selected={tab === 'detection'} onclick={() => (tab = 'detection')}>
+          Detection
+        </Tab>
+      </TabStrip>
     </div>
-    <button class="close" onclick={onclose} title="Close (Esc)" aria-label="Close diagnostics"><Icon name="close" size={14} /></button>
+    <Tooltip text="Close (Esc)" placement="left">
+      <IconButton icon="close" label="Close diagnostics" size="sm" onclick={onclose} />
+    </Tooltip>
   </header>
 
   <div class="body">
     {#if tab === 'diagnostics'}
       {#if sorted.length === 0}
-        <p class="empty-hint">No diagnostics: the file was read without problems.</p>
+        <EmptyState title="No diagnostics: the file was read without problems." />
       {:else}
         <table>
           <thead>
@@ -50,12 +54,14 @@
           <tbody>
             {#each sorted as d, i (i)}
               <tr class={d.severity}>
-                <td class="sev"><Icon name={SEVERITY[d.severity].icon} size={13} /> {d.severity}</td>
+                <td class="sev"><Icon name={SEVERITY[d.severity].icon} size="sm" /> {d.severity}</td>
                 <td class="mono">{d.code}</td>
                 <td>
                   {#if d.objectId != null}
                     {@const objectId = d.objectId}
-                    <button class="link" onclick={() => onselect(objectId)} title="Show the object in Properties">{d.message}</button>
+                    <Tooltip text="Show the object in Properties">
+                      <Link size="sm" onclick={() => onselect(objectId)}>{d.message}</Link>
+                    </Tooltip>
                   {:else}
                     {d.message}
                   {/if}
@@ -105,50 +111,29 @@
 
 <style>
   .diagnostics-panel {
+    --dc-const-diagnostics-h: 220px; /* const: altura fixa do painel inferior de diagnósticos */
     display: flex;
     flex-direction: column;
-    height: 220px;
-    border-top: 1px solid var(--color-border-strong);
-    background: var(--color-pane);
+    height: var(--dc-const-diagnostics-h);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    background-color: var(--dc-surface-panel);
   }
 
   header {
     display: flex;
     align-items: center;
-    padding: 0 6px 0 8px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-chrome);
+    padding: 0 var(--dc-space-pad-control) 0 var(--dc-space-pad-regular);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background-color: var(--dc-surface-chrome);
   }
 
-  .tabs {
-    display: flex;
+  .tabs-wrap {
     flex: 1;
-    gap: 2px;
+    min-width: 0;
   }
 
-  .tabs button {
-    padding: 5px 12px 3px;
-    border: none;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .tabs button.active {
-    border-bottom-color: var(--color-accent);
-    color: var(--color-text);
-    font-weight: 600;
-  }
-
-  .close {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border: none;
-    background: transparent;
-    cursor: pointer;
+  .tabs-wrap :global(.dc-tab-strip) {
+    border-bottom: 0;
   }
 
   .body {
@@ -160,13 +145,15 @@
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12px;
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   th,
   td {
-    padding: 3px 10px;
-    border-bottom: 1px solid var(--color-border);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-segment);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
     text-align: left;
     vertical-align: top;
   }
@@ -174,8 +161,9 @@
   th {
     position: sticky;
     top: 0;
-    background: var(--color-pane);
-    font-weight: 600;
+    z-index: var(--dc-layer-sticky);
+    background-color: var(--dc-surface-panel);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .sev {
@@ -184,45 +172,44 @@
   }
 
   tr.error .sev {
-    color: var(--color-danger);
+    color: var(--dc-status-bad-fg);
   }
 
   tr.warning .sev {
-    color: var(--color-accent-dark);
+    color: var(--dc-status-warn-fg);
   }
 
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
   }
 
   .origin {
-    max-width: 360px;
+    --dc-const-diagnostics-origin-w: 360px; /* const: largura máxima da coluna de origem */
+    max-width: var(--dc-const-diagnostics-origin-w);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .link {
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--color-brand);
-    text-align: left;
-    text-decoration: underline;
-    cursor: pointer;
+  .muted {
+    color: var(--dc-text-muted);
   }
 
   .detection {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 4px 14px;
+    gap: var(--dc-space-gap-inline) var(--dc-space-gap-section);
     margin: 0;
-    padding: 8px 12px;
-    font-size: 12px;
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   .detection dt {
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   .detection dd {
@@ -231,6 +218,6 @@
 
   .detection ul {
     margin: 0;
-    padding-left: 16px;
+    padding-left: var(--dc-space-pad-roomy);
   }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { PropertyRow, TextArea, TextField, Tooltip } from '../lib/craft'
   import { changedValue } from '../lib/editing'
 
   // One editable Properties pane field (description, display folder, format string). A single-line
@@ -52,85 +53,50 @@
   }
 </script>
 
-<div class="field">
-  <label for={id}>{label}</label>
-  {#if multiline}
-    <textarea
-      {id}
-      class:mono
-      rows="3"
-      bind:value={draft}
-      {placeholder}
-      readonly={saving}
-      aria-invalid={!!error}
-      aria-describedby={error ? `${id}-error` : undefined}
-      title={`${label}: Ctrl+Enter or leave the field to apply, Esc to revert`}
-      onkeydown={keydown}
-      onblur={() => void commit()}
-    ></textarea>
-  {:else}
-    <input
-      {id}
-      class:mono
-      type="text"
-      bind:value={draft}
-      {placeholder}
-      readonly={saving}
-      spellcheck="false"
-      aria-invalid={!!error}
-      aria-describedby={error ? `${id}-error` : undefined}
-      title={`${label}: Enter or leave the field to apply, Esc to revert`}
-      onkeydown={keydown}
-      onblur={() => void commit()}
-    />
-  {/if}
-  {#if error}<p class="error" id={`${id}-error`} role="alert">{error}</p>{/if}
+<div class="prop-field">
+  <PropertyRow {label} forId={id} layout="stacked">
+    {#if multiline}
+      <Tooltip text={`${label}: Ctrl+Enter or leave the field to apply, Esc to revert`} placement="left">
+        <TextArea
+          {id}
+          {mono}
+          rows={3}
+          bind:value={draft}
+          {placeholder}
+          readonly={saving}
+          invalid={!!error}
+          message={error ?? undefined}
+          onkeydown={keydown}
+          onblur={() => void commit()}
+        />
+      </Tooltip>
+    {:else}
+      <Tooltip text={`${label}: Enter or leave the field to apply, Esc to revert`} placement="left">
+        <TextField
+          {id}
+          {mono}
+          size="sm"
+          bind:value={draft}
+          {placeholder}
+          readonly={saving}
+          spellcheck={false}
+          invalid={!!error}
+          message={error ?? undefined}
+          onkeydown={keydown}
+          onblur={() => void commit()}
+        />
+      </Tooltip>
+    {/if}
+  </PropertyRow>
 </div>
 
 <style>
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-
-  label {
-    color: var(--color-text-muted);
-    font-size: 12px;
-  }
-
-  input,
-  textarea {
+  .prop-field :global(.dc-tooltip-trigger) {
     width: 100%;
-    box-sizing: border-box;
-    padding: 4px 6px;
-    border: 1px solid var(--color-border-strong);
-    border-bottom-color: var(--color-border-accessible);
-    border-radius: 2px;
-    background: var(--color-pane);
-    color: var(--color-text);
-    font: inherit;
-    resize: vertical;
   }
 
-  input:focus,
-  textarea:focus {
-    border-color: var(--color-brand);
-    outline: 2px solid var(--color-brand);
-  }
-
-  [aria-invalid='true'] {
-    border-color: var(--color-danger);
-  }
-
-  .mono {
-    font-family: var(--font-mono);
-    font-size: 12px;
-  }
-
-  .error {
-    margin: 0;
-    color: var(--color-danger);
-    font-size: 12px;
+  .prop-field :global(.dc-field-wrap),
+  .prop-field :global(.dc-textarea-wrap) {
+    width: 100%;
   }
 </style>

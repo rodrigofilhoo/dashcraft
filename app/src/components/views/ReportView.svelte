@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import { EmptyState, Icon, Link, Tooltip } from '../../lib/craft'
   import MeasuresPanel from './MeasuresPanel.svelte'
   import ReportCanvas from './ReportCanvas.svelte'
   import type { CanvasAction, FilterDto, FilterSpec, MeasureValue, PageDto, RenderedPage, ReportDto } from '../../lib/backend'
@@ -108,10 +108,15 @@
 <div class="report-view">
   {#if !report}
     <div class="surround">
-      <p class="empty">This file has no report pages. Use the Table, Model, DAX query or TMDL view.</p>
+      <EmptyState
+        icon="report"
+        title="This file has no report pages. Use the Table, Model, DAX query or TMDL view."
+      />
     </div>
   {:else if !page}
-    <div class="surround"><p class="empty">The report has no pages.</p></div>
+    <div class="surround">
+      <EmptyState icon="report" title="The report has no pages." />
+    </div>
   {:else if canvasMode === 'wireframe'}
     <div class="surround" class:fit={zoomMode === 'fitPage'} bind:clientWidth={viewportWidth} bind:clientHeight={viewportHeight} bind:this={surround}>
       <div class="pad">
@@ -140,11 +145,16 @@
           {#each outline as v (v.id)}
             <tr class:selected={selectedVisualId === v.id} class:hidden-visual={v.hidden}>
               <td>
-                <button class="link visual-name" onclick={() => onselectvisual(v.id)} title={label(v)}>
-                  <Icon name={visualKind(v.visualType).icon} size={14} />
-                  {label(v)}
-                </button>
-                {#if v.hidden}<Icon name="hidden" size={12} title="Hidden" />{/if}
+                <div class="visual-title-row">
+                  <Tooltip text={label(v)}>
+                    <span class="visual-link">
+                      <Link size="sm" icon={visualKind(v.visualType).icon} onclick={() => onselectvisual(v.id)}>
+                        <span class="visual-name">{label(v)}</span>
+                      </Link>
+                    </span>
+                  </Tooltip>
+                  {#if v.hidden}<Icon name="hidden" size="sm" title="Hidden" />{/if}
+                </div>
                 <span class="sub mono">{v.visualType}{v.parentGroup ? ' · grouped' : ''}</span>
               </td>
               <td class="mono nowrap">
@@ -161,12 +171,22 @@
               </td>
               <td class="filters-cell">
                 {#each v.filters as f (f.id)}
-                  <button class="link mono small" onclick={() => onselect(f.id)} title={f.summary}>{filterLabel(f)}</button>
+                  <div class="filter-link">
+                    <Tooltip text={f.summary}>
+                      <Link size="sm" onclick={() => onselect(f.id)}>
+                        <span class="mono">{filterLabel(f)}</span>
+                      </Link>
+                    </Tooltip>
+                  </div>
                 {/each}
               </td>
             </tr>
           {:else}
-            <tr><td colspan="4" class="empty-hint">No visuals on this page.</td></tr>
+            <tr>
+              <td colspan="4">
+                <EmptyState icon="report" title="No visuals on this page." />
+              </td>
+            </tr>
           {/each}
         </tbody>
       </table>
@@ -180,18 +200,22 @@
 
 <style>
   .report-view {
+    --dc-const-canvas-pad: 24px; /* const: preenchimento do entorno ao redor da página (alinhado com PAD) */
+    --dc-const-fields-min-w: 200px; /* const: largura mínima da coluna de campos no outline */
+    --dc-const-filters-min-w: 110px; /* const: largura mínima da coluna de filtros no outline */
+    --dc-const-visual-max-w: 220px; /* const: largura máxima do nome do visual na tabela outline */
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    background: var(--color-canvas);
+    background: var(--dc-surface-canvas);
   }
 
   .surround {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    background: var(--color-canvas);
+    background: var(--dc-surface-canvas);
   }
 
   .surround.fit {
@@ -205,36 +229,30 @@
     width: max-content;
     min-width: 100%;
     min-height: 100%;
-    padding: 24px;
+    padding: var(--dc-const-canvas-pad);
   }
 
   .surround.fit .pad {
     align-items: center;
   }
 
-  .empty {
-    margin: 48px auto;
-    color: var(--color-text-muted);
-    text-align: center;
-  }
-
   .outline-scroll {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    background: var(--color-pane);
+    background: var(--dc-surface-panel);
   }
 
   .outline {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12px;
+    font-size: var(--dc-type-body-size);
   }
 
   .outline th,
   .outline td {
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--color-border);
+    padding: var(--dc-space-pad-chip) var(--dc-space-pad-regular);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
     text-align: left;
     vertical-align: top;
   }
@@ -242,31 +260,41 @@
   .outline th {
     position: sticky;
     top: 0;
-    z-index: 1;
-    background: var(--color-chrome);
-    font-weight: 600;
+    z-index: var(--dc-layer-sticky);
+    background: var(--dc-surface-chrome);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .outline tr.selected {
-    background: var(--color-selected);
+    background: var(--dc-state-selected);
   }
 
   .hidden-visual {
     opacity: 0.6;
   }
 
+  .visual-title-row {
+    display: flex;
+    align-items: center;
+    gap: var(--dc-space-gap-inline);
+  }
+
   .sub {
     display: block;
-    color: var(--color-text-subtle);
-    font-size: 11px;
+    color: var(--dc-text-faint);
+    font-size: var(--dc-type-caption-size);
+  }
+
+  .muted {
+    color: var(--dc-text-muted);
   }
 
   .fields-cell {
-    min-width: 200px;
+    min-width: var(--dc-const-fields-min-w);
   }
 
   .filters-cell {
-    min-width: 110px;
+    min-width: var(--dc-const-filters-min-w);
   }
 
   .field-row {
@@ -274,46 +302,37 @@
   }
 
   .role {
-    margin-right: 4px;
-    color: var(--color-text-subtle);
-    font-size: 11px;
+    margin-right: var(--dc-space-gap-inline);
+    color: var(--dc-text-faint);
+    font-size: var(--dc-type-caption-size);
   }
 
   .renamed {
-    text-decoration: underline dotted var(--color-text-subtle);
+    text-decoration: underline dotted var(--dc-text-faint);
   }
 
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--dc-type-mono-family);
   }
 
-  .small {
+  .filter-link {
     display: block;
-    font-size: 11px;
+    font-size: var(--dc-type-caption-size);
   }
 
   .nowrap {
     white-space: nowrap;
   }
 
-  .link {
+  .visual-link {
     display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--color-brand);
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .link:hover {
-    text-decoration: underline;
+    max-width: var(--dc-const-visual-max-w);
+    min-width: 0;
   }
 
   .visual-name {
-    max-width: 220px;
+    display: inline-block;
+    max-width: var(--dc-const-visual-max-w);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

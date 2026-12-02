@@ -3,7 +3,10 @@
 // Run by `npm run check`.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   bracketPairs,
   CODE_BACKGROUND,
@@ -372,18 +375,86 @@ test('formatting keeps the name and puts a multi-line expression on the next lin
   assert.equal(withFormatted('sum(x)', 0, 'SUM ( x )'), 'SUM ( x )')
 })
 
-test('token colours are readable on the editor background (WCAG 1.4.3, 4.5:1)', () => {
+test('token colours are readable on the editor background across light, dark and high contrast', () => {
+  const testDir = dirname(fileURLToPath(import.meta.url))
+  const tokensCss = readFileSync(resolve(testDir, '../src/lib/craft/tokens/tokens.css'), 'utf8')
+  const appCss = readFileSync(resolve(testDir, '../src/lib/craft/tokens/app.css'), 'utf8')
+
+  const parseBlocks = (css: string) => {
+    const blocks = new Map<string, Record<string, string>>()
+    const blockRe = /([^{}]+)\{([^{}]*)\}/g
+    let m: RegExpExecArray | null
+    while ((m = blockRe.exec(css)) !== null) {
+      const selector = m[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').trim()
+      const vars = blocks.get(selector) ?? {}
+      for (const d of m[2].matchAll(/(--dc-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+        vars[d[1]] = d[2].trim()
+      }
+      blocks.set(selector, vars)
+    }
+    return blocks
+  }
+
+  const tokenBlocks = parseBlocks(tokensCss)
+  const appBlocks = parseBlocks(appCss)
+
+  const resolveMode = (theme: 'light' | 'dark', contrast: 'standard' | 'high'): Record<string, string> => {
+    const selectors =
+      theme === 'light'
+        ? [
+            ':root',
+            ':root, :root[data-theme="light"]',
+            ...(contrast === 'high' ? [':root[data-theme="light"][data-contrast="high"]'] : []),
+          ]
+        : [
+            ':root',
+            ':root[data-theme="dark"]',
+            ...(contrast === 'high' ? [':root[data-theme="dark"][data-contrast="high"]'] : []),
+          ]
+    const out: Record<string, string> = {}
+    for (const sel of selectors) {
+      Object.assign(out, tokenBlocks.get(sel) ?? {}, appBlocks.get(sel) ?? {})
+    }
+    return out
+  }
+
   const luminance = (hex: string) => {
+    assert.match(hex, /^#[0-9a-fA-F]{6}$/, `expected 6-digit hex, got ${hex}`)
     const [r, g, b] = [1, 3, 5].map((i) => {
       const c = parseInt(hex.slice(i, i + 2), 16) / 255
       return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
     })
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
   }
-  const background = luminance(CODE_BACKGROUND)
-  for (const [kind, color] of Object.entries(TOKEN_COLORS)) {
-    if (!color) continue
-    const ratio = (background + 0.05) / (luminance(color) + 0.05)
-    assert.ok(ratio >= 4.5, `${kind} ${color}: ${ratio.toFixed(2)}:1`)
+
+  const contrastRatio = (a: string, b: string) => {
+    const l1 = luminance(a)
+    const l2 = luminance(b)
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+  }
+
+  const modes: Array<{ theme: 'light' | 'dark'; contrast: 'standard' | 'high'; minRatio: number }> = [
+    { theme: 'light', contrast: 'standard', minRatio: 4.5 },
+    { theme: 'light', contrast: 'high', minRatio: 7.0 },
+    { theme: 'dark', contrast: 'standard', minRatio: 4.5 },
+    { theme: 'dark', contrast: 'high', minRatio: 7.0 },
+  ]
+
+  for (const mode of modes) {
+    const vars = resolveMode(mode.theme, mode.contrast)
+    const bgHex = vars[CODE_BACKGROUND]
+    assert.ok(bgHex, `missing ${CODE_BACKGROUND} in ${mode.theme}/${mode.contrast}`)
+    for (const [kind, tokenRef] of Object.entries(TOKEN_COLORS)) {
+      if (!tokenRef) continue
+      const match = /^var\((--dc-[a-z0-9-]+)\)$/.exec(tokenRef)
+      assert.ok(match, `expected CSS var token ref for ${kind}, got ${tokenRef}`)
+      const fgHex = vars[match[1]]
+      assert.ok(fgHex, `missing ${match[1]} in ${mode.theme}/${mode.contrast}`)
+      const ratio = contrastRatio(fgHex, bgHex)
+      assert.ok(
+        ratio >= mode.minRatio,
+        `${mode.theme}/${mode.contrast} ${kind} (${match[1]}=${fgHex} on ${bgHex}): ${ratio.toFixed(2)}:1 < ${mode.minRatio}:1`,
+      )
+    }
   }
 })

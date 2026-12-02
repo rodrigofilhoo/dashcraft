@@ -77,10 +77,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../LICENSE-MIT": "licenses/LICENSE-MIT",
-      "../../LICENSE-APACHE": "licenses/LICENSE-APACHE",
       "../../NOTICE": "licenses/NOTICE",
-      "../../THIRD_PARTY_NOTICES.md": "licenses/THIRD_PARTY_NOTICES.md",
       "../src/assets/fonts/OFL.txt": "licenses/Selawik-OFL.txt",
       "../src/assets/icons/LICENSE": "licenses/FluentUI-System-Icons-LICENSE.txt"
     },

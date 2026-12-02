@@ -1,5 +1,17 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import {
+    Badge,
+    Button,
+    Checkbox,
+    EmptyState,
+    Icon,
+    Notice,
+    Select,
+    Spacer,
+    Spinner,
+    Text,
+    Tooltip,
+  } from '../../lib/craft'
   import * as backend from '../../lib/backend'
   import type { FilterSpec, MeasureValue, PageDto, ReportDto } from '../../lib/backend'
   import { filterSummary } from '../../lib/data'
@@ -44,6 +56,12 @@
   const shown = $derived((measures ?? []).filter((m) => showHidden || !m.hidden))
   const hiddenCount = $derived((measures ?? []).filter((m) => m.hidden).length)
   const errors = $derived((measures ?? []).filter((m) => m.error != null).length)
+  const scopeOptions = $derived([
+    { value: 'none', label: 'None (whole model)' },
+    { value: 'report', label: 'Report filters', disabled: !report },
+    { value: 'page', label: 'Report + page filters', disabled: !page },
+    { value: 'canvas', label: 'As on the canvas (+ slicers, selection)', disabled: !page },
+  ])
 
   $effect(() => {
     const s = scope
@@ -90,63 +108,90 @@
 
 <section class="kpis" class:collapsed aria-label="Measures">
   <header>
-    <button class="toggle" onclick={() => (collapsed = !collapsed)} aria-expanded={!collapsed} title={collapsed ? 'Show measures' : 'Hide measures'}>
-      <span class="chev" class:open={!collapsed}><Icon name="chevron" size={12} /></span>
-      <Icon name="measure" size={14} />
-      <strong>Measures</strong>
-      {#if measures}<span class="muted">{shown.length}</span>{/if}
-      {#if errors > 0}<span class="err-count" title={`${errors} measure(s) failed`}><Icon name="warning" size={12} /> {errors}</span>{/if}
-    </button>
-    <label class="scope">
-      Filter
-      <select bind:value={scope} aria-label="Filter context of the measures">
-        <option value="none">None (whole model)</option>
-        <option value="report" disabled={!report}>Report filters</option>
-        <option value="page" disabled={!page}>Report + page filters</option>
-        <option value="canvas" disabled={!page}>As on the canvas (+ slicers, selection)</option>
-      </select>
-    </label>
+    <Tooltip text={collapsed ? 'Show measures' : 'Hide measures'}>
+      <Button variant="subtle" size="sm" ariaExpanded={!collapsed} onclick={() => (collapsed = !collapsed)}>
+        <span class="chev" class:open={!collapsed}><Icon name="chevron" size="sm" /></span>
+        <Icon name="measure" size="sm" />
+        <Text role="body-strong">Measures</Text>
+        {#if measures}<Text role="label" shade="muted">{shown.length}</Text>{/if}
+      </Button>
+    </Tooltip>
+    {#if errors > 0}
+      <Tooltip text={`${errors} measure(s) failed`}>
+        <Badge tone="warn" size="sm">
+          <Icon name="warning" size="sm" />
+          <span>{errors}</span>
+        </Badge>
+      </Tooltip>
+    {/if}
+    <div class="scope">
+      <Text role="label" shade="muted">Filter</Text>
+      <Select
+        size="sm"
+        ariaLabel="Filter context of the measures"
+        options={scopeOptions}
+        value={scope}
+        onchange={(v) => (scope = v as Scope)}
+      />
+    </div>
     {#if applied}
       <span class="applied">
         {#each applied.filters as f, i (i)}
-          <code class="filter" title={filterSummary(f)}>{filterSummary(f)}</code>
+          <Tooltip text={filterSummary(f)}>
+            <Badge tone="neutral" size="sm">
+              <code class="filter-code">{filterSummary(f)}</code>
+            </Badge>
+          </Tooltip>
         {:else}
-          <span class="muted">no translatable filters</span>
+          <Text role="label" shade="muted">no translatable filters</Text>
         {/each}
         {#each applied.unsupported as u, i (i)}
-          <span class="unsupported" title={`${u.kind} filter${u.field ? ` on ${u.field}` : ''} not applied: ${u.reason}`}>
-            <Icon name="warning" size={12} /> {u.field ?? u.name}
-          </span>
+          <Tooltip text={`${u.kind} filter${u.field ? ` on ${u.field}` : ''} not applied: ${u.reason}`}>
+            <Badge tone="warn" size="sm">
+              <Icon name="warning" size="sm" />
+              <span>{u.field ?? u.name}</span>
+            </Badge>
+          </Tooltip>
         {/each}
       </span>
     {/if}
-    <span class="spacer"></span>
-    {#if loading}<span class="spinner" aria-label="Evaluating"></span>{/if}
+    <Spacer />
+    {#if loading}<Spinner size="sm" label="Evaluating" />{/if}
     {#if hiddenCount > 0}
-      <label class="hidden-toggle"><input type="checkbox" bind:checked={showHidden} /> Hidden ({hiddenCount})</label>
+      <Checkbox bind:checked={showHidden}>Hidden ({hiddenCount})</Checkbox>
     {/if}
   </header>
   {#if !collapsed}
     <div class="cards" class:stale={loading}>
       {#if error}
-        <p class="error" role="alert">{error}</p>
+        <div class="state-row" role="alert">
+          <Notice tone="bad">{error}</Notice>
+        </div>
       {:else if measures && measures.length === 0}
-        <p class="muted none">The model has no measures.</p>
+        <div class="state-row">
+          <EmptyState icon="measure" title="The model has no measures." />
+        </div>
       {:else}
         {#if measures && !loaded}
-          <p class="muted none">No data loaded yet: use <strong>Refresh</strong> to compute the values.</p>
+          <div class="state-row">
+            <Notice tone="info">No data loaded yet: use <strong>Refresh</strong> to compute the values.</Notice>
+          </div>
         {/if}
         {#each shown as m (`${m.table}[${m.name}]`)}
-          <button class="card" class:failed={m.error != null} class:hidden-measure={m.hidden} title={tooltip(m)} onclick={() => m.id != null && onselect(m.id)}>
-            <span class="name">{m.name}</span>
-            {#if m.error}
-              <span class="value warn"><Icon name="warning" size={14} /> {m.unsupported ? 'Unsupported' : 'Error'}</span>
-            {:else if !m.formatted}
-              <span class="value blank">(Blank)</span>
-            {:else}
-              <span class="value">{m.formatted}</span>
-            {/if}
-          </button>
+          <Tooltip text={tooltip(m)}>
+            <div class="card" class:failed={m.error != null} class:hidden-measure={m.hidden}>
+              <Button variant="secondary" onclick={() => m.id != null && onselect(m.id)}>
+                <span class="name">{m.name}</span>
+                {#if m.error}
+                  <span class="value warn"><Icon name="warning" size="sm" /> {m.unsupported ? 'Unsupported' : 'Error'}</span>
+                {:else if !m.formatted}
+                  <span class="value blank">(Blank)</span>
+                {:else}
+                  <span class="value">{m.formatted}</span>
+                {/if}
+              </Button>
+            </div>
+          </Tooltip>
         {/each}
       {/if}
     </div>
@@ -155,147 +200,97 @@
 
 <style>
   .kpis {
+    --dc-const-header-min-h: 32px; /* const: altura mínima da barra de medidas */
+    --dc-const-cards-max-h: 168px; /* const: altura máxima do painel expansível de cartões */
+    --dc-const-card-min-w: 120px; /* const: largura mínima do cartão de medida */
+    --dc-const-card-max-w: 220px; /* const: largura máxima do cartão de medida */
+    --dc-const-filter-max-w: 280px; /* const: largura máxima do badge de filtro aplicado */
     flex: none;
-    border-top: 1px solid var(--color-border);
-    background: var(--color-pane);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-panel);
   }
 
   header {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 32px;
-    padding: 2px 12px;
-    font-size: 12px;
+    gap: var(--dc-space-gap-item);
+    min-height: var(--dc-const-header-min-h);
+    padding: var(--dc-space-gap-tight) var(--dc-space-gap-section);
+    font-size: var(--dc-type-body-size);
   }
 
-  .toggle {
+  .chev {
     display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 2px 4px;
-    border: none;
-    background: transparent;
-    cursor: pointer;
   }
 
   .chev :global(svg) {
-    transition: transform 120ms ease;
+    transition: transform var(--dc-motion-outline) var(--dc-motion-outline-ease);
   }
 
   .chev.open :global(svg) {
     transform: rotate(90deg);
   }
 
-  .err-count {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    color: var(--color-accent-dark);
-  }
-
   .scope {
     display: flex;
     align-items: center;
-    gap: 6px;
-    color: var(--color-text-muted);
-  }
-
-  select {
-    font: inherit;
+    gap: var(--dc-space-gap-stack);
   }
 
   .applied {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    align-items: center;
+    gap: var(--dc-space-gap-inline);
     min-width: 0;
   }
 
-  .filter {
-    max-width: 320px;
+  .filter-code {
+    max-width: var(--dc-const-filter-max-w);
     overflow: hidden;
-    padding: 0 6px;
-    border: 1px solid var(--color-border);
-    border-radius: 9px;
-    background: var(--color-chrome);
-    font-size: 11px;
+    font-family: var(--dc-type-mono-family);
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .unsupported {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    padding: 0 6px;
-    border: 1px solid var(--color-warning-border);
-    border-radius: 9px;
-    background: var(--color-warning-bg);
-    font-size: 11px;
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  .hidden-toggle {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--color-text-muted);
-  }
-
-  .spinner {
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--color-border);
-    border-top-color: var(--color-brand);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
 
   .cards {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    max-height: 168px;
+    gap: var(--dc-space-gap-item);
+    max-height: var(--dc-const-cards-max-h);
     overflow: auto;
-    padding: 4px 12px 10px;
+    padding: var(--dc-space-pad-chip) var(--dc-space-gap-section) var(--dc-space-pad-segment);
   }
 
   .cards.stale {
     opacity: 0.6;
   }
 
-  .card {
-    display: flex;
+  .state-row {
+    width: 100%;
+  }
+
+  .card :global(.dc-button) {
     flex-direction: column;
     align-items: flex-start;
-    gap: 2px;
-    min-width: 120px;
-    max-width: 220px;
-    padding: 6px 10px;
-    border: 1px solid var(--color-border);
-    border-left: 3px solid var(--color-accent);
-    border-radius: 2px;
-    background: var(--color-pane);
+    gap: var(--dc-space-gap-tight);
+    min-width: var(--dc-const-card-min-w);
+    max-width: var(--dc-const-card-max-w);
+    height: auto;
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-segment);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-left: var(--dc-stroke-heavy) solid var(--dc-brand-yellow);
+    border-radius: var(--dc-radius-sm);
+    background: var(--dc-surface-panel);
     text-align: left;
-    cursor: pointer;
   }
 
-  .card:hover {
-    background: var(--color-hover);
+  .card :global(.dc-button:hover:not(:disabled)) {
+    background: var(--dc-state-hover);
   }
 
-  .card.failed {
-    border-left-color: var(--color-danger);
+  .card.failed :global(.dc-button) {
+    border-left-color: var(--dc-status-bad-fg);
   }
 
   .card.hidden-measure {
@@ -305,8 +300,9 @@
   .name {
     max-width: 100%;
     overflow: hidden;
-    color: var(--color-text-muted);
-    font-size: 11px;
+    color: var(--dc-text-muted);
+    font-size: var(--dc-type-label-size);
+    font-weight: var(--dc-type-label-weight);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -314,8 +310,9 @@
   .value {
     max-width: 100%;
     overflow: hidden;
-    font-size: 18px;
-    font-weight: 600;
+    font-size: var(--dc-type-heading-size);
+    line-height: var(--dc-type-heading-line);
+    font-weight: var(--dc-type-heading-weight);
     font-variant-numeric: tabular-nums;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -324,35 +321,17 @@
   .value.warn {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    color: var(--color-danger);
-    font-size: 13px;
+    gap: var(--dc-space-gap-inline);
+    color: var(--dc-status-bad-fg);
+    font-size: var(--dc-type-title-size);
+    line-height: var(--dc-type-title-line);
   }
 
   .value.blank {
-    color: var(--color-text-subtle);
-    font-size: 13px;
+    color: var(--dc-text-faint);
+    font-size: var(--dc-type-title-size);
+    line-height: var(--dc-type-title-line);
     font-style: italic;
-    font-weight: 400;
-  }
-
-  .none,
-  .error {
-    margin: 4px 0;
-    font-size: 12px;
-  }
-
-  .none {
-    width: 100%;
-  }
-
-  .error {
-    color: var(--color-danger);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation-duration: 2.4s;
-    }
+    font-weight: var(--dc-type-body-weight);
   }
 </style>

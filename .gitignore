@@ -17,6 +17,8 @@
 /fuzz/target/
 /fuzz/corpus/
 /fuzz/artifacts/
+# external read-only reference
+/craft-libs/
 # test output
 **/*.snap.new
 /out/

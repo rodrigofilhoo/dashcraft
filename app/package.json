@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "gallery": "vite --open /gallery.html",
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json && npm run test",
@@ -12,7 +13,14 @@
     "tauri": "tauri",
     "bindings": "cargo test -p dashcraft-app --lib export_bindings",
     "gen:ops": "node scripts/gen-ops.mjs --write",
-    "check:ops": "node scripts/gen-ops.mjs"
+    "check:ops": "node scripts/gen-ops.mjs",
+    "gen:tokens": "node scripts/gen-tokens.mjs --write",
+    "check:tokens": "node scripts/gen-tokens.mjs",
+    "gen:icons": "node scripts/gen-icons.mjs --write",
+    "check:icons": "node scripts/gen-icons.mjs",
+    "lint:css": "stylelint \"src/**/*.{css,svelte}\"",
+    "lint:design": "node scripts/design-lint.mjs --deny-unused",
+    "lint": "npm run lint:css && npm run lint:design"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.5",
@@ -23,6 +31,9 @@
     "@tauri-apps/cli": "^2.12.6",
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^26.6.6",
+    "postcss-html": "^1.7.0",
+    "stylelint": "^16.14.1",
+    "stylelint-declaration-strict-value": "^1.10.10",
     "svelte": "^5.59.1",
     "svelte-check": "^4.7.8",
     "typescript": "~6.0.3",

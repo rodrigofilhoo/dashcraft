@@ -1,9 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Icon from './Icon.svelte'
+  import { Icon, IconButton, Text, Tooltip, focusTrap } from '../lib/craft'
   import QueriesView from './views/QueriesView.svelte'
   import type { ModelTreeDto } from '../lib/bindings'
-  import { modal } from '../lib/modal'
   import { NOT_AVAILABLE } from '../lib/shell'
 
   // Home → Transform data: a read-only stand-in for Desktop's Power Query Editor window — the
@@ -29,12 +28,20 @@
   }
 </script>
 
-<div class="pq" role="dialog" aria-modal="true" aria-label="Power Query Editor (read-only)" tabindex="-1" use:modal onkeydown={keydown}>
+<div class="pq" role="dialog" aria-modal="true" aria-label="Power Query Editor (read-only)" tabindex="-1" use:focusTrap onkeydown={keydown}>
   <header>
-    <Icon name="transformData" size={18} />
-    <h2>Power Query Editor <span class="muted">— read-only</span></h2>
-    <span class="note">Queries are evaluated offline by DashCraft's M engine on Refresh; editing is {NOT_AVAILABLE.toLowerCase()}.</span>
-    <button class="close" onclick={onclose} title="Close (Esc)" aria-label="Close"><Icon name="close" size={16} /></button>
+    <Icon name="transformData" size="lg" />
+    <Text as="h2" role="heading">
+      Power Query Editor <Text role="heading" shade="muted">— read-only</Text>
+    </Text>
+    <span class="note">
+      <Text role="label" shade="muted" truncate>
+        Queries are evaluated offline by DashCraft's M engine on Refresh; editing is {NOT_AVAILABLE.toLowerCase()}.
+      </Text>
+    </span>
+    <Tooltip text="Close (Esc)">
+      <IconButton icon="close" label="Close" size="sm" onclick={onclose} />
+    </Tooltip>
   </header>
   <div class="body">
     <QueriesView {tree} {selected} onselect={(id) => (selected = id)} />
@@ -44,55 +51,32 @@
 <style>
   .pq {
     position: fixed;
-    inset: 24px;
-    z-index: 190;
+    inset: var(--dc-size-window-cascade);
+    z-index: var(--dc-layer-dialog);
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 6px;
-    background: var(--color-pane);
-    box-shadow: 0 16px 48px rgb(0 0 0 / 0.28);
+    border: var(--dc-stroke-thin) solid var(--dc-line-frame);
+    border-radius: var(--dc-radius-window);
+    background-color: var(--dc-surface-raised);
+    color: var(--dc-text-normal);
+    box-shadow: var(--dc-shadow-floating);
     outline: none;
   }
 
   header {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 10px 8px 14px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-chrome);
-    border-radius: 6px 6px 0 0;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 600;
+    gap: var(--dc-space-gap-item);
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-window) var(--dc-radius-window) 0 0;
+    background-color: var(--dc-surface-chrome);
   }
 
   .note {
     flex: 1;
+    min-width: 0;
     overflow: hidden;
-    color: var(--color-text-muted);
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .close {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  .close:hover {
-    background: var(--color-hover);
   }
 
   .body {

@@ -79,12 +79,6 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
 
 ## 3. Golden rules
 
-1. **Stay clean-room.** No verbatim third-party code, comments or non-trivial tables. Permissive
-   (MIT, Apache-2.0, BSD, CC0) references may be structurally ported only with attribution in
-   `crates/pbi-vertipaq/REFERENCES.md` and `THIRD_PARTY_NOTICES.md` ([ADR-0003](docs/adr/0003-vertipaq-xpress9-cleanroom.md)).
-   Don't read copyleft or unknown-licence sources. No disassembly, decompilation or debugging of
-   Microsoft binaries. The storytold/ArtCraft (*Craft) repositories are inspiration for patterns
-   only; the ones without a licence are strictly read-only: never copy or vendor from them.
 2. **Never commit or describe real or internal reports or data.** Tests, fixtures, docs, examples,
    comments, snapshots and commit messages use only the synthetic Acme Outfitters example and
    licensed public samples (§7). No names, numbers, screenshots, storage URLs or observations
@@ -134,10 +128,6 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
     layers`. No blanket `#[allow]`, no skipped hooks, no deleted tests to get green.
 16. **Commit trailer** on every commit (agents commit only when asked; the orchestrator commits waves):
     `Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>`.
-17. **Public repository rule.** This repository is public (`github.com/Jxck-S/dashcraft`, MIT OR
-    Apache-2.0). Everything committed is published: it must never contain internal data (rule 2): no
-    internal IDs, URLs, tenant, workspace or storage names, report data, or commit messages naming
-    them. Review the staged diff for that before every push.
 
 ## 4. Architecture decisions (summary)
 
@@ -277,6 +267,7 @@ pwsh scripts/groundtruth/Record-GroundTruth.ps1 -Refresh      # Windows + Deskto
 
 # App (CI `app` job; Linux needs the webkit2gtk-4.1 dev packages)
 (cd app && npm ci && npm run check && npm run build)   # build produces app/dist, embedded by Tauri
+(cd app && npm run check:tokens && npm run check:icons && npm run lint)
 cargo clippy -p dashcraft-app --all-targets -- -D warnings
 cargo test -p dashcraft-app                  # mock runtime, no window; also regenerates bindings.ts
 (cd app && npm run bindings)               # after changing an IPC command or DTO; commit bindings.ts
@@ -373,12 +364,15 @@ hash once known and anything left open. Keep entries short; details go in the co
 - Product name: **DashCraft**. Describe it as a tool that "opens Power BI files"; never use
   "Power BI" in the product name, app name or icon.
 - "Power BI" and "Microsoft" are trademarks of Microsoft, used nominatively only, to say which
-  files we read. No Microsoft or Power BI logos, icons, images or CSS, except the MIT-licensed
-  Fluent UI System Icons already vendored under `app/src/assets/icons/`. Fonts: Selawik and Carlito
-  are bundled unmodified (OFL Reserved Font Names).
+  files we read. No Microsoft or Power BI logos, icons, images or CSS are used beyond the
+  Craft-sourced Lucide (ISC) and Phosphor (MIT) SVGs and the remaining MIT-licensed Fluent UI
+  System Icons listed in `app/scripts/icon-map.json` under `app/src/assets/icons/`. Fonts: Inter
+  (UI chrome), Selawik and Carlito are bundled unmodified (OFL Reserved Font Names).
 - DashCraft is not affiliated with or endorsed by Microsoft, storytold/ArtCraft or any other
   product named "DashCraft"; the root [`NOTICE`](NOTICE) says so (linked from the README, shown
-  in the app's About page and installed with it). Don't style the project like ArtCraft.
+  in the app's About page and installed with it). DashCraft adopts the Craft design system
+  (`storytold/craft-libs`, MIT OR Apache-2.0) for tokens, primitives and visual engineering (§12)
+  while keeping DashCraft branding exclusively — never use the "ArtCraft" name, logo or theme name.
 - Names ([ADR-0009](docs/adr/0009-naming-dashcraft.md), [ADR-0010](docs/adr/0010-dashcraft-everywhere.md)):
   binary `dashcraft`, app `dashcraft-app`, front-end crates `dashcraft-cli` / `dashcraft-app`,
   library crates `pbi-*`, environment variables `DASHCRAFT_*`, export metadata keys and model
@@ -390,3 +384,34 @@ hash once known and anything left open. Keep entries short; details go in the co
 - One commit per milestone or coherent change; imperative subject with a scope or milestone prefix
   (`feat(ops): …`, `perf(render): …`, `docs: …`, `M1: …`).
 - Run the gates of §7 for what you touched first, and include the trailer of rule 16.
+
+## 12. Design system (UI)
+
+The app follows the Craft design system (`craft-libs`, MIT OR Apache-2.0), ported to CSS + Svelte 5.
+Branding is exclusively DashCraft; never use the "ArtCraft" name, logo or theme name.
+
+1. **Ask for meaning, never raw values.** Screens and features (`app/src/components/**`,
+   `App.svelte`) never write raw colors (hex, rgb, hsl, named), `px`, radii, shadows, durations or
+   z-index. Use `var(--dc-…)` tokens and primitives from `app/src/lib/craft/`.
+2. **Layers.** `tokens` (`lib/craft/tokens/`) → `behavior` (`lib/craft/behavior/`, pure TS, no CSS)
+   → `primitives` → `controls` → `composites` → `patterns` → screens. Each layer depends only on
+   lower layers.
+3. **Tokens are generated.** `tokens.css`/`tokens.ts` come from `npm run gen:tokens` using
+   `craft-libs`; never edit them by hand. App overrides and layout tokens live in
+   `lib/craft/tokens/app.css`.
+4. **Component-specific measures** use named constants (`--dc-const-*` or a `const` with a
+   `design: const` comment), derived from a semantic role whenever they need to follow density.
+5. **Mandatory primitives.** No raw `<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>`,
+   `role="menu"`, hand-written icon `<svg>`, or native `title=` tooltip outside `lib/craft/`.
+   Missing a primitive? Build it in `lib/craft/` with a story in the gallery.
+6. **Report content is not app UI.** `pbi-render` SVGs and HTML controls rendered inside the
+   report page use `--dc-report-*` (fixed Power BI appearance) and do not follow the app theme.
+7. **Exceptions** require `design: allow(<rule>, <reason>)` (or `allow-start`/`allow-end`). Empty or
+   unused markers are errors.
+8. **Gates:** `npm run check:tokens`, `npm run check:icons`, and `npm run lint` (Stylelint +
+   `design-lint` with empty baseline and `--deny-unused`) must pass in CI.
+9. **Accessibility:** contrast follows Craft §5.7.3 (4.5:1 text, 3:1 non-textual cues; high
+   contrast 7:1 / 4.5:1), focus rings use `--dc-line-focus` and `--dc-stroke-focus`, and motion drops
+   to zero when reduced.
+10. **Light, dark and high contrast** (plus Compact and Comfortable densities) must work on every
+    new screen; the gallery (`npm run gallery`) shows all combinations.

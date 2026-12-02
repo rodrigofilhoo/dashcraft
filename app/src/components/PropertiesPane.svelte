@@ -1,20 +1,6 @@
-<script module lang="ts">
-  /** The editable properties of the selected measure, column or table (`model.*.update`). */
-  export interface PropertyEdit {
-    /** The object's id (`details.id`): the fields belong to this object. */
-    id: number
-    description: string | null
-    /** Shown for a measure or column; `undefined` hides the field (tables). */
-    displayFolder?: string | null
-    formatString?: string | null
-    /** Applies one changed field (`''` clears it); resolves an error message or `null`. */
-    commit: (field: 'description' | 'displayFolder' | 'formatString', value: string) => Promise<string | null>
-  }
-</script>
-
 <script lang="ts">
+  import { Button, EmptyState, Notice, Text, Tooltip } from '../lib/craft'
   import CodeView from './CodeView.svelte'
-  import Icon from './Icon.svelte'
   import PropertyField from './PropertyField.svelte'
   import type { ObjectDetailsDto, ObjectKindDto } from '../lib/bindings'
 
@@ -62,21 +48,44 @@
   }
 </script>
 
+<script module lang="ts">
+  /** The editable properties of the selected measure, column or table (`model.*.update`). */
+  export interface PropertyEdit {
+    /** The object's id (`details.id`): the fields belong to this object. */
+    id: number
+    description: string | null
+    /** Shown for a measure or column; `undefined` hides the field (tables). */
+    displayFolder?: string | null
+    formatString?: string | null
+    /** Applies one changed field (`''` clears it); resolves an error message or `null`. */
+    commit: (field: 'description' | 'displayFolder' | 'formatString', value: string) => Promise<string | null>
+  }
+</script>
+
 <section class="properties" aria-label="Properties" aria-busy={loading}>
   {#if error}
-    <p class="error-hint">{error}</p>
+    <div class="pad">
+      <Notice tone="bad">{error}</Notice>
+    </div>
   {:else if !details}
-    <p class="empty-hint">{loading ? 'Loading…' : 'Select a table, field, query, page, visual or filter.'}</p>
+    <EmptyState title={loading ? 'Loading…' : 'Select a table, field, query, page, visual or filter.'} />
   {:else}
     <header class="object-header" class:stale={loading}>
-      <span class="kind">{KIND_LABELS[details.kind]}</span>
-      <h3 title={details.name}>{details.name}</h3>
-      {#if details.parent}<span class="parent muted" title={details.parent}>in {details.parent}</span>{/if}
+      <span class="kind"><Text role="caption" tone="accent">{KIND_LABELS[details.kind]}</Text></span>
+      <h3 title={details.name}><Text role="heading" as="span">{details.name}</Text></h3>
+      {#if details.parent}
+        <span class="parent" title={details.parent}>
+          <Text role="label" shade="muted" truncate>in {details.parent}</Text>
+        </span>
+      {/if}
       {#if explain && details.kind === 'measure'}
-        <button class="explain" disabled={!explain.enabled} onclick={explain.run} title={explain.title}>
-          <Icon name="ai" size={14} />
-          Explain with AI
-        </button>
+        <div class="explain-wrap">
+          <Tooltip text={explain.title} placement="left">
+            <Button size="sm" icon="ai" disabled={!explain.enabled} onclick={explain.run}>
+              Explain with AI
+            </Button>
+          </Tooltip>
+        </div>
       {/if}
     </header>
 
@@ -93,7 +102,7 @@
         </div>
       {/key}
     {:else if details.description}
-      <p class="description">{details.description}</p>
+      <p class="description"><Text role="body" shade="muted">{details.description}</Text></p>
     {/if}
 
     {#if properties.length > 0}
@@ -125,7 +134,7 @@
 
     {#if details.extra.length > 0}
       <details class="section">
-        <summary title="Properties DashCraft does not model yet; kept for lossless round-tripping">Other properties ({details.extra.length})</summary>
+        <summary><Tooltip text="Properties DashCraft does not model yet; kept for lossless round-tripping">Other properties ({details.extra.length})</Tooltip></summary>
         <dl class="props">
           {#each details.extra as a, i (i)}
             <dt class="mono">{a.label}</dt>
@@ -137,7 +146,7 @@
 
     {#if details.origin}
       <p class="origin" title="Source file in the opened folder or archive">
-        <span class="muted">Source</span>
+        <Text role="label" shade="muted">Source</Text>
         <code>{details.origin}</code>
       </p>
     {/if}
@@ -148,85 +157,65 @@
   .properties {
     height: 100%;
     overflow: auto;
-    padding-bottom: 16px;
+    padding-bottom: var(--dc-space-pad-roomy);
+  }
+
+  .pad {
+    padding: var(--dc-space-pad-regular);
   }
 
   .object-header {
-    padding: 0 12px 8px;
-    border-bottom: 1px solid var(--color-border);
+    padding: 0 var(--dc-space-pad-regular) var(--dc-space-pad-regular);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .object-header.stale {
-    opacity: 0.6;
+    opacity: var(--dc-opacity-disabled);
   }
 
   .kind {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
+    display: block;
+    font-weight: var(--dc-type-body-strong-weight);
     text-transform: uppercase;
-    color: var(--color-brand);
   }
 
   h3 {
-    margin: 2px 0 0;
-    font-size: 15px;
+    margin: var(--dc-space-gap-tight) 0 0;
     overflow-wrap: anywhere;
   }
 
   .parent {
     display: block;
-    font-size: 12px;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
-  .explain {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-top: 6px;
-    padding: 2px 9px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 3px;
-    background: var(--color-pane);
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .explain:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .explain:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
+  .explain-wrap {
+    margin-top: var(--dc-space-gap-stack);
   }
 
   .edit {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px 2px;
+    gap: var(--dc-space-gap-item);
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment) var(--dc-space-gap-tight);
   }
 
   .description {
-    margin: 8px 12px 0;
-    color: var(--color-text-muted);
+    margin: var(--dc-space-gap-item) var(--dc-space-pad-segment) 0;
     white-space: pre-wrap;
   }
 
   .props {
+    --dc-const-prop-label-col: 80px; /* const: largura mínima da coluna de rótulos em Propriedades */
     display: grid;
-    grid-template-columns: minmax(80px, max-content) 1fr;
-    gap: 5px 12px;
+    grid-template-columns: minmax(var(--dc-const-prop-label-col), max-content) 1fr;
+    gap: var(--dc-space-gap-inline) var(--dc-space-gap-section);
     margin: 0;
-    padding: 10px 12px;
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
   }
 
   dt {
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
     overflow-wrap: anywhere;
   }
 
@@ -238,51 +227,49 @@
   }
 
   dd[title] {
-    text-decoration: underline dotted var(--color-text-subtle);
-    text-underline-offset: 3px;
+    text-decoration: underline dotted var(--dc-text-faint);
+    text-underline-offset: var(--dc-stroke-heavy);
     cursor: help;
   }
 
   .mono {
-    font-family: var(--font-mono);
-    font-size: 12px;
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
   }
 
   .code-block {
-    margin: 0 12px 10px;
+    margin: 0 var(--dc-space-pad-segment) var(--dc-space-gap-item);
   }
 
   .section {
-    margin: 0 12px 6px;
-    border-top: 1px solid var(--color-border);
+    margin: 0 var(--dc-space-pad-segment) var(--dc-space-gap-stack);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .section summary {
-    padding: 6px 0;
-    color: var(--color-text-muted);
+    padding: var(--dc-space-pad-control) 0;
+    color: var(--dc-text-muted);
     cursor: pointer;
   }
 
   .section .props {
-    padding: 0 0 8px;
+    padding: 0 0 var(--dc-space-pad-regular);
   }
 
   .origin {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    margin: 6px 12px 0;
-    padding-top: 8px;
-    border-top: 1px solid var(--color-border);
-    font-size: 12px;
+    gap: var(--dc-space-gap-tight);
+    margin: var(--dc-space-gap-stack) var(--dc-space-pad-segment) 0;
+    padding-top: var(--dc-space-pad-regular);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   .origin code {
     overflow-wrap: anywhere;
-  }
-
-  .error-hint {
-    margin: 12px;
-    color: var(--color-danger);
   }
 </style>

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="app/src-tauri/icons/app-icon.svg" width="128" height="128" alt="DashCraft icon: a bar chart with a trend line on a teal tile">
+  <img src="app/src-tauri/icons/app-icon.png" width="128" height="128" alt="DashCraft icon: a fox portrait on a yellow rounded tile">
 </p>
 
 <h1 align="center">DashCraft</h1>
@@ -156,6 +156,7 @@ target/release/dashcraft inspect path/to/report.pbix
 
 cd app && npm install
 npm run tauri dev -- -- path/to/report.pbix              # the desktop app
+npm run gallery                                          # dev-only UI component gallery
 ```
 
 Try it on the example in this repository: open
@@ -201,8 +202,10 @@ Installers for macOS, Windows and Linux are built by the release workflow
 ## License and notices
 
 DashCraft is open source under either the [MIT License](LICENSE-MIT) or the
-[Apache License, Version 2.0](LICENSE-APACHE), at your option. Bundled assets: the Selawik and Carlito
-fonts (SIL OFL 1.1, unmodified) and Fluent UI System Icons (MIT); no Power BI icons, images or CSS.
+[Apache License, Version 2.0](LICENSE-APACHE), at your option. Bundled assets: Inter, Selawik and
+Carlito fonts (SIL OFL 1.1, unmodified), Lucide icons (ISC), Phosphor icons (MIT), Craft-derived
+design tokens (`storytold/craft-libs`, MIT OR Apache-2.0) and Fluent UI System Icons (MIT) for
+Power BI visual types and domain glyphs; no Power BI icons, images or CSS.
 The XPress9, ABF and VertiPaq decoders are clean-room implementations; shipping PBIX data decoding
 in a release needs the legal review recorded in [ADR-0003](docs/adr/0003-vertipaq-xpress9-cleanroom.md).
 Third-party attributions: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

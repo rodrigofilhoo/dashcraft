@@ -1,6 +1,6 @@
 <script lang="ts">
   import CodeView from '../CodeView.svelte'
-  import Icon from '../Icon.svelte'
+  import { Button, EmptyState, Icon, ListRow, Notice, SearchField, Text, Tooltip } from '../../lib/craft'
   import type { TmdlViewDto } from '../../lib/bindings'
   import { NOT_AVAILABLE } from '../../lib/shell'
 
@@ -38,35 +38,45 @@
 
 <div class="tmdl-view">
   <div class="command-bar">
-    <button class="cmd" disabled title={`Apply — ${NOT_AVAILABLE}`}><Icon name="play" size={14} /> Apply</button>
-    <span class="note" title={tmdl?.source === 'files' ? 'Read from the opened .tmdl files' : tmdl?.source === 'edited' ? 'The opened .tmdl files with the unsaved edits, as Save writes them' : 'Written by DashCraft from the model (pbi-tmdl)'}>
-      <Icon name="info" size={14} />
-      {#if loading}Loading…
-      {:else if !tmdl}—
-      {:else if tmdl.source === 'files'}Read-only · the project's TMDL files, verbatim ({tmdl.files.length})
-      {:else if tmdl.source === 'edited'}Read-only · the project's TMDL files with unsaved edits ({tmdl.files.length})
-      {:else}Read-only · TMDL generated from the model by DashCraft ({tmdl.files.length} scripts){/if}
-    </span>
+    <Tooltip text={`Apply — ${NOT_AVAILABLE}`}>
+      <Button variant="secondary" size="sm" icon="play" disabled>Apply</Button>
+    </Tooltip>
+    <Tooltip text={tmdl?.source === 'files' ? 'Read from the opened .tmdl files' : tmdl?.source === 'edited' ? 'The opened .tmdl files with the unsaved edits, as Save writes them' : 'Written by DashCraft from the model (pbi-tmdl)'}>
+      <span class="note">
+        <Icon name="info" size="sm" />
+        <Text role="label" shade="muted">
+          {#if loading}Loading…
+          {:else if !tmdl}—
+          {:else if tmdl.source === 'files'}Read-only · the project's TMDL files, verbatim ({tmdl.files.length})
+          {:else if tmdl.source === 'edited'}Read-only · the project's TMDL files with unsaved edits ({tmdl.files.length})
+          {:else}Read-only · TMDL generated from the model by DashCraft ({tmdl.files.length} scripts){/if}
+        </Text>
+      </span>
+    </Tooltip>
   </div>
   {#if error}
-    <p class="error" role="alert"><Icon name="warning" size={16} /> {error}</p>
+    <div class="error-box" role="alert">
+      <Notice tone="bad">{error}</Notice>
+    </div>
   {:else if tmdl}
     <div class="body">
       <nav class="scripts" aria-label="TMDL scripts">
-        <label class="search">
-          <Icon name="search" size={14} />
-          <input type="search" placeholder="Filter by name or text" bind:value={filter} aria-label="Filter scripts" />
-        </label>
+        <div class="search-box">
+          <SearchField size="sm" placeholder="Filter by name or text" bind:value={filter} ariaLabel="Filter scripts" />
+        </div>
         {#each folders as [folder, list] (folder)}
-          {#if folder}<h3>{folder}</h3>{/if}
+          {#if folder}
+            <h3 class="folder-heading"><Text role="label" shade="muted">{folder}</Text></h3>
+          {/if}
           {#each list as f (f.path)}
-            <button class:active={current?.path === f.path} onclick={() => (path = f.path)} title={f.path}>
-              <Icon name={f.table ? 'table' : 'document'} size={14} />
-              <span>{f.path.slice(f.path.lastIndexOf('/') + 1)}</span>
-            </button>
+            <Tooltip text={f.path} placement="right">
+              <ListRow selected={current?.path === f.path} icon={f.table ? 'table' : 'document'} onclick={() => (path = f.path)}>
+                {f.path.slice(f.path.lastIndexOf('/') + 1)}
+              </ListRow>
+            </Tooltip>
           {/each}
         {:else}
-          <p class="empty-hint">No script matches “{filter}”.</p>
+          <EmptyState icon="document" title={`No script matches “${filter}”.`} />
         {/each}
       </nav>
       <section class="script">
@@ -82,49 +92,33 @@
 
 <style>
   .tmdl-view {
+    --dc-const-tmdl-nav-w: 220px; /* const: largura da lista de scripts TMDL */
     display: flex;
     flex-direction: column;
     height: 100%;
-    background: var(--color-pane);
+    background: var(--dc-surface-panel);
   }
 
   .command-bar {
     display: flex;
     flex: none;
     align-items: center;
-    gap: 10px;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--color-border);
-  }
-
-  .cmd {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 26px;
-    padding: 0 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    font-size: 12px;
-  }
-
-  .cmd:disabled {
-    color: var(--color-text-disabled);
+    gap: var(--dc-space-gap-item);
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-segment);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .note {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    color: var(--color-text-muted);
-    font-size: 12px;
+    gap: var(--dc-space-gap-stack);
+    color: var(--dc-text-muted);
   }
 
   .body {
     display: grid;
     flex: 1;
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: var(--dc-const-tmdl-nav-w) minmax(0, 1fr);
     min-height: 0;
   }
 
@@ -132,66 +126,25 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding-bottom: 12px;
+    padding-bottom: var(--dc-space-gap-section);
     overflow: auto;
-    border-right: 1px solid var(--color-border);
-    background: var(--color-chrome);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-chrome);
   }
 
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 8px 8px 4px;
-    padding: 3px 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    color: var(--color-text-muted);
+  .scripts :global(.dc-tooltip-trigger) {
+    display: block;
+    width: 100%;
   }
 
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    outline: none;
-    background: transparent;
+  .search-box {
+    margin: var(--dc-space-pad-regular) var(--dc-space-pad-regular) var(--dc-space-pad-chip);
   }
 
-  h3 {
+  .folder-heading {
     margin: 0;
-    padding: 10px 12px 2px;
-    color: var(--color-text-muted);
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .scripts button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 12px;
-    border: none;
-    background: transparent;
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .scripts button span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .scripts button:hover {
-    background: var(--color-hover);
-  }
-
-  .scripts button.active {
-    background: var(--color-pane);
-    box-shadow: inset 3px 0 0 var(--color-brand);
-    font-weight: 600;
+    padding: var(--dc-space-pad-segment) var(--dc-space-gap-section) var(--dc-space-gap-tight);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .script {
@@ -199,18 +152,14 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    padding: 8px;
+    padding: var(--dc-space-pad-regular);
   }
 
   .script :global(.code-view) {
     flex: 1;
   }
 
-  .error {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 24px;
-    color: var(--color-text-muted);
+  .error-box {
+    margin: var(--dc-space-inset-page-margin);
   }
 </style>

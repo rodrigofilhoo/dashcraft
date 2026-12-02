@@ -16,26 +16,31 @@ command run by the one generic IPC command `ops_execute` → `Registry::execute`
 
 ```
 app/
-  index.html, vite.config.ts, svelte.config.js, tsconfig*.json
+  index.html, gallery.html, vite.config.ts, svelte.config.js, tsconfig*.json, design-lint.config.json
   docs/desktop-ui-reference.md   Desktop element → Desktop location → DashCraft status, with sources
   src/                 Svelte UI
     App.svelte         the Desktop-style shell: title bar, ribbon, view rail, the five views, right
                        panes, page tabs, status bar; document, refresh, CSV and selection state
-    app.css            theme tokens (light Desktop palette) and the Selawik / Carlito @font-face rules
-    assets/icons/      the Fluent UI System Icons used (SVG, MIT — LICENSE)
-    assets/fonts/      Selawik (SIL OFL 1.1 — OFL.txt), the Segoe UI fallback; carlito/: Carlito
-                       (SIL OFL 1.1 — carlito/OFL.txt), the report canvas's Calibri
-    components/shell/  TitleBar (QAT, title, search), Ribbon, Menu, Backstage (File), ViewRail,
+    app.css            imports Craft tokens, app semantic layer and Inter / Selawik / Carlito @font-face rules
+    assets/icons/      Craft Lucide/Phosphor SVGs (`craft/`) and remaining Fluent UI System Icons
+                       (SVG, MIT — LICENSE) for Power BI visual types and domain glyphs
+    assets/fonts/      Inter (`inter/OFL.txt`, UI chrome), Selawik (`OFL.txt`, fallback), and Carlito
+                       (`carlito/OFL.txt`, the report canvas's Calibri)
+    components/shell/  TitleBar (QAT, title, search), Ribbon, Backstage (File), ViewRail,
                        Pane (collapsible right pane), PageTabs, FormulaBar, StatusBar
-    components/panes/  DataPane, FiltersPane, VisualizationsPane, SelectionPane
+    components/panes/  DataPane, FiltersPane, VisualizationsPane, SelectionPane, BookmarksPane
     components/views/  ReportView + ReportCanvas (the rendered, interactive page), TableView (DataGrid,
                        ColumnStatsPanel, PeopleDialog), ModelView (diagram), DaxQueryView,
                        TmdlView, QueriesView, MeasuresPanel
     components/ai/     the opt-in AI features: OptionsDialog + AiOptionsPage (Options → AI),
                        ConsentDialog (previews the exact request), ExplainPane, SuggestMeasureDialog,
                        Markdown (safe rendering of answers)
-    components/        PropertiesPane (+ PropertyField, its editable fields), PowerQueryDialog, RelationshipsDialog, RefreshPanel,
-                       CsvDialog, DiagnosticsPanel, Modal, CodeView, Toasts, DropOverlay, Icon
+    components/        AppearanceOptionsPage, AutoRecoveryOptionsPage, PropertiesPane (+ PropertyField),
+                       PowerQueryDialog, RelationshipsDialog, CompareDialog, ViewAsDialog, RefreshPanel,
+                       CsvDialog, DiagnosticsPanel, CodeView, Toasts, DropOverlay
+    lib/craft/         Craft design system: generated tokens (`tokens/`), runtime theme (`theme.svelte.ts`),
+                       pure TS behavior (`behavior/`), `primitives/`, `controls/`, `composites/`,
+                       `patterns/`, and dev-only `gallery/`
     lib/bindings.ts    GENERATED typed IPC client + events (tauri-specta), do not edit
     lib/ops.gen.ts     GENERATED types + `makeOps` wrappers of every command of the app's registry
                        (core + `ai.*`), do not edit (`npm run gen:ops`)
@@ -48,14 +53,16 @@ app/
     lib/markdown.ts    minimal Markdown → fully escaped HTML for AI answers (no DOM; links as text)
     lib/ribbon.ts      the ribbon of each view (tabs, groups, buttons, enabled state, actions)
     lib/shell.ts       shell types (views, zoom modes, ribbon controls, menus)
-    lib/icons.ts       semantic icon names → vendored Fluent SVGs
+    lib/icons.ts       semantic icon names → Craft packs (`icons.gen.ts`) and Fluent fallbacks
     lib/visuals.ts     Visualizations gallery (Desktop order) and visual-type icons
     lib/canvas.ts      report canvas helpers: SVG sanitizer (DOMParser, id prefixing), hit ids, hit-testing
     lib/model.ts       UI helpers over the DTOs: search filtering, labels, Queries-view items
     lib/data.ts        UI helpers over the data results: table states, refresh runs, tooltips, SQL quoting
   scripts/gen-ops.mjs  runs the ops.gen.ts generator (a pbi-ai test) with or without --write
-  tests/markdown.test.ts  the Markdown renderer's escaping tests (`node --test`, part of `npm run check`)
-  tests/editing.test.ts   the editing helpers' tests (same runner)
+  scripts/gen-tokens.mjs  generates `lib/craft/tokens/tokens.{css,ts}` from `craft-libs` (`npm run check:tokens`)
+  scripts/gen-icons.mjs   copies mapped Craft icons and generates `lib/craft/icons.gen.ts` (`npm run check:icons`)
+  scripts/design-lint.mjs checks Svelte/CSS/TS against design-system rules (`npm run lint:design`)
+  tests/*.test.ts      unit tests (`node --test`, part of `npm run check`)
   src-tauri/           Rust crate `dashcraft-app` (lib `dashcraft_app_lib` + bin `dashcraft-app`)
     src/ops.rs         `ops_execute` / `ops_cancel` / `ops_catalog`: the bridge to `pbi_ops::Registry`
     src/ai.rs          installs the AI host (`<app config dir>/ai.json`, OS keychain); ai/demo.rs: the
@@ -71,7 +78,7 @@ app/
                        files, running requests (cancel tokens), progress sink
     tauri.conf.json    window, CSP, bundle targets (app/dmg/msi/appimage/deb)
     capabilities/      ACL: core:default + window title + dialog:allow-open / allow-save only
-    icons/             generated from `icons/app-icon.svg` with `scripts/make-app-icon.sh`
+    icons/             generated from `icons/app-icon.png` with `scripts/make-app-icon.sh`
 ```
 
 ## The Desktop shell (m4-desktop-shell)
@@ -134,10 +141,35 @@ Desktop location (sources: Microsoft Learn) and what DashCraft does with it. In 
 - **Status bar**: view text (Page X of Y, table / column, query status), the status message, data
   state (cached / loaded / refreshing / errors → refresh panel), diagnostics counters (→
   diagnostics panel), zoom slider with percentage and Fit.
-- Look: Desktop's light palette (off-white chrome, white panes, gray canvas surround, teal
-  selection, the yellow accent sparingly), Fluent UI System Icons (MIT), Selawik (OFL) after
-  Segoe UI; report text in Calibri uses Carlito (OFL). No Microsoft Power BI icons, images, logos
-  or CSS are used.
+- Look: Craft design system (`src/lib/craft/`, tokens from `storytold/craft-libs`, MIT OR Apache-2.0)
+  with DashCraft's teal/yellow accents, Lucide (ISC) and Phosphor (MIT) UI icons plus Fluent UI
+  System Icons (MIT) for Power BI visual types and domain glyphs, Inter (OFL) with Segoe UI /
+  Selawik (OFL) fallbacks for the UI chrome, and Carlito (OFL) for report text. No Microsoft Power
+  BI icons, images, logos or CSS are used.
+
+## Appearance and design system
+
+DashCraft's UI chrome uses the Craft design system (`src/lib/craft/`), with **File → Options →
+Appearance** (`AppearanceOptionsPage.svelte`, persisted in `localStorage` under
+`dashcraft.appearance`):
+
+- **Themes:** Light, Dark, or Match system (`data-theme`).
+- **Contrast:** Standard, High contrast, or Match system (`data-contrast`).
+- **Density:** Compact (default, Power BI Desktop density) or Comfortable (`data-density`).
+- **Motion:** Match system, Full, or Reduced (`data-motion` and `prefers-reduced-motion`).
+- **Report canvas isolation:** report pages rendered by `pbi-render` and HTML slicer/filter controls
+  over the page use fixed Power BI appearance tokens (`--dc-report-*`) and do not follow the app
+  theme.
+
+For UI development without launching the Tauri backend, run the dev-only component gallery:
+
+```sh
+cd app
+npm run gallery          # serves /gallery.html in Vite dev (excluded from production dist/)
+```
+
+Design-system checks (run in CI): `npm run check:tokens`, `npm run check:icons`, and `npm run lint`
+(`stylelint` + `scripts/design-lint.mjs --deny-unused`).
 
 ## Features (m1-app, m2-grid)
 
@@ -698,8 +730,8 @@ shared with `dashcraft ai login`). AI is **off by default**; the UI ([docs/AI.md
   http plugin. File access happens only in Rust commands (documents, `blob-map.json`, CSVs: read
   only; writes: File → Recent's `recent-files.json` in the app config folder, File → Save into the
   opened PBIP project, and File → Save as / Export to the folder or path chosen in the dialog).
-- Icons are inline SVG from the vendored Fluent files (`{@html}` of static assets, never of
-  document data); fonts are bundled (`font-src 'self'`).
+- Icons are inline SVG from the vendored Craft (Lucide/Phosphor) and Fluent icon files (`{@html}`
+  of static assets, never of document data); fonts are bundled (`font-src 'self'`).
 - Report pages are SVG produced by pbi-render (text XML-escaped, images only as `data:image/…`),
   still parsed with `DOMParser` and sanitized before insertion (never `{@html}`): no scripts,
   `foreignObject`, styles, links, animations, event handler attributes or external references.

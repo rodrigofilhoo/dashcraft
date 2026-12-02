@@ -1,0 +1,25 @@
+{
+  "paths": ["src"],
+  "ignore": [
+    "../craft-libs/**",
+    "src/assets/**",
+    "src/lib/ops.gen.ts",
+    "src/lib/bindings.ts"
+  ],
+  "baseline": "design-lint.baseline.json",
+  "severity": {
+    "token/legacy": "error"
+  },
+  "exempt": [
+    {
+      "path": "src/lib/craft/tokens",
+      "rules": ["*"],
+      "reason": "camada de tokens"
+    },
+    {
+      "path": "src/lib/craft/gallery",
+      "rules": ["primitive/bypass"],
+      "reason": "galeria mostra primitivos crus"
+    }
+  ]
+}

@@ -1,14 +1,12 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import Icon from '../Icon.svelte'
-  import Menu from '../shell/Menu.svelte'
+  import { Button, Icon, IconButton, Menu, Tooltip, type IconName, type MenuEntry } from '../../lib/craft'
   import * as backend from '../../lib/backend'
   import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
   import type { CanvasInteractionOut } from '../../lib/ops'
   import { contains, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
-  import type { IconName } from '../../lib/icons'
   import type { MenuItem } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
   import { handleX, parseRangeInput, periodFor, rangeBound, rangeText, relativePeriods, step, valueAt } from '../../lib/slicerRange'
@@ -882,22 +880,28 @@
 >
   {#if wireframe}
     {#each page.visuals.filter((v) => !v.isGroup && !v.hidden) as v (v.id)}
-      <button
+      <div
         class="wire"
         class:selected={selectedVisualId === v.id}
         style:left={px(v.position.x)}
         style:top={px(v.position.y)}
         style:width={px(v.position.width)}
         style:height={px(v.position.height)}
-        onclick={(e) => {
-          e.stopPropagation()
-          onselectvisual(v.id)
-        }}
-        title={`${label(v)} (${visualKind(v.visualType).label})`}
       >
-        <Icon name={visualKind(v.visualType).icon} size={14} />
-        <span>{label(v)}</span>
-      </button>
+        <Tooltip text={`${label(v)} (${visualKind(v.visualType).label})`}>
+          <Button
+            variant="subtle"
+            size="sm"
+            onclick={(e) => {
+              e.stopPropagation()
+              onselectvisual(v.id)
+            }}
+          >
+            <Icon name={visualKind(v.visualType).icon} size="sm" />
+            <span>{label(v)}</span>
+          </Button>
+        </Tooltip>
+      </div>
     {/each}
   {:else}
     <div class="svg-layer" bind:this={svgHost}></div>
@@ -924,35 +928,39 @@
           ></div>
         {/if}
       {/each}
+      <!-- design: allow-start(primitive/bypass, controles HTML de slicer sobre o relatório com aparência fixa do Power BI) -->
       {#if eraser}
-        <button
-          class="chrome-control eraser"
-          style:left={px(eraser.x)}
-          style:top={px(eraser.y)}
-          title="Clear selections"
-          aria-label="Clear selections"
-          onclick={(e) => {
-            e.stopPropagation()
-            void clearSlicer(eraser.visual)
-          }}
-        >
-          <Icon name="close" size={12} />
-        </button>
+        <Tooltip text="Clear selections">
+          <button
+            class="chrome-control eraser"
+            style:left={px(eraser.x)}
+            style:top={px(eraser.y)}
+            aria-label="Clear selections"
+            onclick={(e) => {
+              e.stopPropagation()
+              void clearSlicer(eraser.visual)
+            }}
+          >
+            <Icon name="close" size="sm" />
+          </button>
+        </Tooltip>
       {/if}
       {#each applyButtons as b (b.visual)}
-        <button
-          class="chrome-control apply-slicer"
-          style:left={px(b.x)}
-          style:top={px(b.y)}
-          title="Apply the pending selection"
-          onclick={(e) => {
-            e.stopPropagation()
-            void applySlicer(b.visual)
-          }}
-        >
-          Apply
-        </button>
+        <Tooltip text="Apply the pending selection">
+          <button
+            class="chrome-control apply-slicer"
+            style:left={px(b.x)}
+            style:top={px(b.y)}
+            onclick={(e) => {
+              e.stopPropagation()
+              void applySlicer(b.visual)
+            }}
+          >
+            Apply
+          </button>
+        </Tooltip>
       {/each}
+      <!-- design: allow-end -->
       {#if header}
         {@const h = header}
         {@const focused = rendered?.focus?.visual === h.visual}
@@ -961,54 +969,63 @@
             {@const levels = h.drill}
             {#each DRILL_BUTTONS as b (b.action)}
               {@const on = b.action === 'mode' && drillMode.includes(h.visual)}
-              <button
-                class="drill-button"
-                class:on
-                title={b.label}
-                aria-label={b.label}
-                aria-pressed={b.action === 'mode' ? on : undefined}
-                disabled={b.action === 'mode' ? !levels.canDrillDown && !on : !canDrill(levels, b.action, false)}
-                onclick={(e) => {
-                  e.stopPropagation()
-                  if (b.action === 'mode') toggleDrillMode(h.visual)
-                  else void drillAct(report.id, page.id, h.visual, b.action)
-                }}
-              >
-                <Icon name={b.icon} size={12} />
-              </button>
+              <Tooltip text={b.label}>
+                <IconButton
+                  icon={b.icon}
+                  label={b.label}
+                  size="sm"
+                  iconSize="sm"
+                  pressed={b.action === 'mode' ? on : undefined}
+                  disabled={b.action === 'mode' ? !levels.canDrillDown && !on : !canDrill(levels, b.action, false)}
+                  onclick={(e) => {
+                    e.stopPropagation()
+                    if (b.action === 'mode') toggleDrillMode(h.visual)
+                    else void drillAct(report.id, page.id, h.visual, b.action)
+                  }}
+                />
+              </Tooltip>
             {/each}
           {/if}
-          <button
-            class="drill-button"
-            class:on={focused}
-            title={focused ? 'Back to report' : 'Focus mode'}
-            aria-label={focused ? 'Back to report' : 'Focus mode'}
-            aria-pressed={focused}
-            onclick={(e) => {
-              e.stopPropagation()
-              toggleFocus(h.visual)
-            }}
-          >
-            <Icon name="fitPage" size={12} />
-          </button>
-          <button class="drill-button" title="More options" aria-label="More options" aria-haspopup="menu" onclick={(e) => openOptions(e, h.visual)}>
-            <Icon name="more" size={12} />
-          </button>
+          <Tooltip text={focused ? 'Back to report' : 'Focus mode'}>
+            <IconButton
+              icon="fitPage"
+              label={focused ? 'Back to report' : 'Focus mode'}
+              size="sm"
+              iconSize="sm"
+              pressed={focused}
+              onclick={(e) => {
+                e.stopPropagation()
+                toggleFocus(h.visual)
+              }}
+            />
+          </Tooltip>
+          <Tooltip text="More options">
+            <IconButton
+              icon="more"
+              label="More options"
+              size="sm"
+              iconSize="sm"
+              onclick={(e) => openOptions(e, h.visual)}
+            />
+          </Tooltip>
         </div>
       {/if}
       {#if rendered?.focus}
-        <button
-          class="chrome-control back-to-report"
-          style:left={px(4)}
-          style:top={px(2)}
-          onclick={(e) => {
-            e.stopPropagation()
-            void pageOp(() => backend.focusVisual(report.id, page.id, null))
-          }}
-        >
-          <Icon name="back" size={12} /> Back to report
-        </button>
+        <div class="chrome-control back-to-report" style:left={px(4)} style:top={px(2)}>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="back"
+            onclick={(e) => {
+              e.stopPropagation()
+              void pageOp(() => backend.focusVisual(report.id, page.id, null))
+            }}
+          >
+            Back to report
+          </Button>
+        </div>
       {/if}
+      <!-- design: allow-start(primitive/bypass, campos de entrada de slicer posicionados exatamente sobre o SVG do relatório) -->
       {#if searchEdit && searchRect}
         <input
           class="chrome-control slicer-search"
@@ -1123,6 +1140,7 @@
           {/each}
         </select>
       {/each}
+      <!-- design: allow-end -->
     </div>
 
     {#if !rendered && pending > 0}
@@ -1133,27 +1151,39 @@
     {/if}
     {#if failure && !rendered}
       <div class="failure" role="alert">
-        <Icon name="warning" size={20} />
+        <Icon name="warning" size="lg" />
         <p>The page could not be rendered.</p>
         <p class="detail">{failure}</p>
-        <button
+        <Button
+          variant="secondary"
+          size="sm"
           onclick={(e) => {
             e.stopPropagation()
             void load(report.id, page.id)
-          }}>Try again</button
+          }}
         >
+          Try again
+        </Button>
       </div>
     {/if}
   {/if}
 </div>
 
 {#if tip}
-  <div class="tooltip" class:warn={tip.warn} class:page-tip={!!tip.page} role="tooltip" style:left={`${tipLeft}px`} style:top={`${tipTop}px`}>
+  <div
+    class="tooltip"
+    class:diag={tip.warn || tip.code != null}
+    class:warn={tip.warn}
+    class:page-tip={!!tip.page}
+    role="tooltip"
+    style:left={`${tipLeft}px`}
+    style:top={`${tipTop}px`}
+  >
     {#if tip.page}
       <div class="tip-page" bind:this={tipPageHost} style:width={`${tip.page.width}px`} style:height={`${tip.page.height}px`}></div>
     {/if}
     {#if tip.text}
-      <p class="tip-text">{#if tip.warn}<Icon name="warning" size={14} />{/if}{tip.text}</p>
+      <p class="tip-text">{#if tip.warn}<Icon name="warning" size="sm" />{/if}{tip.text}</p>
     {/if}
     {#if tip.code}<pre>{tip.code}</pre>{/if}
     {#each tip.lines as l, i (i)}
@@ -1163,17 +1193,22 @@
 {/if}
 
 {#if menu}
-  <Menu items={menu.items} x={menu.x} y={menu.y} label={menu.label} onclose={() => (menu = null)} />
+  <Menu items={menu.items as readonly MenuEntry[]} x={menu.x} y={menu.y} label={menu.label} onclose={() => (menu = null)} />
 {/if}
 
 <style>
   .page {
+    --dc-const-handle-offset: -4px; /* const: deslocamento das alças de seleção sobre a borda */
+    --dc-const-slicer-btn: 20px; /* const: tamanho fixo do botão de limpar seleção do slicer */
+    --dc-const-apply-w: 48px; /* const: largura fixa do botão Apply do slicer */
+    --dc-const-apply-h: 22px; /* const: altura fixa do botão Apply do slicer */
+    --dc-const-slicer-search-pad-l: 24px; /* const: recuo à esquerda sobre ícone SVG de busca do slicer */
+    --dc-const-range-handle: 14px; /* const: diâmetro fixo da alça circular do slicer de intervalo */
+    --dc-const-progress-h: 2px; /* const: altura da barra de progresso no topo da página */
     position: relative;
     flex: none;
-    background: #fff;
-    box-shadow:
-      0 1.6px 3.6px rgb(0 0 0 / 0.13),
-      0 0.3px 0.9px rgb(0 0 0 / 0.11);
+    background: var(--dc-report-page-bg);
+    box-shadow: var(--dc-report-page-shadow);
     user-select: none;
   }
 
@@ -1190,7 +1225,7 @@
 
   /* Popups overflow the page; only the popup itself takes pointer events. */
   .overlay-layer {
-    z-index: 2;
+    z-index: var(--dc-layer-sticky);
     pointer-events: none;
   }
 
@@ -1213,42 +1248,42 @@
   }
 
   .chrome-layer {
-    z-index: 3;
+    z-index: var(--dc-layer-overlay);
     pointer-events: none;
   }
 
   .selected-outline {
     position: absolute;
-    border: 1px solid #8a8886;
+    border: var(--dc-stroke-thin) solid var(--dc-line-outline);
     pointer-events: none;
   }
 
   .handle {
     position: absolute;
-    width: 6px;
-    height: 6px;
-    border: 1px solid #605e5c;
-    background: #fff;
+    width: var(--dc-size-handle-sm);
+    height: var(--dc-size-handle-sm);
+    border: var(--dc-stroke-thin) solid var(--dc-overlay-handle-stroke);
+    background: var(--dc-overlay-handle-fill);
   }
 
   .tl {
-    top: -4px;
-    left: -4px;
+    top: var(--dc-const-handle-offset);
+    left: var(--dc-const-handle-offset);
   }
 
   .tr {
-    top: -4px;
-    right: -4px;
+    top: var(--dc-const-handle-offset);
+    right: var(--dc-const-handle-offset);
   }
 
   .bl {
-    bottom: -4px;
-    left: -4px;
+    bottom: var(--dc-const-handle-offset);
+    left: var(--dc-const-handle-offset);
   }
 
   .br {
-    right: -4px;
-    bottom: -4px;
+    right: var(--dc-const-handle-offset);
+    bottom: var(--dc-const-handle-offset);
   }
 
   /* Keyboard focus only (reading view shows no outline on click). */
@@ -1262,8 +1297,8 @@
   }
 
   .focus-target:focus-visible {
-    outline: 2px solid var(--color-brand);
-    outline-offset: 1px;
+    outline: var(--dc-stroke-focus) solid var(--dc-line-focus);
+    outline-offset: var(--dc-stroke-thin);
   }
 
   .chrome-control {
@@ -1274,126 +1309,89 @@
   .eraser {
     display: grid;
     place-items: center;
-    width: 20px;
-    height: 20px;
+    width: var(--dc-const-slicer-btn);
+    height: var(--dc-const-slicer-btn);
     padding: 0;
     border: none;
-    border-radius: 2px;
-    background: rgb(255 255 255 / 0.85);
-    color: #605e5c;
+    border-radius: var(--dc-radius-sm);
+    background: var(--dc-report-surface-overlay);
+    color: var(--dc-report-text-muted);
     cursor: pointer;
   }
 
+  .eraser:hover {
+    background: var(--dc-report-surface-hover);
+    color: var(--dc-report-text);
+  }
+
   .apply-slicer {
-    width: 48px;
-    height: 22px;
+    width: var(--dc-const-apply-w);
+    height: var(--dc-const-apply-h);
     padding: 0;
     border: none;
-    border-radius: 2px;
-    background: #117865;
-    color: #fff;
+    border-radius: var(--dc-radius-sm);
+    background: var(--dc-report-accent);
+    color: var(--dc-report-on-accent);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--dc-type-body-size);
     cursor: pointer;
   }
 
   .apply-slicer:hover {
-    background: #0e6253;
-  }
-
-  .eraser:hover {
-    background: #f3f2f1;
-    color: #252423;
+    background: var(--dc-report-accent-hover);
   }
 
   .drill-header {
     display: flex;
-    gap: 2px;
+    gap: var(--dc-space-gap-tight);
   }
 
-  .drill-button {
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: none;
-    border-radius: 2px;
-    background: rgb(255 255 255 / 0.85);
-    color: #605e5c;
-    cursor: pointer;
+  .drill-header :global(.dc-icon-button:not([aria-pressed='true'])) {
+    background: var(--dc-surface-panel);
+    color: var(--dc-text-muted);
   }
 
-  .drill-button:hover:not(:disabled) {
-    background: #f3f2f1;
-    color: #252423;
-  }
-
-  .drill-button.on {
-    background: var(--color-brand);
-    color: #fff;
-  }
-
-  .back-to-report {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    height: 22px;
-    padding: 0 8px;
-    border: none;
-    border-radius: 2px;
-    background: rgb(255 255 255 / 0.9);
-    color: #252423;
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .back-to-report:hover {
-    background: #f3f2f1;
-  }
-
-  .drill-button:disabled {
-    color: #c8c6c4;
-    cursor: default;
+  .drill-header :global(.dc-icon-button:hover:not(:disabled):not([aria-pressed='true'])) {
+    background: var(--dc-state-hover);
+    color: var(--dc-text-normal);
   }
 
   .slicer-search {
     box-sizing: border-box;
-    padding: 0 6px 0 24px;
-    border: 1px solid var(--color-brand);
+    padding: 0 var(--dc-space-pad-control) 0 var(--dc-const-slicer-search-pad-l);
+    border: var(--dc-stroke-thin) solid var(--dc-report-accent);
     border-radius: 0;
     outline: none;
-    background: #fff;
-    color: #252423;
-    font-family: Selawik, 'Segoe UI', sans-serif;
+    background: var(--dc-report-surface);
+    color: var(--dc-report-text);
+    font-family: var(--dc-font-ui);
   }
 
   .range-box,
   .relative-box {
     box-sizing: border-box;
-    padding: 0 4px;
-    border: 1px solid #c8c6c4;
+    padding: 0 var(--dc-space-gap-inline);
+    border: var(--dc-stroke-thin) solid var(--dc-report-border);
     border-radius: 0;
-    background: #fff;
-    color: #252423;
-    font-family: Selawik, 'Segoe UI', sans-serif;
-    font-size: 12px;
+    background: var(--dc-report-surface);
+    color: var(--dc-report-text);
+    font-family: var(--dc-font-ui);
+    font-size: var(--dc-type-body-size);
   }
 
   .range-box:focus,
   .relative-box:focus {
-    border-color: var(--color-brand);
+    border-color: var(--dc-report-accent);
     outline: none;
   }
 
   .range-handle {
     box-sizing: border-box;
-    width: 14px;
-    height: 14px;
-    border: 1px solid #605e5c;
+    width: var(--dc-const-range-handle);
+    height: var(--dc-const-range-handle);
+    border: var(--dc-stroke-thin) solid var(--dc-report-border-strong);
     border-radius: 50%;
-    background: #fff;
+    background: var(--dc-report-surface);
     cursor: grab;
     touch-action: none;
   }
@@ -1403,16 +1401,16 @@
   }
 
   .range-handle:focus-visible {
-    outline: 2px solid var(--color-brand);
-    outline-offset: 1px;
+    outline: var(--dc-stroke-focus) solid var(--dc-report-accent);
+    outline-offset: var(--dc-stroke-thin);
   }
 
   .shimmer {
     position: absolute;
     inset: 0;
-    background: linear-gradient(100deg, #fff 30%, #f3f2f1 50%, #fff 70%);
+    background: linear-gradient(100deg, var(--dc-surface-sunken) 30%, var(--dc-surface-chrome) 50%, var(--dc-surface-sunken) 70%);
     background-size: 300% 100%;
-    animation: shimmer 1.2s linear infinite;
+    animation: shimmer calc(var(--dc-motion-open) * 8) linear infinite;
   }
 
   @keyframes shimmer {
@@ -1428,14 +1426,14 @@
     position: absolute;
     top: 0;
     left: 0;
-    z-index: 4;
+    z-index: var(--dc-layer-popup);
     width: 100%;
-    height: 2px;
+    height: var(--dc-const-progress-h);
     overflow: hidden;
-    background: linear-gradient(90deg, transparent, var(--color-brand), transparent);
+    background: linear-gradient(90deg, transparent, var(--dc-accent-strong), transparent);
     background-size: 40% 100%;
     background-repeat: no-repeat;
-    animation: progress 1s ease-in-out infinite;
+    animation: progress calc(var(--dc-motion-open) * 7) var(--dc-motion-move-ease) infinite;
   }
 
   @keyframes progress {
@@ -1447,6 +1445,18 @@
     }
   }
 
+  :global([data-motion='reduced']) .shimmer,
+  :global([data-motion='reduced']) .progress {
+    animation: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .shimmer,
+    .progress {
+      animation: none;
+    }
+  }
+
   .failure {
     position: absolute;
     inset: 0;
@@ -1454,9 +1464,9 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    padding: 24px;
-    color: var(--color-text-muted);
+    gap: var(--dc-space-gap-stack);
+    padding: var(--dc-space-inset-page-margin);
+    color: var(--dc-text-muted);
     text-align: center;
   }
 
@@ -1466,28 +1476,39 @@
 
   .failure .detail {
     max-width: 60ch;
-    font-size: 12px;
+    font-size: var(--dc-type-body-size);
     word-break: break-word;
   }
 
-  /* Desktop-like visual tooltip: white card, gray labels, dark values. */
+  /* Report data tooltips keep fixed Power BI styling; `.diag` follows Craft UI theme tokens. */
   .tooltip {
+    --dc-const-tip-max-w: 320px; /* const: largura máxima do tooltip do relatório */
+    --dc-const-tip-warn-max-w: 420px; /* const: largura máxima do tooltip de diagnóstico */
+    --dc-const-tip-pre-max-h: 200px; /* const: altura máxima do trecho DAX no tooltip */
+    --dc-const-tip-line-h: 18px; /* const: altura de linha fixa do tooltip do Power BI */
     position: fixed;
-    z-index: 300;
-    max-width: 320px;
-    padding: 8px 10px;
-    border: 1px solid #e1dfdd;
-    border-radius: 2px;
-    background: #fff;
-    box-shadow: 0 3.2px 7.2px rgb(0 0 0 / 0.13), 0 0.6px 1.8px rgb(0 0 0 / 0.11);
-    color: #252423;
-    font-family: 'Segoe UI', Selawik, sans-serif;
-    font-size: 12px;
+    z-index: var(--dc-layer-tooltip);
+    max-width: var(--dc-const-tip-max-w);
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
+    border: var(--dc-stroke-thin) solid var(--dc-report-border-subtle);
+    border-radius: var(--dc-radius-sm);
+    background: var(--dc-report-surface);
+    box-shadow: var(--dc-report-tooltip-shadow);
+    color: var(--dc-report-text);
+    font-family: var(--dc-font-ui);
+    font-size: var(--dc-type-body-size);
     pointer-events: none;
   }
 
+  .tooltip.diag {
+    border-color: var(--dc-line-border);
+    background: var(--dc-surface-raised);
+    box-shadow: var(--dc-shadow-popup);
+    color: var(--dc-text-normal);
+  }
+
   .tooltip.warn {
-    max-width: 420px;
+    max-width: var(--dc-const-tip-warn-max-w);
   }
 
   /* A report-page tooltip: the page at its own size. */
@@ -1502,17 +1523,21 @@
 
   .tip-line {
     display: flex;
-    gap: 12px;
+    gap: var(--dc-space-gap-section);
     justify-content: space-between;
-    line-height: 18px;
+    line-height: var(--dc-const-tip-line-h);
   }
 
   .tip-label {
-    color: #605e5c;
+    color: var(--dc-report-text-muted);
+  }
+
+  .tooltip.diag .tip-label {
+    color: var(--dc-text-muted);
   }
 
   .tip-value {
-    font-weight: 600;
+    font-weight: var(--dc-type-body-strong-weight);
     text-align: right;
     overflow-wrap: anywhere;
   }
@@ -1520,24 +1545,24 @@
   .tip-text {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: var(--dc-space-gap-stack);
     margin: 0;
     white-space: pre-wrap;
   }
 
   .warn .tip-text :global(svg) {
     flex: none;
-    color: #c50f1f;
+    color: var(--dc-status-bad-fg);
   }
 
   .tooltip pre {
-    max-height: 200px;
-    margin: 6px 0 0;
-    padding: 6px;
+    max-height: var(--dc-const-tip-pre-max-h);
+    margin: var(--dc-space-gap-stack) 0 0;
+    padding: var(--dc-space-pad-control);
     overflow: hidden;
-    background: var(--color-code-bg);
-    font-family: var(--font-mono);
-    font-size: 11px;
+    background: var(--dc-surface-sunken);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-caption-size);
     white-space: pre-wrap;
   }
 
@@ -1545,20 +1570,31 @@
   .wire {
     position: absolute;
     display: flex;
-    align-items: flex-start;
-    gap: 5px;
-    padding: 6px 8px;
     overflow: hidden;
-    border: 1px solid #e6e6e6;
-    border-radius: 2px;
-    background: #fff;
-    color: var(--color-text-muted);
-    font-size: 12px;
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-sm);
+    background: var(--dc-surface-raised);
+  }
+
+  .wire :global(.dc-tooltip-trigger) {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .wire :global(.dc-button) {
+    width: 100%;
+    height: 100%;
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    border-radius: 0;
+    color: var(--dc-text-muted);
+    font-size: var(--dc-type-body-size);
     text-align: left;
-    cursor: pointer;
   }
 
   .wire.selected {
-    border-color: #666;
+    border-color: var(--dc-accent-border);
   }
 </style>

@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
+  import { Button, Checkbox, Dialog, FieldRow, Icon, Notice, Row, Select, Spinner, Stack, Text, TextArea, Tooltip } from '../../lib/craft'
   import CodeView from '../CodeView.svelte'
-  import Icon from '../Icon.svelte'
-  import Modal from '../Modal.svelte'
   import Markdown from './Markdown.svelte'
   import { failureReason, placeOf, runAi, type AskConsent } from '../../lib/ai'
   import { daxColumnRef } from '../../lib/model'
@@ -56,6 +55,11 @@
   const canSend = $derived(prompt.trim() !== '' && prompt.length <= 4000 && !running)
   const needsOptions = $derived(['disabled', 'noProvider', 'unknownProvider', 'apiKeyMissing', 'invalidSettings', 'keychain'].includes(error?.reason ?? ''))
   const errors = $derived(result?.diagnostics.filter((d) => d.severity === 'error') ?? [])
+  const tableOptions = $derived([{ value: '', label: '(any)' }, ...tables.map((t) => ({ value: t, label: t }))])
+  const providerOptions = $derived([
+    { value: '', label: 'Default' },
+    ...providers.map((p) => ({ value: p.id, label: `${p.label ?? p.id}${p.local ? ' (local)' : ''}` })),
+  ])
 
   onDestroy(() => {
     seq += 1
@@ -123,284 +127,209 @@
   }
 </script>
 
-<Modal title="Suggest a measure (AI)" width={720} {onclose}>
-  <div class="info" role="note">
-    <Icon name="info" size={14} />
-    <span>Suggestions are <strong>never written to the model</strong>. DashCraft checks the DAX with its own parser; copy it, or open it in the DAX query view.</span>
-  </div>
+<Dialog title="Suggest a measure (AI)" width={720} {onclose}>
+  <Stack gap="item">
+    <Notice tone="info">
+      Suggestions are <strong>never written to the model</strong>. DashCraft checks the DAX with its own parser; copy it, or open it in the DAX query view.
+    </Notice>
 
-  <label class="field">
-    <span>Describe the measure</span>
-    <textarea bind:value={prompt} rows="3" maxlength="4000" placeholder="e.g. Share of orders shipped late, as a percentage" onkeydown={keydown} disabled={running}></textarea>
-  </label>
-  <div class="row">
-    <label class="field inline">
-      <span>Home table</span>
-      <select bind:value={table} disabled={running}>
-        <option value="">(any)</option>
-        {#each tables as t (t)}<option value={t}>{t}</option>{/each}
-      </select>
-    </label>
-    {#if providers.length > 1}
-      <label class="field inline">
-        <span>Provider</span>
-        <select bind:value={provider} disabled={running}>
-          <option value="">Default</option>
-          {#each providers as p (p.id)}<option value={p.id}>{p.label ?? p.id}{p.local ? ' (local)' : ''}</option>{/each}
-        </select>
-      </label>
-    {/if}
-  </div>
-  {#if sampleRows > 0}
-    <label class="check" title={table ? 'Sends the first rows of the home table; needs a separate “sample” consent' : 'Choose a home table first'}>
-      <input type="checkbox" bind:checked={withSample} disabled={running || !table} />
-      Include {sampleRows} sample {sampleRows === 1 ? 'row' : 'rows'} of the home table (row values leave this computer for remote providers)
-    </label>
-  {/if}
+    <FieldRow label="Describe the measure">
+      <TextArea
+        bind:value={prompt}
+        rows={3}
+        maxlength={4000}
+        placeholder="e.g. Share of orders shipped late, as a percentage"
+        onkeydown={keydown}
+        disabled={running}
+        ariaLabel="Describe the measure"
+      />
+    </FieldRow>
 
-  {#if running}
-    <div class="progress" role="status">
-      <span class="spinner" aria-hidden="true"></span>
-      <span class="progress-text">{progress}</span>
-      <button class="small-btn" onclick={() => void cancelLatest(LATEST)}>Cancel</button>
-    </div>
-  {:else if error}
-    <div class="error" role="alert">
-      <Icon name="error" size={14} />
-      <span>{error.message}</span>
-      {#if needsOptions}<button class="small-btn" onclick={onoptions}><Icon name="settings" size={14} /> AI options</button>{/if}
-    </div>
-  {/if}
-
-  {#if result}
-    {@const r = result}
-    <section class="result" aria-label="Suggestion">
-      <h3>{r.name} <span class="muted">in {r.table}{r.formatString ? ` · format ${r.formatString}` : ''}</span></h3>
-      <CodeView text={r.expression} language="dax" label={r.name} />
-      {#if r.diagnostics.length > 0}
-        <ul class="diagnostics">
-          {#each r.diagnostics as d, i (i)}
-            <li class={d.severity}>
-              <Icon name={d.severity === 'error' ? 'error' : 'warning'} size={14} />
-              <span>{d.line != null ? `Line ${d.line}, column ${d.column ?? 1}: ` : ''}{d.message}{(d.expected ?? []).length > 0 ? ` (expected ${(d.expected ?? []).slice(0, 6).join(', ')})` : ''}</span>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="ok"><Icon name="check" size={14} /> Parses as DAX; every table, column and measure it names exists.</p>
-      {/if}
-      <Markdown text={r.explanation} />
-      {#if r.assumptions.length > 0}
-        <h4>Assumptions</h4>
-        <Markdown text={r.assumptions.map((a) => `- ${a.trim().replace(/\n/g, ' ')}`).join('\n')} />
-      {/if}
-      <div class="eval">
-        <button class="small-btn" onclick={() => void evaluate()} disabled={!r.parsed || evaluation?.running} title="Evaluates the suggestion on this computer over the loaded data (no filters); loads the data first if needed. Nothing is sent.">
-          <Icon name="play" size={14} /> Evaluate locally
-        </button>
-        <button class="small-btn" onclick={() => onopenquery(evaluationQuery(r))} title="Open a DEFINE MEASURE … EVALUATE query in the DAX query view">
-          <Icon name="code" size={14} /> Open in DAX query view
-        </button>
-        {#if evaluation?.running}
-          <span class="muted"><span class="spinner" aria-hidden="true"></span> Evaluating…</span>
-        {:else if evaluation?.error}
-          <span class="eval-error">{evaluation.error}</span>
-        {:else if evaluation}
-          <span>Value (no filters): <strong>{evaluation.value}</strong></span>
-        {/if}
+    <div class="row">
+      <div class="select-field">
+        <FieldRow label="Home table">
+          <Select options={tableOptions} bind:value={table} disabled={running} ariaLabel="Home table" />
+        </FieldRow>
       </div>
-      <p class="call muted">
-        AI-generated by <strong>{r.call.provider}</strong>{r.call.model ? ` (${r.call.model})` : ''} at <code>{r.call.endpointHost}</code> — {placeOf(r.call.local)}; {(r.call.durationMs / 1000).toFixed(1)} s. Not applied to the model{errors.length > 0 ? '; fix the parse errors before using it' : ''}.
-      </p>
-    </section>
-  {/if}
+      {#if providers.length > 1}
+        <div class="select-field">
+          <FieldRow label="Provider">
+            <Select options={providerOptions} bind:value={provider} disabled={running} ariaLabel="Provider" />
+          </FieldRow>
+        </div>
+      {/if}
+    </div>
+
+    {#if sampleRows > 0}
+      <Tooltip text={table ? 'Sends the first rows of the home table; needs a separate “sample” consent' : 'Choose a home table first'}>
+        <Checkbox bind:checked={withSample} disabled={running || !table}>
+          Include {sampleRows} sample {sampleRows === 1 ? 'row' : 'rows'} of the home table (row values leave this computer for remote providers)
+        </Checkbox>
+      </Tooltip>
+    {/if}
+
+    {#if running}
+      <div class="progress" role="status">
+        <Spinner size="sm" />
+        <span class="progress-text"><Text role="body" shade="muted">{progress}</Text></span>
+        <Button size="sm" onclick={() => void cancelLatest(LATEST)}>Cancel</Button>
+      </div>
+    {:else if error}
+      <Notice tone="bad">
+        <Row gap="item" align="center" wrap>
+          <span class="error-msg">{error.message}</span>
+          {#if needsOptions}
+            <Button size="sm" icon="settings" onclick={onoptions}>AI options</Button>
+          {/if}
+        </Row>
+      </Notice>
+    {/if}
+
+    {#if result}
+      {@const r = result}
+      <section class="result" aria-label="Suggestion">
+        <Text as="h3" role="body-strong">
+          {r.name}
+          <Text role="label" shade="muted">in {r.table}{r.formatString ? ` · format ${r.formatString}` : ''}</Text>
+        </Text>
+        <CodeView text={r.expression} language="dax" label={r.name} />
+        {#if r.diagnostics.length > 0}
+          <ul class="diagnostics">
+            {#each r.diagnostics as d, i (i)}
+              <li class={d.severity}>
+                <Icon name={d.severity === 'error' ? 'error' : 'warning'} size="sm" />
+                <span>{d.line != null ? `Line ${d.line}, column ${d.column ?? 1}: ` : ''}{d.message}{(d.expected ?? []).length > 0 ? ` (expected ${(d.expected ?? []).slice(0, 6).join(', ')})` : ''}</span>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="ok">
+            <Icon name="check" size="sm" />
+            <Text role="body" tone="accent">Parses as DAX; every table, column and measure it names exists.</Text>
+          </p>
+        {/if}
+        <Markdown text={r.explanation} />
+        {#if r.assumptions.length > 0}
+          <Text as="h4" role="label" shade="muted">Assumptions</Text>
+          <Markdown text={r.assumptions.map((a) => `- ${a.trim().replace(/\n/g, ' ')}`).join('\n')} />
+        {/if}
+        <div class="eval">
+          <Tooltip text="Evaluates the suggestion on this computer over the loaded data (no filters); loads the data first if needed. Nothing is sent.">
+            <Button size="sm" icon="play" onclick={() => void evaluate()} disabled={!r.parsed || evaluation?.running}>
+              Evaluate locally
+            </Button>
+          </Tooltip>
+          <Tooltip text="Open a DEFINE MEASURE … EVALUATE query in the DAX query view">
+            <Button size="sm" icon="code" onclick={() => onopenquery(evaluationQuery(r))}>
+              Open in DAX query view
+            </Button>
+          </Tooltip>
+          {#if evaluation?.running}
+            <Row gap="inline" align="center">
+              <Spinner size="sm" />
+              <Text role="body" shade="muted">Evaluating…</Text>
+            </Row>
+          {:else if evaluation?.error}
+            <span class="eval-error"><Text role="body" tone="bad">{evaluation.error}</Text></span>
+          {:else if evaluation}
+            <Text role="body">Value (no filters): <strong>{evaluation.value}</strong></Text>
+          {/if}
+        </div>
+        <Text as="p" role="caption" shade="muted">
+          AI-generated by <strong>{r.call.provider}</strong>{r.call.model ? ` (${r.call.model})` : ''} at <code>{r.call.endpointHost}</code> — {placeOf(r.call.local)}; {(r.call.durationMs / 1000).toFixed(1)} s. Not applied to the model{errors.length > 0 ? '; fix the parse errors before using it' : ''}.
+        </Text>
+      </section>
+    {/if}
+  </Stack>
 
   {#snippet footer()}
-    <button onclick={onclose}>Close</button>
-    <button class="primary" onclick={() => void suggest()} disabled={!canSend} title="Ask the AI provider (Ctrl+Enter)">{result ? 'Suggest again' : 'Suggest'}</button>
+    <Button onclick={onclose}>Close</Button>
+    <Tooltip text="Ask the AI provider (Ctrl+Enter)">
+      <Button variant="primary" onclick={() => void suggest()} disabled={!canSend} loading={running}>
+        {result ? 'Suggest again' : 'Suggest'}
+      </Button>
+    </Tooltip>
   {/snippet}
-</Modal>
+</Dialog>
 
 <style>
-  .info {
-    display: flex;
-    gap: 6px;
-    align-items: flex-start;
-    margin: 0 0 10px;
-    padding: 6px 8px;
-    border-radius: 3px;
-    background: var(--color-info-bg);
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin: 0 0 8px;
-  }
-
-  .field > span {
-    color: var(--color-text-muted);
-    font-size: 12px;
-  }
-
-  textarea {
-    resize: vertical;
-    padding: 6px 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 3px;
-  }
-
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: var(--dc-space-gap-section);
   }
 
-  .inline select {
-    min-width: 200px;
-    padding: 3px 6px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 3px;
-    background: var(--color-pane);
+  .select-field {
+    --dc-const-suggest-select-w: 200px; /* const: largura mínima dos seletores de tabela e provedor */
+    min-width: var(--dc-const-suggest-select-w);
   }
 
-  .check {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    margin: 0 0 8px;
-    font-size: 12px;
+  .select-field :global(.dc-select) {
+    width: 100%;
   }
 
-  .progress,
-  .error {
+  .progress {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin: 6px 0;
+    gap: var(--dc-space-gap-item);
   }
 
   .progress-text {
     flex: 1;
-    color: var(--color-text-muted);
+    min-width: 0;
   }
 
-  .error {
-    align-items: flex-start;
-    color: var(--color-danger);
+  .error-msg {
+    flex: 1;
     overflow-wrap: anywhere;
   }
 
-  .error span {
-    flex: 1;
-  }
-
   .result {
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid var(--color-border);
-  }
-
-  h3 {
-    margin: 0 0 6px;
-    font-size: 14px;
-  }
-
-  h3 .muted {
-    font-size: 12px;
-    font-weight: 400;
-  }
-
-  h4 {
-    margin: 8px 0 4px;
-    color: var(--color-text-muted);
-    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dc-space-gap-stack);
+    margin-top: var(--dc-space-gap-inline);
+    padding-top: var(--dc-space-pad-segment);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .diagnostics {
-    margin: 6px 0;
+    margin: 0;
     padding: 0;
     list-style: none;
   }
 
   .diagnostics li {
     display: flex;
-    gap: 6px;
+    gap: var(--dc-space-gap-stack);
     align-items: flex-start;
-    margin: 2px 0;
+    margin: var(--dc-space-gap-tight) 0;
   }
 
   .diagnostics li.error {
-    color: var(--color-danger);
+    color: var(--dc-status-bad-fg);
   }
 
   .diagnostics li.warning {
-    color: var(--color-accent-dark);
+    color: var(--dc-status-warn-fg);
   }
 
   .ok {
     display: flex;
-    gap: 6px;
+    gap: var(--dc-space-gap-stack);
     align-items: center;
-    margin: 6px 0;
-    color: var(--color-brand);
+    margin: 0;
+    color: var(--dc-accent-text);
   }
 
   .eval {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--dc-space-gap-item);
     align-items: center;
-    margin: 8px 0;
   }
 
   .eval-error {
-    color: var(--color-danger);
     overflow-wrap: anywhere;
-  }
-
-  .small-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 3px;
-    background: var(--color-pane);
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .small-btn:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .small-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .call {
-    margin: 8px 0 0;
-    font-size: 11px;
-  }
-
-  .spinner {
-    display: inline-block;
-    flex: none;
-    width: 14px;
-    height: 14px;
-    border: 2px solid var(--color-border-strong);
-    border-top-color: var(--color-brand);
-    border-radius: 50%;
-    vertical-align: -3px;
-    animation: spin 0.8s linear infinite;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
 </style>

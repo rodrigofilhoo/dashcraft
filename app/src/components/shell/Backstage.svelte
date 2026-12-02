@@ -3,10 +3,23 @@
 </script>
 
 <script lang="ts">
-  import Icon, { type IconName } from '../Icon.svelte'
+  import {
+    Backstage as CraftBackstage,
+    BackstageNav,
+    Button,
+    EmptyState,
+    Icon,
+    IconButton,
+    Link,
+    Row,
+    Stack,
+    Text,
+    Tooltip,
+    type BackstageNavEntry,
+    type IconName,
+  } from '../../lib/craft'
   import type { BlobMapDto, RecentFileDto } from '../../lib/bindings'
   import { baseName } from '../../lib/format'
-  import { modal } from '../../lib/modal'
   import { NOT_AVAILABLE } from '../../lib/shell'
 
   // File menu (backstage), as in Desktop: a left command column and a content page. Save writes
@@ -66,9 +79,9 @@
     aiEnabled?: boolean
   } = $props()
 
-  type Nav = { id: string; label: string; icon: IconName; section?: BackstageSection; enabled: boolean; onclick?: () => void; title?: string }
+  type Nav = { id: string; label: string; icon: IconName; section?: BackstageSection; enabled: boolean; badge?: string; onclick?: () => void; title?: string }
 
-  const nav = $derived<Array<Nav | null>>([
+  const rawNav = $derived<Array<Nav | null>>([
     { id: 'home', label: 'Home', icon: 'home', section: 'home', enabled: true },
     { id: 'new', label: 'New', icon: 'document', enabled: false },
     { id: 'open', label: 'Open', icon: 'open', section: 'open', enabled: true },
@@ -81,22 +94,32 @@
     { id: 'compare', label: 'Compare', icon: 'arrowBoth', section: 'compare', enabled: true },
     { id: 'publish', label: 'Publish', icon: 'publish', enabled: false },
     null,
-    { id: 'options', label: 'Options and settings', icon: 'settings', section: 'options', enabled: true },
+    { id: 'options', label: 'Options and settings', icon: 'settings', section: 'options', enabled: true, badge: aiEnabled ? 'AI' : undefined },
     { id: 'about', label: 'Get help', icon: 'help', section: 'about', enabled: true },
     { id: 'close', label: 'Close', icon: 'exit', enabled: hasDoc, onclick: onclosedoc },
   ])
+
+  const navItems = $derived<BackstageNavEntry[]>(
+    rawNav.map((n, i) =>
+      n === null
+        ? { id: `sep-${i}`, label: '', icon: 'more', separator: true }
+        : {
+            id: n.id,
+            label: n.label,
+            icon: n.icon,
+            enabled: n.enabled,
+            active: n.section === section,
+            badge: n.badge,
+            title: n.enabled ? (n.title ?? n.label) : NOT_AVAILABLE,
+            onclick: () => (n.section ? onsection(n.section) : n.onclick?.()),
+          },
+    ),
+  )
 
   function when(ms: number): string {
     if (!ms) return ''
     const d = new Date(ms)
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-  }
-
-  function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.stopPropagation()
-      onback()
-    }
   }
 
   function dirName(path: string): string {
@@ -107,336 +130,356 @@
 
 {#snippet recentList(limit: number)}
   {#if recent.length === 0}
-    <p class="muted">Files and folders you open appear here.</p>
+    <EmptyState title="Files and folders you open appear here." />
   {:else}
     <ul class="recent">
       {#each recent.slice(0, limit) as r (r.path)}
         <li class:missing={!r.exists}>
-          <button class="recent-item" disabled={!r.exists || !hasBackend} onclick={() => onopenpath(r.path)} title={r.exists ? r.path : `${r.path}\n(not found)`}>
-            <Icon name={/\.[a-z]+$/i.test(r.fileName) ? 'document' : 'folder'} size={20} />
-            <span class="recent-text">
-              <span class="name">{r.fileName}</span>
-              <span class="path">{dirName(r.path)}</span>
-            </span>
-            <span class="date">{r.exists ? when(r.openedAtMs) : 'Not found'}</span>
-          </button>
-          <button class="remove" onclick={() => onremoverecent(r.path)} title="Remove from the list" aria-label={`Remove ${r.fileName} from the list`}>
-            <Icon name="close" size={12} />
-          </button>
+          <div class="recent-btn-wrap">
+            <Tooltip text={r.exists ? r.path : `${r.path}\n(not found)`} placement="bottom-start">
+              <Button variant="subtle" disabled={!r.exists || !hasBackend} onclick={() => onopenpath(r.path)}>
+                <Row gap="item" align="center">
+                  <Icon name={/\.[a-z]+$/i.test(r.fileName) ? 'document' : 'folder'} size="lg" />
+                  <span class="recent-text">
+                    <Text role="body-strong" truncate>{r.fileName}</Text>
+                    <Text role="label" shade="muted" truncate>{dirName(r.path)}</Text>
+                  </span>
+                  <span class="date">
+                    <Text role="label" shade="muted">{r.exists ? when(r.openedAtMs) : 'Not found'}</Text>
+                  </span>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+          <Tooltip text="Remove from the list">
+            <IconButton
+              icon="close"
+              label={`Remove ${r.fileName} from the list`}
+              size="sm"
+              onclick={() => onremoverecent(r.path)}
+            />
+          </Tooltip>
         </li>
       {/each}
     </ul>
   {/if}
 {/snippet}
 
-<div class="backstage" role="dialog" aria-modal="true" aria-label="File" tabindex="-1" use:modal onkeydown={keydown}>
-  <nav class="side">
-    <button class="back" onclick={onback} title="Back (Esc)" aria-label="Back"><Icon name="back" size={20} /></button>
-    {#each nav as n, i (n?.id ?? `sep-${i}`)}
-      {#if n === null}
-        <hr />
-      {:else}
-        <button
-          class="nav-item"
-          class:active={n.section === section}
-          disabled={!n.enabled}
-          title={n.enabled ? (n.title ?? n.label) : NOT_AVAILABLE}
-          onclick={() => (n.section ? onsection(n.section) : n.onclick?.())}
-        >
-          <Icon name={n.icon} size={20} />
-          <span>{n.label}</span>
-        </button>
-      {/if}
-    {/each}
-  </nav>
+<CraftBackstage {onback}>
+  {#snippet nav()}
+    <BackstageNav items={navItems} {onback} />
+  {/snippet}
 
-  <section class="page" aria-label={nav.find((n) => n?.section === section)?.label ?? 'File'}>
+  <section class="page" aria-label={rawNav.find((n) => n?.section === section)?.label ?? 'File'}>
     {#if section === 'home'}
-      <h1>Welcome to DashCraft</h1>
-      <p class="lead muted">Opens Power BI files offline: PBIX, PBIT, PBIP, BIM and TMDL. Nothing leaves this computer.</p>
-      <div class="tiles">
-        <button class="tile" onclick={() => onopen('file')} disabled={!hasBackend} title="Open a Power BI file (Ctrl+O)">
-          <Icon name="open" size={28} />
-          <span>Open file</span>
-        </button>
-        <button class="tile" onclick={() => onopen('folder')} disabled={!hasBackend} title="Open a PBIP or TMDL folder (Ctrl+Shift+O)">
-          <Icon name="folder" size={28} />
-          <span>Open folder</span>
-        </button>
-        <button class="tile" disabled title={NOT_AVAILABLE}>
-          <Icon name="document" size={28} />
-          <span>Blank report</span>
-        </button>
-      </div>
-      <h2>Recent</h2>
-      {@render recentList(8)}
+      <Stack gap="section">
+        <Stack gap="tight">
+          <Text as="h1" role="display">Welcome to DashCraft</Text>
+          <Text as="p" role="body-large" shade="muted">
+            Opens Power BI files offline: PBIX, PBIT, PBIP, BIM and TMDL. Nothing leaves this computer.
+          </Text>
+        </Stack>
+        <div class="tiles">
+          <div class="tile-wrap">
+            <Tooltip text="Open a Power BI file (Ctrl+O)">
+              <Button variant="secondary" onclick={() => onopen('file')} disabled={!hasBackend}>
+                <Stack gap="item" align="center">
+                  <Icon name="open" size="lg" />
+                  <span>Open file</span>
+                </Stack>
+              </Button>
+            </Tooltip>
+          </div>
+          <div class="tile-wrap">
+            <Tooltip text="Open a PBIP or TMDL folder (Ctrl+Shift+O)">
+              <Button variant="secondary" onclick={() => onopen('folder')} disabled={!hasBackend}>
+                <Stack gap="item" align="center">
+                  <Icon name="folder" size="lg" />
+                  <span>Open folder</span>
+                </Stack>
+              </Button>
+            </Tooltip>
+          </div>
+          <div class="tile-wrap">
+            <Tooltip text={NOT_AVAILABLE}>
+              <Button variant="secondary" disabled>
+                <Stack gap="item" align="center">
+                  <Icon name="document" size="lg" />
+                  <span>Blank report</span>
+                </Stack>
+              </Button>
+            </Tooltip>
+          </div>
+        </div>
+        <div class="recent-section">
+          <Text as="h2" role="heading">Recent</Text>
+          {@render recentList(8)}
+        </div>
+      </Stack>
     {:else if section === 'open'}
-      <h1>Open</h1>
-      <div class="open-actions">
-        <button class="action" onclick={() => onopen('file')} disabled={!hasBackend}>
-          <Icon name="open" size={24} />
-          <span><strong>Browse this device</strong><span class="muted">PBIX, PBIT, PBIP, BIM, TMDL, ABF, VPAX… (Ctrl+O)</span></span>
-        </button>
-        <button class="action" onclick={() => onopen('folder')} disabled={!hasBackend}>
-          <Icon name="folder" size={24} />
-          <span><strong>Open a folder</strong><span class="muted">A PBIP project or TMDL folder (Ctrl+Shift+O)</span></span>
-        </button>
-      </div>
-      <h2>
-        Recent
-        {#if recent.length > 0}<button class="link" onclick={() => onremoverecent(null)}>Clear list</button>{/if}
-      </h2>
-      {@render recentList(20)}
+      <Stack gap="section">
+        <Text as="h1" role="display">Open</Text>
+        <div class="open-actions">
+          <div class="action-wrap">
+            <Button variant="subtle" onclick={() => onopen('file')} disabled={!hasBackend}>
+              <Row gap="section" align="center">
+                <Icon name="open" size="lg" />
+                <Stack gap="tight" align="start">
+                  <Text role="body-strong">Browse this device</Text>
+                  <Text role="label" shade="muted">PBIX, PBIT, PBIP, BIM, TMDL, ABF, VPAX… (Ctrl+O)</Text>
+                </Stack>
+              </Row>
+            </Button>
+          </div>
+          <div class="action-wrap">
+            <Button variant="subtle" onclick={() => onopen('folder')} disabled={!hasBackend}>
+              <Row gap="section" align="center">
+                <Icon name="folder" size="lg" />
+                <Stack gap="tight" align="start">
+                  <Text role="body-strong">Open a folder</Text>
+                  <Text role="label" shade="muted">A PBIP project or TMDL folder (Ctrl+Shift+O)</Text>
+                </Stack>
+              </Row>
+            </Button>
+          </div>
+        </div>
+        <div class="recent-section">
+          <Row gap="section" align="baseline">
+            <Text as="h2" role="heading">Recent</Text>
+            {#if recent.length > 0}
+              <Link size="sm" onclick={() => onremoverecent(null)}>Clear list</Link>
+            {/if}
+          </Row>
+          {@render recentList(20)}
+        </div>
+      </Stack>
     {:else if section === 'export'}
-      <h1>Export</h1>
-      <p class="muted">Writes new files; the opened file is never changed. The <code>dashcraft</code> command-line tool runs the same commands (<code>convert.pbip</code>, <code>convert.pbit</code>) and also exports data.</p>
-      <div class="open-actions">
-        <button class="action" disabled={!hasBackend || !canExport} onclick={() => onexport?.('pbip')} title={canExport ? 'Choose an empty folder for the project' : 'Open a document with a local model first'}>
-          <Icon name="folder" size={24} />
-          <span><strong>Power BI project (PBIP)</strong><span class="muted">TMDL model and PBIR reports, into an empty folder</span></span>
-        </button>
-        <button class="action" disabled={!hasBackend || !canExport} onclick={() => onexport?.('pbit')} title={canExport ? 'Save a template of the current report' : 'Open a document with a local model first'}>
-          <Icon name="document" size={24} />
-          <span><strong>Power BI template (PBIT)</strong><span class="muted">The model schema and the current report, without data</span></span>
-        </button>
-        <button class="action" disabled title={NOT_AVAILABLE}>
-          <Icon name="document" size={24} />
-          <span><strong>Export to PDF</strong><span class="muted">{NOT_AVAILABLE}</span></span>
-        </button>
-      </div>
+      <Stack gap="section">
+        <Text as="h1" role="display">Export</Text>
+        <Text as="p" role="body" shade="muted">
+          Writes new files; the opened file is never changed. The <code>dashcraft</code> command-line tool runs the same commands (<code>convert.pbip</code>, <code>convert.pbit</code>) and also exports data.
+        </Text>
+        <div class="open-actions">
+          <div class="action-wrap">
+            <Tooltip text={canExport ? 'Choose an empty folder for the project' : 'Open a document with a local model first'}>
+              <Button variant="subtle" disabled={!hasBackend || !canExport} onclick={() => onexport?.('pbip')}>
+                <Row gap="section" align="center">
+                  <Icon name="folder" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">Power BI project (PBIP)</Text>
+                    <Text role="label" shade="muted">TMDL model and PBIR reports, into an empty folder</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+          <div class="action-wrap">
+            <Tooltip text={canExport ? 'Save a template of the current report' : 'Open a document with a local model first'}>
+              <Button variant="subtle" disabled={!hasBackend || !canExport} onclick={() => onexport?.('pbit')}>
+                <Row gap="section" align="center">
+                  <Icon name="document" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">Power BI template (PBIT)</Text>
+                    <Text role="label" shade="muted">The model schema and the current report, without data</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+          <div class="action-wrap">
+            <Tooltip text={NOT_AVAILABLE}>
+              <Button variant="subtle" disabled>
+                <Row gap="section" align="center">
+                  <Icon name="document" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">Export to PDF</Text>
+                    <Text role="label" shade="muted">{NOT_AVAILABLE}</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+        </div>
+      </Stack>
     {:else if section === 'compare'}
-      <h1>Compare</h1>
-      <p class="muted">Lists what differs between this document, unsaved edits included, and another version of it, object by object: tables, columns, measures, relationships, roles, pages and visuals, with the TMDL or JSON of each change. Nothing is changed. The <code>dashcraft</code> command-line tool runs the same command (<code>doc.diff</code>).</p>
-      <div class="open-actions">
-        <button class="action" disabled={!hasBackend || !oncompare} onclick={() => oncompare?.('disk')} title={oncompare ? 'Compare with the saved files' : 'Open a document first'}>
-          <Icon name="document" size={24} />
-          <span><strong>With the files on disk</strong><span class="muted">Your unsaved edits and any change another program made</span></span>
-        </button>
-        <button class="action" disabled={!hasBackend || !oncompare} onclick={() => oncompare?.('file')} title={oncompare ? 'Choose a Power BI file to compare with' : 'Open a document first'}>
-          <Icon name="open" size={24} />
-          <span><strong>With another file</strong><span class="muted">PBIX, PBIT, PBIP, BIM, TMDL…</span></span>
-        </button>
-        <button class="action" disabled={!hasBackend || !oncompare} onclick={() => oncompare?.('folder')} title={oncompare ? 'Choose a PBIP or TMDL folder to compare with' : 'Open a document first'}>
-          <Icon name="folder" size={24} />
-          <span><strong>With another folder</strong><span class="muted">A PBIP project or TMDL folder, for example another copy or branch</span></span>
-        </button>
-      </div>
+      <Stack gap="section">
+        <Text as="h1" role="display">Compare</Text>
+        <Text as="p" role="body" shade="muted">
+          Lists what differs between this document, unsaved edits included, and another version of it, object by object: tables, columns, measures, relationships, roles, pages and visuals, with the TMDL or JSON of each change. Nothing is changed. The <code>dashcraft</code> command-line tool runs the same command (<code>doc.diff</code>).
+        </Text>
+        <div class="open-actions">
+          <div class="action-wrap">
+            <Tooltip text={oncompare ? 'Compare with the saved files' : 'Open a document first'}>
+              <Button variant="subtle" disabled={!hasBackend || !oncompare} onclick={() => oncompare?.('disk')}>
+                <Row gap="section" align="center">
+                  <Icon name="document" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">With the files on disk</Text>
+                    <Text role="label" shade="muted">Your unsaved edits and any change another program made</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+          <div class="action-wrap">
+            <Tooltip text={oncompare ? 'Choose a Power BI file to compare with' : 'Open a document first'}>
+              <Button variant="subtle" disabled={!hasBackend || !oncompare} onclick={() => oncompare?.('file')}>
+                <Row gap="section" align="center">
+                  <Icon name="open" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">With another file</Text>
+                    <Text role="label" shade="muted">PBIX, PBIT, PBIP, BIM, TMDL…</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+          <div class="action-wrap">
+            <Tooltip text={oncompare ? 'Choose a PBIP or TMDL folder to compare with' : 'Open a document first'}>
+              <Button variant="subtle" disabled={!hasBackend || !oncompare} onclick={() => oncompare?.('folder')}>
+                <Row gap="section" align="center">
+                  <Icon name="folder" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">With another folder</Text>
+                    <Text role="label" shade="muted">A PBIP project or TMDL folder, for example another copy or branch</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+        </div>
+      </Stack>
     {:else if section === 'options'}
-      <h1>Options and settings</h1>
-      <div class="open-actions">
-        <button class="action" onclick={onoptions} disabled={!hasBackend || !onoptions}>
-          <Icon name="settings" size={24} />
-          <span>
-            <strong>Options</strong>
-            <span class="muted">AI features (opt-in, {aiEnabled ? 'on' : 'off'}): providers, API keys in the OS keychain, consents. Other Desktop options are not available.</span>
-          </span>
-        </button>
-        <button class="action" onclick={onchooseblobmap} disabled={!hasBackend}>
-          <Icon name="blob" size={24} />
-          <span>
-            <strong>Data source settings — Blob map…</strong>
-            <span class="muted">
-              {blobMap?.path
-                ? `Azure blob URLs resolve to local files through ${baseName(blobMap.path)}${blobMap.fromEnvironment ? ` (${blobMap.environmentVariable ?? 'DASHCRAFT_BLOB_MAP'})` : ''}.`
-                : 'Choose a blob-map.json: AzureStorage.Blobs URLs → local CSV files (no network).'}
-            </span>
-          </span>
-        </button>
-        {#if blobMap?.path}
-          <button class="action" onclick={onclearblobmap}>
-            <Icon name="close" size={24} />
-            <span><strong>Stop using the blob map</strong><span class="muted">Blob sources fail offline and offer “Load CSV manually…”.</span></span>
-          </button>
-        {/if}
-      </div>
+      <Stack gap="section">
+        <Text as="h1" role="display">Options and settings</Text>
+        <div class="open-actions">
+          <div class="action-wrap">
+            <Button variant="subtle" onclick={onoptions} disabled={!hasBackend || !onoptions}>
+              <Row gap="section" align="center">
+                <Icon name="settings" size="lg" />
+                <Stack gap="tight" align="start">
+                  <Text role="body-strong">Options</Text>
+                  <Text role="label" shade="muted">
+                    Appearance, Auto recovery, and AI features (opt-in, {aiEnabled ? 'on' : 'off'}): providers, API keys in the OS keychain, consents. Other Desktop options are not available.
+                  </Text>
+                </Stack>
+              </Row>
+            </Button>
+          </div>
+          <div class="action-wrap">
+            <Button variant="subtle" onclick={onchooseblobmap} disabled={!hasBackend}>
+              <Row gap="section" align="center">
+                <Icon name="blob" size="lg" />
+                <Stack gap="tight" align="start">
+                  <Text role="body-strong">Data source settings — Blob map…</Text>
+                  <Text role="label" shade="muted">
+                    {blobMap?.path
+                      ? `Azure blob URLs resolve to local files through ${baseName(blobMap.path)}${blobMap.fromEnvironment ? ` (${blobMap.environmentVariable ?? 'DASHCRAFT_BLOB_MAP'})` : ''}.`
+                      : 'Choose a blob-map.json: AzureStorage.Blobs URLs → local CSV files (no network).'}
+                  </Text>
+                </Stack>
+              </Row>
+            </Button>
+          </div>
+          {#if blobMap?.path}
+            <div class="action-wrap">
+              <Button variant="subtle" onclick={onclearblobmap}>
+                <Row gap="section" align="center">
+                  <Icon name="close" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">Stop using the blob map</Text>
+                    <Text role="label" shade="muted">Blob sources fail offline and offer “Load CSV manually…”.</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </div>
+          {/if}
+        </div>
+      </Stack>
     {:else}
-      <h1>About DashCraft</h1>
-      <p><strong>DashCraft {version}</strong> — opens Power BI files offline. Files change only when you save; no telemetry, no network.</p>
-      <h2>Notice</h2>
-      <p class="muted small">DashCraft is an independent project. It is not affiliated with, endorsed or sponsored by Microsoft. “Power BI” and “Microsoft” are trademarks of Microsoft Corporation, used only to describe which files DashCraft opens. DashCraft is not affiliated with storytold/ArtCraft or with other products named “DashCraft”. The full notice is the <code>NOTICE</code> file installed with the app (<code>licenses/NOTICE</code>). DashCraft is open source under the MIT License (<code>licenses/LICENSE-MIT</code>) or the Apache License, Version 2.0 (<code>licenses/LICENSE-APACHE</code>), at your option.</p>
-      <h2>Third-party assets</h2>
-      <ul class="notices">
-        <li><strong>Fluent UI System Icons</strong> — MIT License, © Microsoft Corporation (<code>src/assets/icons/LICENSE</code>).</li>
-        <li><strong>Selawik</strong> font — SIL Open Font License 1.1, © Microsoft Corporation (<code>src/assets/fonts/OFL.txt</code>).</li>
-      </ul>
-      <p class="muted small">Every bundled component and its license: <code>licenses/THIRD_PARTY_NOTICES.md</code>.</p>
+      <Stack gap="section">
+        <Stack gap="item">
+          <Text as="h1" role="display">About DashCraft</Text>
+          <Text as="p" role="body">
+            <strong>DashCraft {version}</strong> — opens Power BI files offline. Files change only when you save; no telemetry, no network.
+          </Text>
+        </Stack>
+        <Stack gap="stack">
+          <Text as="h2" role="heading">Notice</Text>
+          <Text as="p" role="label" shade="muted">
+            DashCraft is an independent project. It is not affiliated with, endorsed or sponsored by Microsoft. “Power BI” and “Microsoft” are trademarks of Microsoft Corporation, used only to describe which files DashCraft opens. DashCraft is not affiliated with storytold/ArtCraft or with other products named “DashCraft”. The full notice is the <code>NOTICE</code> file installed with the app (<code>licenses/NOTICE</code>). DashCraft is open source under the MIT License (<code>licenses/LICENSE-MIT</code>) or the Apache License, Version 2.0 (<code>licenses/LICENSE-APACHE</code>), at your option.
+          </Text>
+        </Stack>
+        <Stack gap="stack">
+          <Text as="h2" role="heading">Third-party assets</Text>
+          <ul class="notices">
+            <li><strong>Fluent UI System Icons</strong> — MIT License, © Microsoft Corporation (<code>src/assets/icons/LICENSE</code>).</li>
+            <li><strong>Selawik</strong> font — SIL Open Font License 1.1, © Microsoft Corporation (<code>src/assets/fonts/OFL.txt</code>).</li>
+          </ul>
+          <Text as="p" role="label" shade="muted">
+            Every bundled component and its license: <code>licenses/THIRD_PARTY_NOTICES.md</code>.
+          </Text>
+        </Stack>
+      </Stack>
     {/if}
   </section>
-</div>
+</CraftBackstage>
 
 <style>
-  .backstage {
-    position: fixed;
-    top: var(--titlebar-height);
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 200;
-    display: flex;
-    background: var(--color-pane);
-  }
-
-  .backstage:focus {
-    outline: none;
-  }
-
-  .side {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: 2px;
-    width: 220px;
-    padding: 8px 8px 16px;
-    overflow: auto;
-    background: var(--color-chrome);
-    border-right: 1px solid var(--color-border);
-  }
-
-  .back {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    margin-bottom: 8px;
-    border: none;
-    border-radius: 50%;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  .back:hover {
-    background: var(--color-hover);
-  }
-
-  .nav-item {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 38px;
-    padding: 0 12px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    font-size: 14px;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .nav-item:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .nav-item.active {
-    background: var(--color-pane);
-    box-shadow: inset 3px 0 0 var(--color-brand);
-    font-weight: 600;
-  }
-
-  .nav-item:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
-  }
-
-  hr {
-    width: 100%;
-    margin: 6px 0;
-    border: none;
-    border-top: 1px solid var(--color-border);
-  }
-
   .page {
-    flex: 1;
-    min-width: 0;
-    padding: 28px 40px;
-    overflow: auto;
-  }
-
-  h1 {
-    margin: 0 0 8px;
-    font-size: 28px;
-    font-weight: 300;
-  }
-
-  h2 {
-    display: flex;
-    align-items: baseline;
-    gap: 16px;
-    margin: 28px 0 8px;
-    font-size: 16px;
-    font-weight: 600;
-  }
-
-  .lead {
-    margin: 0 0 20px;
-    font-size: 14px;
+    padding: var(--dc-space-pad-regular) var(--dc-space-inset-screen);
   }
 
   .tiles {
     display: flex;
-    gap: 12px;
+    gap: var(--dc-space-gap-section);
   }
 
-  .tile {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 150px;
-    height: 104px;
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    background: var(--color-pane);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
-    cursor: pointer;
+  .tile-wrap :global(.dc-button) {
+    --dc-const-backstage-tile-w: 150px; /* const: largura dos botões de atalho na Home */
+    --dc-const-backstage-tile-h: 104px; /* const: altura dos botões de atalho na Home */
+    width: var(--dc-const-backstage-tile-w);
+    height: var(--dc-const-backstage-tile-h);
+    border-radius: var(--dc-radius-surface);
+    background-color: var(--dc-surface-panel);
+    box-shadow: var(--dc-shadow-popup);
   }
 
-  .tile:hover:not(:disabled) {
-    border-color: var(--color-brand);
-  }
-
-  .tile:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
+  .tile-wrap :global(.dc-button:hover:not(:disabled)) {
+    border-color: var(--dc-accent-border);
   }
 
   .open-actions {
+    --dc-const-backstage-actions-max-w: 640px; /* const: largura máxima da lista de ações do backstage */
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-width: 640px;
-    margin-top: 12px;
+    gap: var(--dc-space-gap-inline);
+    max-width: var(--dc-const-backstage-actions-max-w);
   }
 
-  .action {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 10px 14px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
+  .action-wrap :global(.dc-tooltip-trigger) {
+    width: 100%;
+  }
+
+  .action-wrap :global(.dc-button) {
+    width: 100%;
+    height: auto;
+    justify-content: flex-start;
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
+    border-radius: var(--dc-radius-control);
     text-align: left;
-    cursor: pointer;
+    white-space: normal;
   }
 
-  .action > span {
+  .recent-section {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-  }
-
-  .action:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .action:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
+    gap: var(--dc-space-gap-stack);
   }
 
   .recent {
-    max-width: 860px;
+    --dc-const-backstage-recent-max-w: 860px; /* const: largura máxima da lista de arquivos recentes */
+    max-width: var(--dc-const-backstage-recent-max-w);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -445,32 +488,31 @@
   .recent li {
     display: flex;
     align-items: center;
-    border-bottom: 1px solid var(--color-border);
+    gap: var(--dc-space-gap-inline);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
-  .recent-item {
-    display: flex;
+  .recent-btn-wrap {
     flex: 1;
-    align-items: center;
-    gap: 12px;
     min-width: 0;
-    padding: 8px 10px;
-    border: none;
-    background: transparent;
+  }
+
+  .recent-btn-wrap :global(.dc-tooltip-trigger),
+  .recent-btn-wrap :global(.dc-button) {
+    width: 100%;
+  }
+
+  .recent-btn-wrap :global(.dc-button) {
+    height: auto;
+    justify-content: flex-start;
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
+    border-radius: var(--dc-radius-control);
     text-align: left;
-    cursor: pointer;
   }
 
-  .recent-item:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .recent-item:disabled {
-    cursor: default;
-  }
-
-  .missing .recent-item {
-    color: var(--color-text-disabled);
+  .recent-btn-wrap :global(.dc-button-label) {
+    flex: 1;
+    min-width: 0;
   }
 
   .recent-text {
@@ -480,56 +522,17 @@
     min-width: 0;
   }
 
-  .name {
-    font-weight: 600;
-  }
-
-  .path {
-    overflow: hidden;
-    color: var(--color-text-muted);
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .date {
     flex: none;
-    color: var(--color-text-muted);
-    font-size: 12px;
   }
 
-  .remove {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .remove:hover {
-    background: var(--color-hover);
-  }
-
-  .link {
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--color-brand);
-    font-size: 12px;
-    font-weight: 400;
-    cursor: pointer;
+  .missing .recent-btn-wrap {
+    opacity: var(--dc-opacity-disabled);
   }
 
   .notices {
-    padding-left: 18px;
-    line-height: 1.8;
-  }
-
-  .small {
-    font-size: 12px;
+    margin: 0;
+    padding-left: var(--dc-space-pad-roomy);
+    line-height: var(--dc-type-body-large-line);
   }
 </style>

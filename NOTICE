@@ -21,11 +21,16 @@ Third-party components
 DashCraft bundles third-party fonts, icons and libraries under their own
 licenses, including:
 
+- Inter fonts (SIL Open Font License 1.1, Reserved Font Name "Inter"),
+  bundled unmodified for the UI chrome;
 - Selawik fonts (SIL Open Font License 1.1, Reserved Font Name "Selawik"),
   bundled unmodified;
 - Carlito fonts (SIL Open Font License 1.1), bundled unmodified;
+- Lucide icons (ISC License), unmodified SVGs via storytold/craft-libs;
+- Phosphor icons (MIT License), unmodified SVGs via storytold/craft-libs;
+- Design tokens derived from storytold/craft-libs (MIT OR Apache-2.0);
 - Fluent UI System Icons (MIT License, (c) Microsoft Corporation), unmodified
-  copies of the icons the app uses;
+  copies for Power BI visual types and domain glyphs without a Craft match;
 - Rust crates and npm packages under permissive licenses.
 
 The complete list, with license texts and attributions for the references used

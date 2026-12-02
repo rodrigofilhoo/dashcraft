@@ -1,0 +1,28 @@
+/* Shared Craft state-layer transitions and interactive surface states. */
+
+.dc-interactive {
+  transition-property: background-color, border-color, color, box-shadow, opacity;
+  transition-duration: var(--dc-motion-hover);
+  transition-timing-function: var(--dc-motion-hover-ease);
+}
+
+.dc-interactive:hover:not(:disabled):not([aria-disabled='true']) {
+  background-color: var(--dc-state-hover);
+}
+
+.dc-interactive:active:not(:disabled):not([aria-disabled='true']) {
+  background-color: var(--dc-state-pressed);
+}
+
+.dc-interactive[data-selected='true'],
+.dc-interactive[aria-selected='true'],
+.dc-interactive[aria-pressed='true'] {
+  background-color: var(--dc-state-selected);
+  color: var(--dc-text-on-selected);
+}
+
+.dc-interactive[data-selected='true']:hover:not(:disabled):not([aria-disabled='true']),
+.dc-interactive[aria-selected='true']:hover:not(:disabled):not([aria-disabled='true']),
+.dc-interactive[aria-pressed='true']:hover:not(:disabled):not([aria-disabled='true']) {
+  background-color: var(--dc-state-selected-hover);
+}

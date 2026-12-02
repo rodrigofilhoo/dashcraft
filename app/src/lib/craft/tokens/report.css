@@ -1,0 +1,33 @@
+/*
+ * Tokens do conteúdo do relatório (página branca, slicers e controles desenhados sobre o visual).
+ * Fixos na aparência do Power BI — não seguem o tema claro/escuro/alto contraste do chrome
+ * (regra 13 do AGENTS.md e Q9 do plano de migração).
+ */
+
+:root {
+  --dc-report-page-bg: #ffffff;
+  --dc-report-page-shadow:
+    0 1.6px 3.6px rgba(0, 0, 0, 0.13),
+    0 0.3px 0.9px rgba(0, 0, 0, 0.11);
+  --dc-report-surface: #ffffff;
+  --dc-report-surface-hover: #f3f2f1;
+  --dc-report-surface-overlay: rgba(255, 255, 255, 0.85);
+  --dc-report-surface-overlay-strong: rgba(255, 255, 255, 0.9);
+  --dc-report-text: #252423;
+  --dc-report-text-muted: #605e5c;
+  --dc-report-text-disabled: #c8c6c4;
+  --dc-report-border: #c8c6c4;
+  --dc-report-border-subtle: #e1dfdd;
+  --dc-report-border-light: #e6e6e6;
+  --dc-report-border-input: #8a8886;
+  --dc-report-border-strong: #605e5c;
+  --dc-report-border-dark: #666666;
+  --dc-report-accent: #117865;
+  --dc-report-accent-hover: #0e6253;
+  --dc-report-on-accent: #ffffff;
+  --dc-report-danger: #c50f1f;
+  --dc-report-tooltip-shadow:
+    0 3.2px 7.2px rgba(0, 0, 0, 0.13),
+    0 0.6px 1.8px rgba(0, 0, 0, 0.11);
+  --dc-report-swatch-fallback: #c8c8c8;
+}

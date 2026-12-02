@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Modal from './Modal.svelte'
+  import { Button, Dialog, Stack, Text, Tooltip } from '../lib/craft'
   import type { RecoveryJournal } from '../lib/backend'
   import { baseName, formatTimestamp, plural } from '../lib/format'
 
@@ -33,41 +33,74 @@
   }
 </script>
 
-<Modal title="Document recovery" width={620} {onclose}>
-  <p>DashCraft closed before these files were saved. Restore one to reopen it with its unsaved edits, then save it; Open saved opens the file as it was last saved and keeps the edits for the next start.</p>
-  <ul class="journals" aria-label="Recoverable files">
-    {#each journals as j (j.recoveryId)}
-      {@const problem = blocker(j)}
-      {@const updated = formatTimestamp(j.updated)}
-      <li>
-        <div class="info">
-          <strong>{fileName(j.path)}</strong>
-          <span class="path" title={j.path ?? ''}>{j.path ?? ''}</span>
-          <span class="meta">
-            {plural(j.edits, 'unsaved edit')}{#if j.lastEdit}; last: {j.lastEdit}{/if}{#if updated}; {updated}{/if}
-          </span>
-          {#if problem}<span class="problem" role="note">⚠ {problem}</span>{/if}
-        </div>
-        <div class="actions">
-          <button class="primary" disabled={problem !== null || pending !== null} onclick={() => onrestore(j.recoveryId)} aria-label={`Restore ${fileName(j.path)}`}>Restore</button>
-          <button disabled={!j.path || !j.sourceExists || pending !== null} onclick={() => onopensaved(j.recoveryId)} aria-label={`Open saved ${fileName(j.path)}`} title="Open the file as it was last saved; the unsaved edits are offered again next start">Open saved</button>
-          <button disabled={pending !== null} onclick={() => ondiscard(j.recoveryId)} aria-label={`Discard the unsaved edits of ${fileName(j.path)}`}>Discard</button>
-        </div>
-      </li>
-    {/each}
-  </ul>
+<Dialog title="Document recovery" width={620} {onclose}>
+  <Stack gap="item">
+    <Text as="p" role="body">
+      DashCraft closed before these files were saved. Restore one to reopen it with its unsaved edits, then save it;
+      Open saved opens the file as it was last saved and keeps the edits for the next start.
+    </Text>
+    <ul class="journals" aria-label="Recoverable files">
+      {#each journals as j (j.recoveryId)}
+        {@const problem = blocker(j)}
+        {@const updated = formatTimestamp(j.updated)}
+        <li>
+          <div class="info">
+            <Text as="strong" role="body-strong">{fileName(j.path)}</Text>
+            <span class="path" title={j.path ?? ''}>
+              <Text role="label" shade="muted" truncate>{j.path ?? ''}</Text>
+            </span>
+            <Text role="label" shade="normal">
+              {plural(j.edits, 'unsaved edit')}{#if j.lastEdit}; last: {j.lastEdit}{/if}{#if updated}; {updated}{/if}
+            </Text>
+            {#if problem}
+              <span role="note">
+                <Text role="label" tone="bad">⚠ {problem}</Text>
+              </span>
+            {/if}
+          </div>
+          <div class="actions">
+            <Button
+              variant="primary"
+              disabled={problem !== null || pending !== null}
+              onclick={() => onrestore(j.recoveryId)}
+              ariaLabel={`Restore ${fileName(j.path)}`}
+            >
+              Restore
+            </Button>
+            <Tooltip text="Open the file as it was last saved; the unsaved edits are offered again next start">
+              <Button
+                disabled={!j.path || !j.sourceExists || pending !== null}
+                onclick={() => onopensaved(j.recoveryId)}
+                ariaLabel={`Open saved ${fileName(j.path)}`}
+              >
+                Open saved
+              </Button>
+            </Tooltip>
+            <Button
+              disabled={pending !== null}
+              onclick={() => ondiscard(j.recoveryId)}
+              ariaLabel={`Discard the unsaved edits of ${fileName(j.path)}`}
+            >
+              Discard
+            </Button>
+          </div>
+        </li>
+      {/each}
+    </ul>
+  </Stack>
   {#snippet footer()}
-    <button onclick={onclose} disabled={pending !== null}>Decide later</button>
+    <Button onclick={onclose} disabled={pending !== null}>Decide later</Button>
   {/snippet}
-</Modal>
+</Dialog>
 
 <style>
   .journals {
+    --dc-const-journals-max-h: 360px; /* const: altura máxima da lista de arquivos recuperáveis */
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    max-height: min(360px, calc(100vh - 260px));
-    margin: 8px 0 0;
+    gap: var(--dc-space-gap-item);
+    max-height: var(--dc-const-journals-max-h);
+    margin: 0;
     padding: 0;
     overflow: auto;
     list-style: none;
@@ -76,10 +109,11 @@
   li {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 8px 10px;
-    border: 1px solid var(--color-border);
-    border-radius: 4px;
+    gap: var(--dc-space-gap-section);
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-surface);
+    background-color: var(--dc-surface-panel);
   }
 
   .info {
@@ -87,29 +121,18 @@
     flex: 1;
     flex-direction: column;
     min-width: 0;
-    gap: 2px;
+    gap: var(--dc-space-gap-tight);
   }
 
   .path {
+    display: block;
+    min-width: 0;
     overflow: hidden;
-    color: var(--color-text-muted);
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .meta {
-    font-size: 12px;
-  }
-
-  .problem {
-    color: var(--color-danger);
-    font-size: 12px;
   }
 
   .actions {
     display: flex;
     flex: none;
-    gap: 6px;
+    gap: var(--dc-space-gap-stack);
   }
 </style>

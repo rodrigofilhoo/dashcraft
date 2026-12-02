@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import { Badge, Button, EmptyState, Icon, IconButton, Notice, SearchField, Tab, TabStrip, Text, Tooltip } from '../../lib/craft'
   import * as backend from '../../lib/backend'
   import type { FormatCardDto, PageDto, VisualDto, VisualFormatDto } from '../../lib/bindings'
   import { fieldTooltip } from '../../lib/model'
@@ -69,66 +69,123 @@
 </script>
 
 <div class="viz">
-  <div class="tabs" role="tablist" aria-label="Visualizations">
-    <span class="tabs-label">{tab === 'build' ? 'Build visual' : 'Format visual'}</span>
-    <span class="icons">
-      <button role="tab" aria-selected={tab === 'build'} class:active={tab === 'build'} onclick={() => (tab = 'build')} title="Build visual" aria-label="Build visual">
-        <Icon name="build" size={24} />
-      </button>
-      <button role="tab" aria-selected={tab === 'format'} class:active={tab === 'format'} onclick={() => (tab = 'format')} title="Format visual" aria-label="Format visual">
-        <Icon name="format" size={24} />
-      </button>
-      <button role="tab" aria-selected="false" disabled title={`Analytics — ${NOT_AVAILABLE}`} aria-label="Analytics">
-        <Icon name="analytics" size={24} />
-      </button>
-    </span>
+  <div class="tabs">
+    <Text role="title" as="span">{tab === 'build' ? 'Build visual' : 'Format visual'}</Text>
+    <div class="icons" role="tablist" aria-label="Visualizations">
+      <Tooltip text="Build visual">
+        <div class="tab-icon" class:active={tab === 'build'}>
+          <IconButton
+            icon="build"
+            label="Build visual"
+            iconSize="lg"
+            pressed={tab === 'build'}
+            onclick={() => (tab = 'build')}
+          />
+        </div>
+      </Tooltip>
+      <Tooltip text="Format visual">
+        <div class="tab-icon" class:active={tab === 'format'}>
+          <IconButton
+            icon="format"
+            label="Format visual"
+            iconSize="lg"
+            pressed={tab === 'format'}
+            onclick={() => (tab = 'format')}
+          />
+        </div>
+      </Tooltip>
+      <Tooltip text={`Analytics — ${NOT_AVAILABLE}`}>
+        <div class="tab-icon">
+          <IconButton
+            icon="analytics"
+            label="Analytics"
+            iconSize="lg"
+            disabled
+          />
+        </div>
+      </Tooltip>
+    </div>
   </div>
 
   {#if tab === 'build'}
     <div class="gallery" role="list" aria-label="Visual types">
       {#each GALLERY as g (g.label)}
-        <span role="listitem" class="tile" class:current={entry === g} title={entry === g ? `${g.label} (selected visual)` : `${g.label} — changing the visual type is ${NOT_AVAILABLE.toLowerCase()}`}>
-          <Icon name={g.icon} size={20} />
-        </span>
+        <Tooltip text={entry === g ? `${g.label} (selected visual)` : `${g.label} — changing the visual type is ${NOT_AVAILABLE.toLowerCase()}`}>
+          <span role="listitem" class="tile" class:current={entry === g}>
+            <Icon name={g.icon} size="lg" />
+          </span>
+        </Tooltip>
       {/each}
-      <span role="listitem" class="tile" title={`Get more visuals — ${NOT_AVAILABLE}`}><Icon name="more" size={20} /></span>
+      <Tooltip text={`Get more visuals — ${NOT_AVAILABLE}`}>
+        <span role="listitem" class="tile">
+          <Icon name="more" size="lg" />
+        </span>
+      </Tooltip>
     </div>
     {#if visual && !entry && kind}
-      <p class="other"><Icon name={kind.icon} size={16} /> <span>{kind.label}{kind.label !== visual.visualType ? ` (${visual.visualType})` : ' (custom or element)'}</span></p>
+      <p class="other">
+        <Icon name={kind.icon} size="md" />
+        <Text role="label" shade="muted">
+          {kind.label}{kind.label !== visual.visualType ? ` (${visual.visualType})` : ' (custom or element)'}
+        </Text>
+      </p>
     {/if}
 
     <div class="wells">
       {#if !visual}
-        <p class="hint">Select a visual on the canvas to see its fields.</p>
+        <EmptyState title="Select a visual on the canvas to see its fields." />
       {:else if roles.length === 0}
-        <p class="hint">This visual has no data fields.</p>
+        <EmptyState title="This visual has no data fields." />
       {:else}
         {#each roles as [role, fields] (role)}
-          <h4>{role}</h4>
+          <div class="well-heading">
+            <Text as="h4" role="body-strong">{role}</Text>
+          </div>
           <div class="well">
             {#each fields as f, i (i)}
-              <button class="chip" class:measure={f.kind === 'measure'} title={fieldTooltip(f)} onclick={() => onselectfield?.(f.table, f.field)}>
-                <span class="chip-name" class:renamed={f.renamed}>{f.displayName}</span>
-                {#if f.aggregation}<span class="agg">{f.aggregation}</span>{/if}
-              </button>
+              <div class="chip-wrap" class:measure={f.kind === 'measure'}>
+                <Tooltip text={fieldTooltip(f)} placement="left">
+                  <Button variant="secondary" size="sm" onclick={() => onselectfield?.(f.table, f.field)}>
+                    <span class="chip-inner">
+                      <span class="chip-name" class:renamed={f.renamed}>{f.displayName}</span>
+                      {#if f.aggregation}<span class="agg">{f.aggregation}</span>{/if}
+                    </span>
+                  </Button>
+                </Tooltip>
+              </div>
             {/each}
           </div>
         {/each}
       {/if}
-      <h4 class="drill">Drill through</h4>
-      <div class="toggle-row" title={NOT_AVAILABLE}><span>Cross-report</span><span class="toggle">Off</span></div>
-      <div class="toggle-row" title={NOT_AVAILABLE}><span>Keep all filters</span><span class="toggle on">On</span></div>
-      <div class="drop" title={NOT_AVAILABLE}>Add drill-through fields here</div>
+      <div class="drill-heading">
+        <Text as="h4" role="body-strong">Drill through</Text>
+      </div>
+      <Tooltip text={NOT_AVAILABLE}>
+        <div class="toggle-row">
+          <Text role="label" shade="muted">Cross-report</Text>
+          <Badge size="sm" variant="outline" tone="neutral">Off</Badge>
+        </div>
+      </Tooltip>
+      <Tooltip text={NOT_AVAILABLE}>
+        <div class="toggle-row">
+          <Text role="label" shade="muted">Keep all filters</Text>
+          <Badge size="sm" variant="solid" tone="neutral">On</Badge>
+        </div>
+      </Tooltip>
+      <Tooltip text={NOT_AVAILABLE}>
+        <div class="drop">
+          <Text role="label" shade="faint">Add drill-through fields here</Text>
+        </div>
+      </Tooltip>
     </div>
   {:else}
     <div class="format">
-      <label class="search">
-        <Icon name="search" size={14} />
-        <input type="search" placeholder="Search" bind:value={search} aria-label="Search format settings" />
-      </label>
+      <SearchField size="sm" placeholder="Search" bind:value={search} ariaLabel="Search format settings" />
       {#if !visual}
         {#if page}
-          <h4 class="page-head">Format page</h4>
+          <div class="page-head">
+            <Text as="h4" role="body-strong">Format page</Text>
+          </div>
           <dl class="props">
             <dt>Page name</dt><dd>{page.displayName}</dd>
             <dt>Canvas size</dt><dd>{Math.round(page.width)} × {Math.round(page.height)}</dd>
@@ -137,17 +194,19 @@
             <dt>Visuals</dt><dd>{page.visuals.length}</dd>
           </dl>
         {:else}
-          <p class="hint">Select a visual on the canvas.</p>
+          <EmptyState title="Select a visual on the canvas." />
         {/if}
       {:else}
-        <div class="subtabs" role="tablist">
-          <button role="tab" aria-selected={formatTab === 'visual'} class:active={formatTab === 'visual'} onclick={() => (formatTab = 'visual')}>Visual</button>
-          <button role="tab" aria-selected={formatTab === 'general'} class:active={formatTab === 'general'} onclick={() => (formatTab = 'general')}>General</button>
+        <div class="subtabs">
+          <TabStrip ariaLabel="Format section">
+            <Tab selected={formatTab === 'visual'} onclick={() => (formatTab = 'visual')}>Visual</Tab>
+            <Tab selected={formatTab === 'general'} onclick={() => (formatTab = 'general')}>General</Tab>
+          </TabStrip>
         </div>
         {#if formatError}
-          <p class="error">{formatError}</p>
+          <Notice tone="bad">{formatError}</Notice>
         {:else if !format}
-          <p class="hint">Loading…</p>
+          <EmptyState title="Loading…" />
         {:else}
           {#if formatTab === 'general'}
             <details class="card" open>
@@ -161,7 +220,7 @@
           {/if}
           {#each shownCards as c (c.name)}
             <details class="card" open={q !== '' || openCards[c.name]} ontoggle={(e) => (openCards[c.name] = (e.currentTarget as HTMLDetailsElement).open)}>
-              <summary title={c.name}>{c.label}</summary>
+              <summary><Tooltip text={c.name}>{c.label}</Tooltip></summary>
               {#each c.entries as e, i (i)}
                 {#if e.selector}<div class="selector" title="Applies to">{e.selector}</div>{/if}
                 <dl class="props">
@@ -176,7 +235,13 @@
               {/each}
             </details>
           {:else}
-            <p class="hint">{q ? 'No matching settings.' : formatTab === 'visual' ? 'No visual formatting set: the theme defaults apply.' : 'No general formatting set.'}</p>
+            <EmptyState
+              title={q
+                ? 'No matching settings.'
+                : formatTab === 'visual'
+                  ? 'No visual formatting set: the theme defaults apply.'
+                  : 'No general formatting set.'}
+            />
           {/each}
         {/if}
       {/if}
@@ -186,132 +251,121 @@
 
 <style>
   .viz {
-    padding: 0 0 16px;
+    padding: 0 0 var(--dc-space-pad-roomy);
   }
 
   .tabs {
-    padding: 0 12px;
-    border-bottom: 1px solid var(--color-border);
-  }
-
-  .tabs-label {
-    display: block;
-    font-size: 13px;
-    font-weight: 600;
+    padding: 0 var(--dc-space-pad-regular);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .icons {
     display: flex;
-    gap: 8px;
-    padding: 4px 0 0;
+    gap: var(--dc-space-gap-item);
+    padding-top: var(--dc-space-gap-inline);
   }
 
-  .icons button {
+  .tab-icon {
     position: relative;
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 36px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--color-text);
-    cursor: pointer;
   }
 
-  .icons button:hover:not(:disabled) {
-    background: var(--color-hover);
+  .tab-icon :global(.dc-icon-button) {
+    width: var(--dc-size-rail-width);
+    height: var(--dc-size-bar-options);
   }
 
-  .icons button.active {
-    background: var(--color-selected);
-  }
-
-  .icons button.active::after {
+  .tab-icon.active::after {
     content: '';
     position: absolute;
-    right: 8px;
-    bottom: -1px;
-    left: 8px;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-brand);
-  }
-
-  .icons button:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
+    right: var(--dc-space-gap-item);
+    bottom: 0;
+    left: var(--dc-space-gap-item);
+    height: var(--dc-stroke-heavy);
+    border-radius: var(--dc-radius-sm);
+    background-color: var(--dc-accent-strong);
   }
 
   .gallery {
     display: grid;
     grid-template-columns: repeat(6, 1fr);
-    gap: 2px;
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--color-border);
+    gap: var(--dc-space-gap-tight);
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+  }
+
+  .gallery :global(.dc-tooltip-trigger) {
+    width: 100%;
   }
 
   .tile {
     display: grid;
     place-items: center;
-    height: 30px;
-    border-radius: 3px;
-    color: var(--color-text-muted);
+    width: 100%;
+    height: var(--dc-size-rail-button);
+    border-radius: var(--dc-radius-control);
+    color: var(--dc-text-muted);
   }
 
   .tile.current {
-    background: var(--color-brand-soft);
-    box-shadow: inset 0 0 0 1px var(--color-brand);
-    color: var(--color-brand);
+    background-color: var(--dc-accent-soft);
+    box-shadow: inset 0 0 0 var(--dc-stroke-thin) var(--dc-accent-border);
+    color: var(--dc-accent-text);
   }
 
   .other {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin: 6px 12px 0;
-    color: var(--color-text-muted);
-    font-size: 12px;
+    gap: var(--dc-space-gap-stack);
+    margin: var(--dc-space-gap-stack) var(--dc-space-pad-regular) 0;
   }
 
   .wells {
-    padding: 4px 12px;
+    padding: var(--dc-space-gap-inline) var(--dc-space-pad-regular);
   }
 
-  h4 {
-    margin: 10px 0 4px;
-    font-size: 12px;
-    font-weight: 600;
+  .well-heading {
+    margin: var(--dc-space-gap-item) 0 var(--dc-space-gap-inline);
+  }
+
+  .drill-heading {
+    margin: var(--dc-space-pad-roomy) 0 var(--dc-space-gap-inline);
   }
 
   .well {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 4px;
-    border: 1px solid var(--color-border);
-    border-radius: 4px;
+    gap: var(--dc-space-gap-tight);
+    padding: var(--dc-space-pad-chip);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
   }
 
-  .chip {
+  .chip-wrap :global(.dc-tooltip-trigger),
+  .chip-wrap :global(.dc-button) {
+    width: 100%;
+  }
+
+  .chip-wrap :global(.dc-button) {
+    justify-content: flex-start;
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-chrome);
+    text-align: left;
+  }
+
+  .chip-wrap :global(.dc-button-label) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .chip-wrap.measure :global(.dc-button) {
+    border-left: var(--dc-stroke-heavy) solid var(--dc-brand-yellow);
+  }
+
+  .chip-inner {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 3px 8px;
-    border: 1px solid var(--color-border);
-    border-radius: 3px;
-    background: var(--color-chrome);
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .chip:hover {
-    border-color: var(--color-brand);
-  }
-
-  .chip.measure {
-    border-left: 3px solid var(--color-accent);
+    gap: var(--dc-space-gap-stack);
+    min-width: 0;
   }
 
   .chip-name {
@@ -323,143 +377,88 @@
   }
 
   .renamed {
-    text-decoration: underline dotted var(--color-text-subtle);
+    text-decoration: underline dotted var(--dc-text-faint);
   }
 
   .agg {
-    color: var(--color-text-subtle);
-    font-size: 11px;
+    color: var(--dc-text-faint);
+    font-family: var(--dc-type-caption-family);
+    font-size: var(--dc-type-caption-size);
+    line-height: var(--dc-type-caption-line);
   }
 
-  .drill {
-    margin-top: 16px;
+  .wells :global(.dc-tooltip-trigger):has(> .toggle-row),
+  .wells :global(.dc-tooltip-trigger):has(> .drop) {
+    width: 100%;
   }
 
   .toggle-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 3px 0;
-    color: var(--color-text-muted);
-    font-size: 12px;
-  }
-
-  .toggle {
-    padding: 0 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 9px;
-    color: var(--color-text-subtle);
-    font-size: 11px;
-  }
-
-  .toggle.on {
-    border-color: var(--color-text-subtle);
-    background: var(--color-text-subtle);
-    color: #fff;
+    width: 100%;
+    padding: var(--dc-space-gap-tight) 0;
   }
 
   .drop {
-    margin-top: 4px;
-    padding: 7px 10px;
-    border: 1px dashed var(--color-border-strong);
-    border-radius: 4px;
-    color: var(--color-text-subtle);
-    font-size: 12px;
-  }
-
-  .hint {
-    margin: 10px 0;
-    color: var(--color-text-subtle);
-    font-size: 12px;
-    font-style: italic;
+    width: 100%;
+    margin-top: var(--dc-space-gap-inline);
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    border: var(--dc-stroke-thin) dashed var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-control);
   }
 
   .format {
-    padding: 8px 12px;
-  }
-
-  .search {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    color: var(--color-text-muted);
-  }
-
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    outline: none;
-    background: transparent;
+    flex-direction: column;
+    gap: var(--dc-space-gap-stack);
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
   }
 
   .subtabs {
-    display: flex;
-    gap: 4px;
-    margin: 8px 0 4px;
-  }
-
-  .subtabs button {
-    position: relative;
-    padding: 4px 10px;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  .subtabs button.active {
-    font-weight: 600;
-  }
-
-  .subtabs button.active::after {
-    content: '';
-    position: absolute;
-    right: 8px;
-    bottom: 0;
-    left: 8px;
-    height: 2px;
-    background: var(--color-brand);
+    margin-top: var(--dc-space-gap-inline);
   }
 
   .card {
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   summary {
-    padding: 8px 2px;
-    font-weight: 600;
+    padding: var(--dc-space-pad-regular) var(--dc-space-gap-tight);
+    font-weight: var(--dc-type-body-strong-weight);
     cursor: pointer;
   }
 
   .selector {
-    margin: 2px 0 2px 8px;
-    color: var(--color-text-muted);
-    font-size: 11px;
+    margin: var(--dc-space-gap-tight) 0 var(--dc-space-gap-tight) var(--dc-space-gap-item);
+    color: var(--dc-text-muted);
+    font-family: var(--dc-type-caption-family);
+    font-size: var(--dc-type-caption-size);
+    line-height: var(--dc-type-caption-line);
     font-style: italic;
     overflow-wrap: anywhere;
   }
 
   .props {
+    --dc-const-viz-prop-col: 70px; /* const: largura mínima da coluna de rótulos de formatação */
     display: grid;
-    grid-template-columns: minmax(70px, max-content) 1fr;
-    gap: 4px 10px;
+    grid-template-columns: minmax(var(--dc-const-viz-prop-col), max-content) 1fr;
+    gap: var(--dc-space-gap-inline) var(--dc-space-gap-item);
     margin: 0;
-    padding: 2px 4px 10px 8px;
-    font-size: 12px;
+    padding: var(--dc-space-gap-tight) var(--dc-space-gap-inline) var(--dc-space-pad-regular) var(--dc-space-gap-item);
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   dt {
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   dd {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--dc-space-gap-inline);
     margin: 0;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -467,18 +466,13 @@
 
   .swatch {
     flex: none;
-    width: 12px;
-    height: 12px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 2px;
+    width: var(--dc-size-icon-sm);
+    height: var(--dc-size-icon-sm);
+    border: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-sm);
   }
 
   .page-head {
-    margin-top: 12px;
-  }
-
-  .error {
-    color: var(--color-danger);
-    font-size: 12px;
+    margin-top: var(--dc-space-gap-inline);
   }
 </style>

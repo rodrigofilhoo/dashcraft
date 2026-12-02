@@ -7,6 +7,10 @@ import subprocess
 
 
 FRONTEND_CONFIG = {
+    "app/.stylelintignore",
+    "app/.stylelintrc.json",
+    "app/design-lint.baseline.json",
+    "app/design-lint.config.json",
     "app/index.html",
     "app/package.json",
     "app/package-lock.json",
@@ -17,7 +21,7 @@ FRONTEND_CONFIG = {
     "app/vite.config.ts",
 }
 FRONTEND_SUFFIXES = {
-    ".css", ".gif", ".ico", ".jpeg", ".jpg", ".js", ".mjs", ".otf",
+    ".css", ".gif", ".ico", ".jpeg", ".jpg", ".js", ".json", ".mjs", ".otf",
     ".png", ".svelte", ".svg", ".ts", ".ttf", ".webp",
 }
 TEST_DOCUMENTS = {"docs/AI.md", "docs/COMMANDS.md", "THIRD_PARTY_NOTICES.md"}
@@ -29,6 +33,8 @@ EXCLUDED_CONFIG = {
 
 
 def ignored_by_ci(path: str) -> bool:
+    if path == "craft-libs" or path.startswith("craft-libs/"):
+        return True
     if path.startswith(("crates/", "reference/")) or path in TEST_DOCUMENTS:
         return False
     return path.startswith("docs/") or path.endswith(".md") or path in EXCLUDED_CONFIG
@@ -41,10 +47,10 @@ def requires_rust(paths: list[str]) -> bool:
     for path in relevant:
         if path.endswith((".gen.ts", "/bindings.ts")):
             return True
-        if path in FRONTEND_CONFIG:
+        if path in FRONTEND_CONFIG or path.startswith("app/design-lint."):
             continue
         if (
-            path.startswith(("app/src/", "app/static/", "app/tests/"))
+            path.startswith(("app/src/", "app/static/", "app/tests/", "app/scripts/"))
             and PurePosixPath(path).suffix in FRONTEND_SUFFIXES
         ):
             continue

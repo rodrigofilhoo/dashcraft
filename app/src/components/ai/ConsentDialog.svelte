@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import Icon from '../Icon.svelte'
-  import Modal from '../Modal.svelte'
+  import { Badge, Button, Dialog, Notice, Row, Spinner, Stack, Text, Tooltip } from '../../lib/craft'
   import { CAPABILITY_LABELS, EXPOSURE_LABELS, KIND_LABELS, placeOf, type ConsentNeeded } from '../../lib/ai'
   import { ops, type AiPreviewOut, type AiPreviewParams } from '../../lib/ops'
 
@@ -42,92 +41,94 @@
   }
 </script>
 
-<Modal title="Allow this AI request?" width={760} onclose={() => ondone(false)}>
-  <p class="lead">
-    DashCraft asks before anything is sent to an AI provider. This is <strong>exactly</strong> what “Allow and send” sends now; your choice is remembered for this provider, endpoint, feature and kind of data until you revoke it in Options → AI.
-  </p>
+<Dialog title="Allow this AI request?" width={760} onclose={() => ondone(false)}>
+  <Stack gap="item">
+    <Text as="p" role="body">
+      DashCraft asks before anything is sent to an AI provider. This is <strong>exactly</strong> what “Allow and send” sends now; your choice is remembered for this provider, endpoint, feature and kind of data until you revoke it in Options → AI.
+    </Text>
 
-  <dl class="facts">
-    <dt>Provider</dt>
-    <dd>
-      <strong>{need.provider}</strong>
-      {#if loaded?.provider}<span class="muted"> · {KIND_LABELS[loaded.provider.kind]}{loaded.provider.model ? ` · ${loaded.provider.model}` : ''}</span>{/if}
-    </dd>
-    <dt>Endpoint</dt>
-    <dd>
-      <code>{host}</code>
-      <span class="badge" class:local class:remote={!local}>{local ? 'local' : 'remote'}</span>
-      <span class="muted">{placeOf(local)}</span>
-    </dd>
-    <dt>Feature</dt>
-    <dd>{CAPABILITY_LABELS[need.capability]} <span class="muted">({need.capability})</span></dd>
-    <dt>Data sent</dt>
-    <dd>
-      <strong>{need.exposure}</strong>: {loaded?.exposureDescription ?? EXPOSURE_LABELS[need.exposure]}
-    </dd>
-    {#if loaded}
-      <dt>Size</dt>
-      <dd>{loaded.inputChars.toLocaleString()} characters of prompt{loaded.request ? `, ${loaded.request.bodyBytes.toLocaleString()} bytes of JSON` : ''} <span class="muted">(prompt {loaded.promptVersion})</span></dd>
-    {/if}
-  </dl>
+    <dl class="facts">
+      <dt>Provider</dt>
+      <dd>
+        <strong>{need.provider}</strong>
+        {#if loaded?.provider}<Text shade="muted"> · {KIND_LABELS[loaded.provider.kind]}{loaded.provider.model ? ` · ${loaded.provider.model}` : ''}</Text>{/if}
+      </dd>
+      <dt>Endpoint</dt>
+      <dd class="endpoint">
+        <code>{host}</code>
+        <Badge size="sm" tone={local ? 'accent' : 'warn'}>{local ? 'local' : 'remote'}</Badge>
+        <Text shade="muted">{placeOf(local)}</Text>
+      </dd>
+      <dt>Feature</dt>
+      <dd>{CAPABILITY_LABELS[need.capability]} <Text shade="muted">({need.capability})</Text></dd>
+      <dt>Data sent</dt>
+      <dd>
+        <strong>{need.exposure}</strong>: {loaded?.exposureDescription ?? EXPOSURE_LABELS[need.exposure]}
+      </dd>
+      {#if loaded}
+        <dt>Size</dt>
+        <dd>{loaded.inputChars.toLocaleString()} characters of prompt{loaded.request ? `, ${loaded.request.bodyBytes.toLocaleString()} bytes of JSON` : ''} <Text shade="muted">(prompt {loaded.promptVersion})</Text></dd>
+      {/if}
+    </dl>
 
-  {#if error && !loaded}
-    <p class="error" role="alert"><Icon name="error" size={14} /> {error}</p>
-  {:else if !loaded}
-    <p class="muted"><span class="spinner" aria-hidden="true"></span> Building the preview…</p>
-  {:else}
-    {#if otherBlockers.length > 0}
-      <div class="warn" role="note">
-        <Icon name="warning" size={14} />
-        <div>
-          <strong>It cannot be sent yet, so there is nothing to allow.</strong> Fix this in Options → AI, then try again:
-          <ul>
+    {#if error && !loaded}
+      <Notice tone="bad">{error}</Notice>
+    {:else if !loaded}
+      <Row gap="inline" align="center">
+        <Spinner size="sm" />
+        <Text role="body" shade="muted">Building the preview…</Text>
+      </Row>
+    {:else}
+      {#if otherBlockers.length > 0}
+        <Notice tone="warn" title="It cannot be sent yet, so there is nothing to allow.">
+          Fix this in Options → AI, then try again:
+          <ul class="blockers">
             {#each otherBlockers as b (b)}<li>{b}</li>{/each}
           </ul>
-        </div>
-      </div>
-    {/if}
-    {#if loaded.request}
-      <h3>Request</h3>
-      <pre class="block request">{loaded.request.method} {loaded.request.url}
+        </Notice>
+      {/if}
+      {#if loaded.request}
+        <Text as="h3" role="body-strong">Request</Text>
+        <pre class="block request">{loaded.request.method} {loaded.request.url}
 {#each loaded.request.headers as h (h.name)}{h.name}: {h.value}
 {/each}</pre>
-      <p class="muted small">API keys are never shown: they appear as <code>[redacted]</code>. Apart from transport headers (host, length, compression), nothing else is sent.</p>
+        <Text as="p" role="label" shade="muted">
+          API keys are never shown: they appear as <code>[redacted]</code>. Apart from transport headers (host, length, compression), nothing else is sent.
+        </Text>
+      {/if}
+      <Text as="h3" role="body-strong">Body (JSON)</Text>
+      <pre class="block body" aria-label="Request body">{body}</pre>
+      {#if error}
+        <Notice tone="bad">{error}</Notice>
+      {/if}
     {/if}
-    <h3>Body (JSON)</h3>
-    <pre class="block body" aria-label="Request body">{body}</pre>
-    {#if error}
-      <p class="error" role="alert"><Icon name="error" size={14} /> {error}</p>
-    {/if}
-  {/if}
+  </Stack>
 
   {#snippet footer()}
-    <button onclick={() => ondone(false)}>Cancel</button>
-    <button
-      class="primary"
-      onclick={() => void allow()}
-      disabled={!loaded || granting || otherBlockers.length > 0}
-      title={otherBlockers.length > 0 ? 'The request cannot be sent yet (see above)' : 'Record this consent and send the request'}
-    >
-      {granting ? 'Allowing…' : 'Allow and send'}
-    </button>
+    <Button onclick={() => ondone(false)}>Cancel</Button>
+    <Tooltip text={otherBlockers.length > 0 ? 'The request cannot be sent yet (see above)' : 'Record this consent and send the request'}>
+      <Button
+        variant="primary"
+        onclick={() => void allow()}
+        disabled={!loaded || granting || otherBlockers.length > 0}
+        loading={granting}
+      >
+        {granting ? 'Allowing…' : 'Allow and send'}
+      </Button>
+    </Tooltip>
   {/snippet}
-</Modal>
+</Dialog>
 
 <style>
-  .lead {
-    margin: 0 0 10px;
-  }
-
   .facts {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 4px 14px;
-    margin: 0 0 10px;
+    gap: var(--dc-space-gap-inline) var(--dc-space-gap-section);
+    margin: 0;
   }
 
   dt {
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   dd {
@@ -135,90 +136,39 @@
     overflow-wrap: anywhere;
   }
 
-  .badge {
-    display: inline-block;
-    margin: 0 4px;
-    padding: 0 6px;
-    border-radius: 8px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 16px;
-  }
-
-  .badge.local {
-    background: var(--color-brand-soft);
-    color: var(--color-brand);
-  }
-
-  .badge.remote {
-    background: var(--color-warning-bar);
-    color: var(--color-text);
-    box-shadow: inset 0 0 0 1px var(--color-warning-border);
-  }
-
-  h3 {
-    margin: 12px 0 4px;
-    font-size: 13px;
+  .endpoint {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--dc-space-gap-inline);
   }
 
   .block {
     margin: 0;
-    padding: 6px 8px;
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
     overflow: auto;
-    border: 1px solid var(--color-border);
-    border-radius: 3px;
-    background: var(--color-code-bg);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-sunken);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
     white-space: pre;
   }
 
   .request {
-    max-height: 120px;
+    --dc-const-consent-req-h: 120px; /* const: altura máxima dos cabeçalhos da requisição */
+    max-height: var(--dc-const-consent-req-h);
   }
 
   .body {
-    max-height: 320px;
+    --dc-const-consent-body-h: 320px; /* const: altura máxima do corpo JSON */
+    max-height: var(--dc-const-consent-body-h);
   }
 
-  .small {
-    margin: 4px 0 0;
-    font-size: 12px;
-  }
-
-  .warn {
-    display: flex;
-    gap: 6px;
-    align-items: flex-start;
-    padding: 6px 8px;
-    border: 1px solid var(--color-warning-border);
-    border-radius: 3px;
-    background: var(--color-warning-bar);
-  }
-
-  .warn ul {
-    margin: 4px 0 0;
-    padding-left: 18px;
+  .blockers {
+    margin: var(--dc-space-gap-inline) 0 0;
+    padding-left: var(--dc-space-pad-roomy);
     overflow-wrap: anywhere;
-  }
-
-  .error {
-    color: var(--color-danger);
-  }
-
-  .spinner {
-    display: inline-block;
-    width: 12px;
-    height: 12px;
-    margin-right: 4px;
-    border: 2px solid var(--color-border-strong);
-    border-top-color: var(--color-brand);
-    border-radius: 50%;
-    vertical-align: -2px;
-    animation: spin 0.8s linear infinite;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
 </style>

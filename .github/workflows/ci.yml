@@ -266,6 +266,18 @@ jobs:
         working-directory: app
         run: npm run check --if-present
 
+      - name: npm run check:tokens
+        working-directory: app
+        run: npm run check:tokens
+
+      - name: npm run check:icons
+        working-directory: app
+        run: npm run check:icons
+
+      - name: npm run lint
+        working-directory: app
+        run: npm run lint
+
       # Also produces app/dist, which tauri::generate_context!() embeds at compile time.
       - name: npm run build
         working-directory: app

@@ -1,0 +1,11 @@
+/* Shared Craft focus-ring utility (2px --dc-stroke-focus in --dc-line-focus). */
+
+.dc-focus-ring:focus-visible {
+  outline: var(--dc-stroke-focus) solid var(--dc-line-focus);
+  outline-offset: calc(var(--dc-stroke-focus) * -1);
+}
+
+.dc-focus-ring-outer:focus-visible {
+  outline: var(--dc-stroke-focus) solid var(--dc-line-focus);
+  outline-offset: var(--dc-stroke-thin);
+}

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { defineConfig } from 'vite'
 
@@ -17,7 +18,7 @@ export default defineConfig({
     hmr: host ? { protocol: 'ws', host, port: 1421 } : undefined,
     watch: {
       // Rust sources are rebuilt by the Tauri CLI, not Vite.
-      ignored: ['**/src-tauri/**'],
+      ignored: ['**/src-tauri/**', '**/craft-libs/**'],
     },
   },
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
@@ -28,6 +29,7 @@ export default defineConfig({
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
     // The Svelte runtime and the Tauri API in a chunk of their own, apart from the app's code.
     rolldownOptions: {
+      input: fileURLToPath(new URL('./index.html', import.meta.url)),
       output: {
         codeSplitting: { groups: [{ name: 'vendor', test: /node_modules/ }] },
       },

@@ -1,0 +1,112 @@
+{
+  "plugins": ["stylelint-declaration-strict-value"],
+  "rules": {
+    "color-no-hex": true,
+    "color-named": "never",
+    "function-disallowed-list": [
+      "rgb",
+      "rgba",
+      "hsl",
+      "hsla",
+      "hwb",
+      "lab",
+      "lch",
+      "oklab",
+      "oklch",
+      "color"
+    ],
+    "unit-disallowed-list": [
+      ["px", "pt", "rem", "em", "ms", "s"],
+      {
+        "ignoreProperties": {
+          "px": ["/^--dc-const-/"]
+        },
+        "ignoreFunctions": ["calc"]
+      }
+    ],
+    "scale-unlimited/declaration-strict-value": [
+      [
+        "/color$/",
+        "background",
+        "background-color",
+        "background-image",
+        "border",
+        "/^border-/",
+        "outline",
+        "outline-color",
+        "fill",
+        "stroke",
+        "box-shadow",
+        "text-shadow",
+        "/radius$/",
+        "gap",
+        "row-gap",
+        "column-gap",
+        "/^padding/",
+        "/^margin/",
+        "font-size",
+        "line-height",
+        "font-weight",
+        "font-family",
+        "transition-duration",
+        "animation-duration",
+        "transition-timing-function",
+        "z-index"
+      ],
+      {
+        "ignoreValues": [
+          "0",
+          "none",
+          "inherit",
+          "initial",
+          "unset",
+          "transparent",
+          "currentColor",
+          "auto",
+          "100%",
+          "50%",
+          "solid",
+          "dashed",
+          "dotted",
+          "double",
+          "wavy",
+          "inset",
+          "collapse",
+          "separate",
+          "no-repeat",
+          "repeat",
+          "center",
+          "contain",
+          "cover",
+          "left",
+          "right",
+          "top",
+          "bottom"
+        ],
+        "disableFix": true
+      }
+    ],
+    "declaration-no-important": true
+  },
+  "overrides": [
+    {
+      "files": ["**/*.svelte"],
+      "customSyntax": "postcss-html"
+    },
+    {
+      "files": ["src/lib/craft/tokens/**"],
+      "rules": {
+        "color-no-hex": null,
+        "function-disallowed-list": null,
+        "unit-disallowed-list": null,
+        "scale-unlimited/declaration-strict-value": null
+      }
+    },
+    {
+      "files": ["src/app.css"],
+      "rules": {
+        "unit-disallowed-list": null
+      }
+    }
+  ]
+}

@@ -1,17 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Icon from '../Icon.svelte'
-  import Modal from '../Modal.svelte'
+  import { Button, Dialog, Icon, Text, Tooltip } from '../../lib/craft'
   import AiOptionsPage from './AiOptionsPage.svelte'
+  import AppearanceOptionsPage from '../AppearanceOptionsPage.svelte'
   import AutoRecoveryOptionsPage from '../AutoRecoveryOptionsPage.svelte'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import type { AiStatusOut } from '../../lib/ops'
 
   // File → Options and settings → Options, as in Power BI Desktop: a dialog with the pages in a
-  // left column (GLOBAL, CURRENT FILE). DashCraft has two pages, Auto recovery (Global) and AI;
+  // left column (GLOBAL, CURRENT FILE). DashCraft has Appearance, Auto recovery (Global) and AI;
   // Desktop's other pages are listed disabled. Settings apply as soon as they are changed, so the
   // dialog has a single Close button.
-  type Page = 'ai' | 'autoRecovery'
+  type Page = 'ai' | 'autoRecovery' | 'appearance'
   let {
     status,
     demo,
@@ -26,102 +26,124 @@
   const CURRENT = ['Data Load', 'Regional settings', 'Privacy', 'Auto recovery', 'Report settings']
 </script>
 
-<Modal title="Options" width={940} {onclose}>
+<Dialog title="Options" width={940} {onclose}>
   <div class="options">
     <nav class="pages" aria-label="Options pages">
-      <h3>Global</h3>
+      <div class="group-heading">
+        <Text as="h3" role="caption" shade="muted">GLOBAL</Text>
+      </div>
       {#each GLOBAL as name (name)}
-        <button class="page-item" disabled title={NOT_AVAILABLE}>{name}</button>
+        <Tooltip text={NOT_AVAILABLE} placement="right">
+          <Button variant="subtle" size="sm" disabled>{name}</Button>
+        </Tooltip>
       {/each}
-      <button
-        class="page-item"
-        class:active={page === 'autoRecovery'}
-        aria-current={page === 'autoRecovery' ? 'page' : undefined}
-        title="Keep unsaved edits for recovery after a crash"
-        onclick={() => (page = 'autoRecovery')}>Auto recovery</button
-      >
-      <button
-        class="page-item"
-        class:active={page === 'ai'}
-        aria-current={page === 'ai' ? 'page' : undefined}
-        title="AI features (DashCraft): providers, keys, consents"
-        onclick={() => (page = 'ai')}
-      >
-        <Icon name="ai" size={14} />
-        AI
-      </button>
-      <h3>Current file</h3>
+      <Tooltip text="Theme, contrast, density and motion for the DashCraft shell" placement="right">
+        <div class="nav-slot" class:active={page === 'appearance'}>
+          <Button
+            variant="subtle"
+            size="sm"
+            onclick={() => (page = 'appearance')}
+          >
+            <Icon name="themeGallery" size="sm" />
+            Appearance
+          </Button>
+        </div>
+      </Tooltip>
+      <Tooltip text="Keep unsaved edits for recovery after a crash" placement="right">
+        <div class="nav-slot" class:active={page === 'autoRecovery'}>
+          <Button
+            variant="subtle"
+            size="sm"
+            onclick={() => (page = 'autoRecovery')}
+          >
+            Auto recovery
+          </Button>
+        </div>
+      </Tooltip>
+      <Tooltip text="AI features (DashCraft): providers, keys, consents" placement="right">
+        <div class="nav-slot" class:active={page === 'ai'}>
+          <Button
+            variant="subtle"
+            size="sm"
+            onclick={() => (page = 'ai')}
+          >
+            <Icon name="ai" size="sm" />
+            AI
+          </Button>
+        </div>
+      </Tooltip>
+      <div class="group-heading">
+        <Text as="h3" role="caption" shade="muted">CURRENT FILE</Text>
+      </div>
       {#each CURRENT as name (name)}
-        <button class="page-item" disabled title={NOT_AVAILABLE}>{name}</button>
+        <Tooltip text={NOT_AVAILABLE} placement="right">
+          <Button variant="subtle" size="sm" disabled>{name}</Button>
+        </Tooltip>
       {/each}
     </nav>
     <div class="page">
       {#if page === 'ai'}
         <AiOptionsPage {status} {demo} {onstatus} />
+      {:else if page === 'appearance'}
+        <AppearanceOptionsPage />
       {:else}
         <AutoRecoveryOptionsPage />
       {/if}
     </div>
   </div>
   {#snippet footer()}
-    <button class="primary" onclick={onclose}>Close</button>
+    <Button variant="primary" onclick={onclose}>Close</Button>
   {/snippet}
-</Modal>
+</Dialog>
 
 <style>
   .options {
+    --dc-const-options-h: 620px; /* const: altura máxima da janela de opções estilo Desktop */
+    --dc-const-options-nav-w: 190px; /* const: largura da coluna de navegação de opções */
     display: flex;
-    height: min(620px, calc(100vh - 220px));
-    margin: 0 -16px -12px;
-    border-top: 1px solid var(--color-border);
+    height: min(var(--dc-const-options-h), calc(100vh - var(--dc-size-window-cascade) * 9));
+    margin: calc(var(--dc-space-pad-control) * -1) calc(var(--dc-space-pad-roomy) * -1) calc(var(--dc-space-pad-regular) * -1);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .pages {
     display: flex;
     flex: none;
     flex-direction: column;
-    width: 190px;
-    padding: 8px 0;
+    gap: var(--dc-space-gap-tight);
+    width: var(--dc-const-options-nav-w);
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-control);
     overflow: auto;
-    border-right: 1px solid var(--color-border);
-    background: var(--color-chrome);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background-color: var(--dc-surface-chrome);
   }
 
-  h3 {
-    margin: 10px 14px 4px;
-    color: var(--color-text-muted);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+  .group-heading {
+    margin: var(--dc-space-gap-stack) var(--dc-space-pad-control) var(--dc-space-gap-tight);
     text-transform: uppercase;
   }
 
-  .page-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 14px 4px 22px;
-    border: none;
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
+  .pages :global(.dc-tooltip-trigger) {
+    width: 100%;
   }
 
-  .page-item:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
+  .pages :global(.dc-button) {
+    width: 100%;
+    justify-content: flex-start;
+    border-radius: var(--dc-radius-control);
+    font-weight: var(--dc-type-body-weight);
   }
 
-  .page-item.active {
-    background: var(--color-pane);
-    box-shadow: inset 3px 0 0 var(--color-brand);
-    font-weight: 600;
+  .nav-slot.active :global(.dc-button) {
+    background-color: var(--dc-surface-panel);
+    box-shadow: inset var(--dc-stroke-heavy) 0 0 var(--dc-accent-strong);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .page {
     flex: 1;
     min-width: 0;
-    padding: 12px 20px 20px;
+    padding: var(--dc-space-gap-section) var(--dc-space-pad-roomy) var(--dc-space-pad-roomy);
     overflow: auto;
   }
 </style>

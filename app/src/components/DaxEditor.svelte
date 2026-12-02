@@ -5,7 +5,7 @@
 
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import Icon from './Icon.svelte'
+  import { Icon, SIZES, VisuallyHidden, resolved } from '../lib/craft'
   import Markdown from './ai/Markdown.svelte'
   import type { IconName } from '../lib/icons'
   import type { DaxCompletionItemOut, DaxCompletionKind, DaxSignatureOut } from '../lib/ops.gen'
@@ -83,7 +83,8 @@
   type Completion = { start: number; end: number; items: DaxCompletionItemOut[] }
   type Tip = { x: number; y: number; at: number; problems: string[]; markdown: string | null }
 
-  const LINE = 18
+  const LINE = $derived(SIZES[resolved.density].type.mono.lineHeight)
+  const PAD_Y = $derived(SIZES[resolved.density].space.pad.chip)
   const uid = Math.random().toString(36).slice(2)
   const listId = `dax-suggest-${uid}`
   const signatureId = `dax-signature-${uid}`
@@ -179,6 +180,12 @@
   // Keep the active suggestion visible.
   $effect(() => {
     if (completion) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' })
+  })
+
+  // Remeasure monospace character width when density changes font metrics.
+  $effect(() => {
+    void resolved.density
+    void tick().then(measure)
   })
 
   function measure() {
@@ -656,9 +663,10 @@
 </script>
 
 <div class="editor" class:invalid>
-  <div class="gutter" bind:this={gutter} aria-hidden="true" style:height={`${rows * LINE + 8}px`}>{#each lines as _, i (i)}<span>{i + 1}</span>{/each}</div>
+  <div class="gutter" bind:this={gutter} aria-hidden="true" style:height={`${rows * LINE + PAD_Y * 2}px`}>{#each lines as _, i (i)}<span>{i + 1}</span>{/each}</div>
   <div class="code">
     <div class="highlight" aria-hidden="true"><div class="layer" bind:this={layer}>{#each segs as s, i (i)}<span class:error={s.severity === 'error'} class:warning={s.severity === 'warning'} style:color={s.token ? TOKEN_COLORS[s.token] : null}>{s.text}</span>{/each}{'\n'}<span class="probe" bind:this={probe}>0000000000</span></div></div>
+    <!-- design: allow(primitive/bypass, textarea transparente sincronizado com overlay de sintaxe DAX) -->
     <textarea
       bind:this={editor}
       bind:value
@@ -687,9 +695,9 @@
     ></textarea>
   </div>
 </div>
-<span class="visually-hidden" id={problemId}>{problemText}</span>
-<span class="visually-hidden" id={statusId} role="status">{status}</span>
-<span class="visually-hidden" id={keysId}>{keysText}</span>
+<span id={problemId}><VisuallyHidden>{problemText}</VisuallyHidden></span>
+<span id={statusId} role="status"><VisuallyHidden>{status}</VisuallyHidden></span>
+<span id={keysId}><VisuallyHidden>{keysText}</VisuallyHidden></span>
 
 {#if completion}
   {@const p = pointOf(completion.start)}
@@ -697,7 +705,7 @@
     <ul id={listId} role="listbox" aria-label="Suggestions" tabindex="-1" onmousedown={listPointer}>
       {#each completion.items as item, i (i)}
         <li id={`${listId}-${i}`} role="option" aria-selected={i === active} class:active={i === active} data-index={i}>
-          <Icon name={KIND_ICONS[item.kind]} size={14} />
+          <Icon name={KIND_ICONS[item.kind]} size="sm" />
           <span class="label">{item.label}</span>
           <span class="detail">{item.kind === 'function' || item.kind === 'userFunction' || item.kind === 'keyword' ? item.kind : (item.table ?? item.detail)}</span>
         </li>
@@ -722,7 +730,7 @@
 
 {#if tip}
   <div class="tip" id={tipId} role="tooltip" bind:this={tipBox} style:left={`${Math.max(4, tip.x)}px`} style:top={`${tip.y + 2}px`}>
-    {#each tip.problems as message, i (i)}<div class="tip-problem"><Icon name="error" size={14} />{message}</div>{/each}
+    {#each tip.problems as message, i (i)}<div class="tip-problem"><Icon name="error" size="sm" />{message}</div>{/each}
     {#if tip.markdown}<Markdown text={tip.markdown} />{/if}
   </div>
 {/if}
@@ -732,35 +740,35 @@
     display: flex;
     align-items: flex-start;
     min-width: 0;
-    border: 1px solid var(--color-border);
-    border-bottom-color: var(--color-border-accessible);
-    border-radius: 3px;
-    background: var(--color-code-bg);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 18px;
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-bottom-color: var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-sunken);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
   }
 
   .editor:focus-within {
-    border-color: var(--color-brand);
-    outline: 2px solid var(--color-brand);
+    border-color: var(--dc-line-focus);
+    outline: var(--dc-stroke-focus) solid var(--dc-line-focus);
   }
 
   .editor.invalid {
-    border-color: var(--color-danger);
+    border-color: var(--dc-status-bad-solid);
   }
 
   .gutter {
     box-sizing: border-box;
     flex: none;
-    padding: 4px 0 4px 8px;
+    padding: var(--dc-space-pad-chip) 0 var(--dc-space-pad-chip) var(--dc-space-pad-regular);
     overflow: hidden;
   }
 
   .gutter span {
     display: block;
     width: 2.5ch;
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
     text-align: right;
     user-select: none;
     -webkit-user-select: none;
@@ -776,7 +784,7 @@
   textarea {
     box-sizing: border-box;
     margin: 0;
-    padding: 4px 8px;
+    padding: var(--dc-space-pad-chip) var(--dc-space-pad-regular);
     border: none;
     font: inherit;
     line-height: inherit;
@@ -789,7 +797,7 @@
     position: absolute;
     inset: 0;
     overflow: hidden;
-    color: var(--color-text);
+    color: var(--dc-text-normal);
     pointer-events: none;
   }
 
@@ -798,15 +806,15 @@
   }
 
   .highlight .error {
-    text-decoration: underline wavy var(--color-danger);
+    text-decoration: underline wavy var(--dc-status-bad-solid);
     text-decoration-skip-ink: none;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--dc-stroke-heavy);
   }
 
   .highlight .warning {
-    text-decoration: underline wavy #8a5a00;
+    text-decoration: underline wavy var(--dc-status-warn-solid);
     text-decoration-skip-ink: none;
-    text-underline-offset: 3px;
+    text-underline-offset: var(--dc-stroke-heavy);
   }
 
   .probe {
@@ -821,47 +829,43 @@
     outline: none;
     background: transparent;
     color: transparent;
-    caret-color: var(--color-text);
+    caret-color: var(--dc-text-normal);
     resize: none;
   }
 
   textarea::selection {
-    background: rgba(17, 120, 101, 0.25);
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    background-color: var(--dc-state-text-selection);
   }
 
   .suggest,
   .signature,
   .tip {
     position: fixed;
-    z-index: 50;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
-    color: var(--color-text);
-    font-size: 12px;
+    z-index: var(--dc-layer-popup);
+    border: var(--dc-stroke-thin) solid var(--dc-line-frame);
+    border-radius: var(--dc-radius-surface);
+    background-color: var(--dc-surface-raised);
+    box-shadow: var(--dc-shadow-popup);
+    color: var(--dc-text-normal);
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   .suggest {
+    --dc-const-dax-suggest-max-w: 760px; /* const: largura máxima do popup de autocompletar */
     display: flex;
     align-items: flex-start;
-    max-width: min(760px, calc(100vw - 16px));
+    max-width: min(var(--dc-const-dax-suggest-max-w), calc(100vw - var(--dc-space-pad-roomy)));
   }
 
   ul {
-    width: 340px;
-    max-height: 216px;
+    --dc-const-dax-list-w: 340px; /* const: largura da lista de sugestões DAX */
+    --dc-const-dax-list-h: 216px; /* const: altura máxima da lista de sugestões DAX */
+    width: var(--dc-const-dax-list-w);
+    max-height: var(--dc-const-dax-list-h);
     margin: 0;
-    padding: 2px 0;
+    padding: var(--dc-space-gap-tight) 0;
     overflow-y: auto;
     outline: none;
     list-style: none;
@@ -870,23 +874,23 @@
   li {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 2px 8px;
-    line-height: 18px;
+    gap: var(--dc-space-gap-stack);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-regular);
+    line-height: var(--dc-type-mono-line);
     cursor: pointer;
   }
 
   li.active {
-    background: var(--color-brand-soft);
-    outline: 1px solid var(--color-brand);
-    outline-offset: -1px;
+    background-color: var(--dc-accent-soft);
+    outline: var(--dc-stroke-thin) solid var(--dc-accent-border);
+    outline-offset: calc(var(--dc-stroke-thin) * -1);
   }
 
   .label {
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    font-family: var(--font-mono);
+    font-family: var(--dc-type-mono-family);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -895,45 +899,49 @@
     flex: none;
     max-width: 40%;
     overflow: hidden;
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .doc {
-    width: 300px;
-    padding: 6px 8px;
-    border-left: 1px solid var(--color-border);
+    --dc-const-dax-doc-w: 300px; /* const: largura da documentação lateral do autocompletar */
+    width: var(--dc-const-dax-doc-w);
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    border-left: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .doc-detail,
   .sig-label {
-    margin-bottom: 2px;
-    font-family: var(--font-mono);
+    margin-bottom: var(--dc-space-gap-tight);
+    font-family: var(--dc-type-mono-family);
   }
 
   .signature {
-    max-width: min(640px, calc(100vw - 16px));
-    padding: 4px 8px;
+    --dc-const-dax-sig-max-w: 640px; /* const: largura máxima da dica de assinatura DAX */
+    max-width: min(var(--dc-const-dax-sig-max-w), calc(100vw - var(--dc-space-pad-roomy)));
+    padding: var(--dc-space-gap-inline) var(--dc-space-pad-regular);
     transform: translateY(-100%);
   }
 
   .sig-doc {
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   .tip {
-    max-width: min(520px, calc(100vw - 16px));
-    max-height: 260px;
-    padding: 4px 10px;
+    --dc-const-dax-tip-max-w: 520px; /* const: largura máxima do popover de hover/erro DAX */
+    --dc-const-dax-tip-max-h: 260px; /* const: altura máxima do popover de hover/erro DAX */
+    max-width: min(var(--dc-const-dax-tip-max-w), calc(100vw - var(--dc-space-pad-roomy)));
+    max-height: var(--dc-const-dax-tip-max-h);
+    padding: var(--dc-space-gap-inline) var(--dc-space-pad-segment);
     overflow: auto;
   }
 
   .tip-problem {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin: 4px 0;
-    color: var(--color-danger);
+    gap: var(--dc-space-gap-stack);
+    margin: var(--dc-space-gap-inline) 0;
+    color: var(--dc-status-bad-fg);
   }
 </style>

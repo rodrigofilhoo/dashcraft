@@ -46,7 +46,7 @@ Everything is in [`app/src-tauri/tauri.conf.json`](../app/src-tauri/tauri.conf.j
 | `identifier` | `io.github.jxck-s.dashcraft` | Bundle ID (macOS), also used for the app config and data folders ([ADR-0009](adr/0009-naming-dashcraft.md)). Set before the first public release; changing it later moves File → Recent and `ai.json` to new folders, so it then needs a settings migration. |
 | `version` | *(not set)* | Taken from the `dashcraft-app` crate, i.e. `[workspace.package] version` in the root `Cargo.toml`. The release workflow fails if the tag, `Cargo.toml` and `app/package.json` disagree. |
 | `bundle.targets` | `app`, `dmg`, `msi`, `nsis`, `appimage`, `deb` | Tauri builds the subset that applies to the host OS |
-| `bundle.icon` | `icons/*` | Generated from `icons/app-icon.svg` (see [Icons](#icons)) |
+| `bundle.icon` | `icons/*` | Generated from `icons/app-icon.png` (see [Icons](#icons)) |
 | `bundle.resources` | `licenses/…` | `LICENSE-MIT` and `LICENSE-APACHE` (DashCraft's own licenses), `NOTICE` (trademark and non-affiliation notice), `THIRD_PARTY_NOTICES.md`, the Selawik `OFL.txt` (as `Selawik-OFL.txt`) and the Fluent UI System Icons MIT `LICENSE` (as `FluentUI-System-Icons-LICENSE.txt`). Release builds add `THIRD_PARTY_LICENSES.txt`. |
 | `bundle.fileAssociations` | `.pbix`, `.pbit`, `.pbip`, `.bim`, `.vpax` | Role *Viewer*, rank *Alternate* (see [File associations](#file-associations)) |
 | `bundle.windows.wix.upgradeCode` | `070cde76-…-f64f8824fa32` | Pinned, so a later product rename can't break MSI upgrades |
@@ -420,16 +420,15 @@ them.
 
 ## Icons
 
-`app/src-tauri/icons/app-icon.svg` is original artwork: a teal rounded square with a bar
-chart and trend line. It contains no Microsoft or Power BI marks. Regenerate all sizes
+`app/src-tauri/icons/app-icon.png` is the DashCraft app icon artwork (a fox portrait on a
+yellow rounded tile). It contains no Microsoft or Power BI marks. Regenerate all sizes
 (PNG, `icon.icns`, `icon.ico`, Windows `Square*Logo`) after editing it:
 
 ```sh
 (cd app && npm ci) && scripts/make-app-icon.sh
 ```
 
-The script rasterizes a 1024×1024 master (`target/app-icon/1024x1024.png`) with the Tauri
-CLI, runs `tauri icon` on it, and removes the mobile icon sets.
+The script runs `tauri icon` on `app-icon.png` and removes the mobile icon sets.
 
 ## Known limitations
 

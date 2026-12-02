@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import { Button, EmptyState, Notice, Text, Tooltip, TreeRow } from '../../lib/craft'
   import type { BookmarkOut } from '../../lib/backend'
 
   // Bookmarks pane in reading view: the report's bookmarks and groups in pane order; a click
@@ -48,30 +48,38 @@
 
 <div class="bookmarks">
   <div class="toolbar">
-    <button class="view" onclick={onview} disabled={!bookmarks || bookmarks.length === 0} title="Show the bookmarks one after the other, as a slideshow">
-      <Icon name="play" size={14} />
-      <span>View</span>
-    </button>
+    <Tooltip text="Show the bookmarks one after the other, as a slideshow">
+      <Button size="sm" icon="play" onclick={onview} disabled={!bookmarks || bookmarks.length === 0}>View</Button>
+    </Tooltip>
   </div>
   {#if error}
-    <p class="empty-hint" role="alert">{error}</p>
+    <div class="status-pad">
+      <Notice tone="bad">{error}</Notice>
+    </div>
   {:else if bookmarks == null}
-    <p class="empty-hint">Loading bookmarks…</p>
+    <EmptyState title="Loading bookmarks…" />
   {:else if bookmarks.length === 0}
-    <p class="empty-hint">This report has no bookmarks.</p>
+    <EmptyState title="This report has no bookmarks." />
   {/if}
-  <ul aria-label="Bookmarks">
+  <ul role="tree" aria-label="Bookmarks">
     {#each sections as section, i (i)}
       {#if section.group != null}
         {@const key = `${i}:${section.group}`}
         <li>
-          <button class="row group" aria-expanded={!closed[key]} onclick={() => (closed = { ...closed, [key]: !closed[key] })} title={`Bookmark group ${section.group}`}>
-            <Icon name={closed[key] ? 'chevron' : 'chevronDown'} size={12} />
-            <Icon name="folder" size={16} />
-            <span class="name">{section.group}</span>
-          </button>
+          <Tooltip text={`Bookmark group ${section.group}`} placement="left">
+            <TreeRow
+              level={0}
+              expandable
+              expanded={!closed[key]}
+              icon="folder"
+              ontoggle={() => (closed = { ...closed, [key]: !closed[key] })}
+              onclick={() => (closed = { ...closed, [key]: !closed[key] })}
+            >
+              <Text role="body-strong" truncate>{section.group}</Text>
+            </TreeRow>
+          </Tooltip>
           {#if !closed[key]}
-            <ul aria-label={section.group}>
+            <ul role="group" aria-label={section.group}>
               {#each section.items as b (b.name)}
                 <li>{@render row(b, 1)}</li>
               {/each}
@@ -88,42 +96,36 @@
 </div>
 
 {#snippet row(b: BookmarkOut, depth: number)}
-  <button class="row" class:selected={active === b.name} aria-current={active === b.name ? 'true' : undefined} style:padding-left={`${8 + depth * 16}px`} onclick={() => onapply(b.name)} title={detail(b)}>
-    <Icon name="bookmarks" size={16} />
-    <span class="name">{b.displayName}</span>
-  </button>
+  <Tooltip text={detail(b)} placement="left">
+    <TreeRow
+      level={depth}
+      icon="bookmarks"
+      selected={active === b.name}
+      onclick={() => onapply(b.name)}
+    >
+      {b.displayName}
+    </TreeRow>
+  </Tooltip>
 {/snippet}
 
 <style>
   .bookmarks {
-    padding: 0 0 12px;
+    padding: 0 0 var(--dc-space-pad-regular);
   }
 
   .toolbar {
     display: flex;
-    gap: 4px;
-    padding: 0 12px 6px;
-    border-bottom: 1px solid var(--color-border);
+    gap: var(--dc-space-gap-inline);
+    padding: 0 var(--dc-space-pad-regular) var(--dc-space-pad-control);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
-  .view {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 8px;
-    border: 1px solid var(--color-border);
-    border-radius: 4px;
-    background: var(--color-surface, transparent);
-    cursor: pointer;
-  }
-
-  .view:disabled {
-    color: var(--color-text-subtle);
-    cursor: default;
+  .status-pad {
+    padding: var(--dc-space-pad-regular);
   }
 
   ul {
-    margin: 4px 0 0;
+    margin: var(--dc-space-gap-inline) 0 0;
     padding: 0;
     list-style: none;
   }
@@ -132,38 +134,8 @@
     margin: 0;
   }
 
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .bookmarks :global(.dc-tooltip-trigger),
+  .bookmarks :global(.dc-tree-row) {
     width: 100%;
-    height: 28px;
-    padding-right: 8px;
-    padding-left: 8px;
-    border: none;
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .row.group {
-    gap: 4px;
-    font-weight: 600;
-  }
-
-  .row:hover {
-    background: var(--color-hover);
-  }
-
-  .row.selected {
-    background: var(--color-selected);
-  }
-
-  .name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 </style>

@@ -1,0 +1,147 @@
+/*
+ * Camada semântica do DashCraft sobre os tokens gerados (`tokens.css`).
+ * Este arquivo e `tokens.css` (junto com `report.css`) são os únicos lugares onde valores literais
+ * são permitidos; telas e primitivos consomem apenas variáveis `--dc-*`.
+ */
+
+:root {
+  /* Tipografia do chrome (Inter adotada do Craft; Carlito permanece nos relatórios). */
+  --dc-font-ui: 'Inter', 'Segoe UI', 'Selawik', system-ui, sans-serif;
+  --dc-font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'SF Mono', Menlo, 'Liberation Mono', monospace;
+
+  /* Tokens de layout do shell estilo Power BI Desktop. */
+  --dc-layout-titlebar: var(--dc-size-bar-title);
+  --dc-layout-statusbar: var(--dc-size-bar-status);
+  --dc-layout-ribbon-tabs: var(--dc-size-bar-tab);
+  --dc-layout-rail: var(--dc-size-rail-width);
+  --dc-layout-pagetabs: var(--dc-size-bar-tab);
+  --dc-layout-pane-strip: var(--dc-size-rail-button);
+  --dc-layout-ribbon-body: 92px; /* const: altura do corpo da ribbon estilo Desktop (ícone 32 + 2 linhas de rótulo) */
+  --dc-layout-pane-width: 252px; /* const: largura padrão do painel lateral do Desktop */
+
+  /* Opacidade e camadas de empilhamento (craft-libs/crates/theme/src/scale.rs). */
+  --dc-opacity-disabled: 0.5;
+  --dc-layer-sticky: 10;
+  --dc-layer-overlay: 20;
+  --dc-layer-popup: 100;
+  --dc-layer-dialog: 200;
+  --dc-layer-toast: 300;
+  --dc-layer-tooltip: 400;
+
+  /* Marca do produto (amarelo usado com moderação no chrome). */
+  --dc-brand-yellow: #f2c811;
+}
+
+:root[data-density="comfortable"] {
+  --dc-layout-ribbon-body: 120px; /* const: altura do corpo da ribbon em densidade comfortable (3x control-md 30px + padding + rótulo de grupo) */
+}
+
+/* --------------------------------------------------------------------------
+ * Overrides de acento do DashCraft (degrau 4 da customization ladder — Q6).
+ * Mantém o teal (#117865) e o amarelo de produto (#f2c811) com contraste WCAG
+ * em todos os modos (standard >= 4.5:1 texto / 3:1 UI; high >= 7:1 texto / 4.5:1 UI).
+ * -------------------------------------------------------------------------- */
+
+:root,
+:root[data-theme="light"] {
+  --dc-brand-yellow-text: #8c6700;
+  --dc-accent-solid: #148772;
+  --dc-accent-hover: #117865;
+  --dc-accent-pressed: #0e6656;
+  --dc-accent-strong: #117865;
+  --dc-accent-strong-hover: #0e6656;
+  --dc-accent-strong-pressed: #0b5245;
+  --dc-accent-soft: #e6f2ef;
+  --dc-accent-border: #117865;
+  --dc-accent-text: #0e6656;
+  --dc-accent-on-soft: #0b5245;
+  --dc-line-focus: #117865;
+  --dc-state-text-selection: rgba(17, 120, 101, 0.25);
+  --dc-overlay-line: #117865;
+  --dc-overlay-handle-stroke: #117865;
+  --dc-overlay-trail: rgba(17, 120, 101, 0.43);
+
+  /* Sintaxe DAX/TMDL/M sobre `--dc-surface-sunken` (#ffffff), >= 7:1. */
+  --dc-code-keyword: #0037da;
+  --dc-code-function: #7a4b00;
+  --dc-code-string: #a31515;
+  --dc-code-number: #075d34;
+  --dc-code-comment: #35641e;
+  --dc-code-variable: #5c2e91;
+  --dc-code-measure: #0c5485;
+}
+
+:root[data-theme="light"][data-contrast="high"] {
+  --dc-brand-yellow-text: #6e5000;
+  --dc-accent-solid: #0e6656;
+  --dc-accent-hover: #0b5245;
+  --dc-accent-pressed: #094338;
+  --dc-accent-strong: #0b5245;
+  --dc-accent-strong-hover: #094338;
+  --dc-accent-strong-pressed: #063028;
+  --dc-accent-soft: #d4ede7;
+  --dc-accent-border: #0b5245;
+  --dc-accent-text: #094338;
+  --dc-accent-on-soft: #063028;
+  --dc-line-focus: #0b5245;
+  --dc-state-text-selection: rgba(11, 82, 69, 0.32);
+  --dc-overlay-line: #0b5245;
+  --dc-overlay-handle-stroke: #0b5245;
+  --dc-overlay-trail: rgba(11, 82, 69, 0.5);
+}
+
+:root[data-theme="dark"] {
+  --dc-brand-yellow-text: #f2c811;
+  --dc-accent-solid: #2bb59b;
+  --dc-accent-hover: #3bc4aa;
+  --dc-accent-pressed: #229e86;
+  --dc-accent-strong: #0e6656;
+  --dc-accent-strong-hover: #117865;
+  --dc-accent-strong-pressed: #0b5245;
+  --dc-accent-soft: #2a4a43;
+  --dc-accent-border: #4fd1b8;
+  --dc-accent-text: #6be0c9;
+  --dc-accent-on-soft: #a8f7e6;
+  --dc-line-focus: #4fd1b8;
+  --dc-state-text-selection: rgba(79, 209, 184, 0.3);
+  --dc-overlay-line: #4fd1b8;
+  --dc-overlay-handle-stroke: #4fd1b8;
+  --dc-overlay-trail: rgba(79, 209, 184, 0.45);
+
+  /* Sintaxe DAX/TMDL/M sobre `--dc-surface-sunken` (#454545), >= 4.5:1. */
+  --dc-code-keyword: #96c4ff;
+  --dc-code-function: #f5c26b;
+  --dc-code-string: #ffaaa6;
+  --dc-code-number: #7ce0a8;
+  --dc-code-comment: #a3d982;
+  --dc-code-variable: #d2b3ff;
+  --dc-code-measure: #7dd3fc;
+}
+
+:root[data-theme="dark"][data-contrast="high"] {
+  --dc-brand-yellow-text: #ffe366;
+  --dc-accent-solid: #4fd1b8;
+  --dc-accent-hover: #6be0c9;
+  --dc-accent-pressed: #2bb59b;
+  --dc-accent-strong: #0b5245;
+  --dc-accent-strong-hover: #0e6656;
+  --dc-accent-strong-pressed: #094338;
+  --dc-accent-soft: #1e3a34;
+  --dc-accent-border: #8ef0dc;
+  --dc-accent-text: #d1fff5;
+  --dc-accent-on-soft: #d1fff5;
+  --dc-line-focus: #8ef0dc;
+  --dc-state-text-selection: rgba(142, 240, 220, 0.38);
+  --dc-overlay-line: #8ef0dc;
+  --dc-overlay-handle-stroke: #8ef0dc;
+  --dc-overlay-trail: rgba(142, 240, 220, 0.55);
+
+  /* Sintaxe DAX/TMDL/M sobre `--dc-surface-sunken` (#454545), alto contraste >= 7:1. */
+  --dc-code-keyword: #cde2ff;
+  --dc-code-function: #ffe29e;
+  --dc-code-string: #ffd4d1;
+  --dc-code-number: #b0f5cb;
+  --dc-code-comment: #c8f0ae;
+  --dc-code-variable: #e9d6ff;
+  --dc-code-measure: #b8ecff;
+}

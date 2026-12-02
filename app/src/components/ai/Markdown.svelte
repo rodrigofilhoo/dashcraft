@@ -15,12 +15,12 @@
 
 <style>
   .markdown {
-    line-height: 1.5;
+    line-height: var(--dc-type-body-line);
     overflow-wrap: anywhere;
   }
 
   .markdown :global(p) {
-    margin: 0 0 8px;
+    margin: 0 0 var(--dc-space-gap-item);
     white-space: pre-line;
   }
 
@@ -28,44 +28,50 @@
   .markdown :global(h4),
   .markdown :global(h5),
   .markdown :global(h6) {
-    margin: 12px 0 6px;
-    font-size: 13px;
-    font-weight: 600;
+    margin: var(--dc-space-gap-section) 0 var(--dc-space-gap-stack);
+    font-family: var(--dc-type-title-family);
+    font-size: var(--dc-type-title-size);
+    line-height: var(--dc-type-title-line);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .markdown :global(h3) {
-    font-size: 15px;
+    font-family: var(--dc-type-heading-family);
+    font-size: var(--dc-type-heading-size);
+    line-height: var(--dc-type-heading-line);
   }
 
   .markdown :global(h4) {
-    font-size: 14px;
+    font-family: var(--dc-type-title-family);
+    font-size: var(--dc-type-title-size);
+    line-height: var(--dc-type-title-line);
   }
 
   .markdown :global(ul),
   .markdown :global(ol) {
-    margin: 0 0 8px;
-    padding-left: 20px;
+    margin: 0 0 var(--dc-space-gap-item);
+    padding-left: var(--dc-space-pad-roomy);
   }
 
   .markdown :global(li) {
-    margin: 2px 0;
+    margin: var(--dc-space-gap-tight) 0;
     white-space: pre-line;
   }
 
   .markdown :global(code) {
-    padding: 0 3px;
-    border-radius: 3px;
-    background: var(--color-code-bg);
-    box-shadow: inset 0 0 0 1px var(--color-border);
+    padding: 0 var(--dc-space-gap-tight);
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-sunken);
+    box-shadow: inset 0 0 0 var(--dc-stroke-thin) var(--dc-line-border);
   }
 
   .markdown :global(pre.md-code) {
-    margin: 0 0 8px;
-    padding: 6px 8px;
+    margin: 0 0 var(--dc-space-gap-item);
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
     overflow: auto;
-    border: 1px solid var(--color-border);
-    border-radius: 3px;
-    background: var(--color-code-bg);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-sunken);
   }
 
   .markdown :global(pre.md-code code) {
@@ -76,44 +82,48 @@
   }
 
   .markdown :global(blockquote) {
-    margin: 0 0 8px;
-    padding: 0 0 0 10px;
-    border-left: 3px solid var(--color-border-strong);
-    color: var(--color-text-muted);
+    margin: 0 0 var(--dc-space-gap-item);
+    padding: 0 0 0 var(--dc-space-pad-segment);
+    border-left: var(--dc-stroke-heavy) solid var(--dc-line-control-edge);
+    color: var(--dc-text-muted);
   }
 
   .markdown :global(hr) {
-    margin: 10px 0;
+    margin: var(--dc-space-gap-item) 0;
     border: none;
-    border-top: 1px solid var(--color-border);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .markdown :global(table.md-table) {
-    margin: 0 0 8px;
+    margin: 0 0 var(--dc-space-gap-item);
     border-collapse: collapse;
-    font-size: 12px;
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   .markdown :global(table.md-table th),
   .markdown :global(table.md-table td) {
-    padding: 3px 6px;
-    border: 1px solid var(--color-border);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-control);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
     text-align: left;
     vertical-align: top;
   }
 
   .markdown :global(.md-url),
   .markdown :global(.md-image) {
-    color: var(--color-text-muted);
-    font-size: 12px;
+    color: var(--dc-text-muted);
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   .markdown :global(.md-link) {
-    text-decoration: underline dotted var(--color-text-subtle);
+    text-decoration: underline dotted var(--dc-text-faint);
   }
 
   .markdown :global(.md-cut) {
-    color: var(--color-text-subtle);
+    color: var(--dc-text-faint);
     font-style: italic;
   }
 </style>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Modal from './Modal.svelte'
+  import { Badge, Button, Dialog, Notice, Stack, Text, Tooltip, VisuallyHidden } from '../lib/craft'
   import type { DocumentDiff, FileChange, ObjectDiff } from '../lib/backend'
   import { plural } from '../lib/format'
   import { diffLines } from '../lib/lineDiff'
@@ -34,6 +34,7 @@
   } = $props()
 
   const FILE_CHANGE = { added: 'Added', modified: 'Changed', removed: 'Deleted' } as const
+  const CHANGE_TONE = { added: 'good', removed: 'bad', changed: 'warn', modified: 'warn' } as const
   // `added`: only in this window; `removed`: only on the other side.
   const other = $derived(against === null ? 'on disk' : `in ${against}`)
   const OTHER = $derived(against === null ? 'On disk' : `In ${against}`)
@@ -93,119 +94,129 @@
   })
 </script>
 
-<Modal title={against === null ? `Compare ${fileName} with the files on disk` : `Compare ${fileName} with ${against}`} width={820} {onclose}>
-  {#if changes.length > 0}
-    <section aria-labelledby="compare-files">
-      <h3 id="compare-files">{plural(changes.length, 'file')} changed on disk by another program</h3>
-      <ul class="files">
-        {#each changes as c (c.path)}
-          <li><span class="badge {c.change}">{FILE_CHANGE[c.change]}</span> <code>{c.path}</code></li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
-  <section aria-labelledby="compare-objects">
-    <h3 id="compare-objects">Objects</h3>
-    <span class="visually-hidden" role="status">{announcement}</span>
-    {#if error}
-      <p class="error" role="alert">The comparison failed: {error}</p>
-    {:else if !diff}
-      <p>Comparing…</p>
-    {:else}
-      <p>{summary}</p>
-      {#if diff.objects.length > 0}
-        {#if diff.objects.some((o) => o.snippet)}
-          <p class="legend" id={legendId}>
-            <span><code aria-hidden="true">-</code><span class="visually-hidden">Minus.</span> Only {other}</span>
-            <span><code aria-hidden="true">+</code><span class="visually-hidden">Plus.</span> Only here</span>
-          </p>
-        {/if}
-        <ul class="objects" aria-label="Objects that differ">
-          {#each diff.objects as o, i (`${o.kind}:${o.path}:${i}`)}
+<Dialog title={against === null ? `Compare ${fileName} with the files on disk` : `Compare ${fileName} with ${against}`} width={820} {onclose}>
+  <Stack gap="section">
+    {#if changes.length > 0}
+      <section aria-labelledby="compare-files">
+        <Text as="h3" role="body-strong">
+          <span id="compare-files">{plural(changes.length, 'file')} changed on disk by another program</span>
+        </Text>
+        <ul class="files">
+          {#each changes as c (c.path)}
             <li>
-              <details open={diff.objects.length <= 5}>
-                <summary>
-                  <span class="badge {o.change}">{OBJECT_CHANGE[o.change]}</span>
-                  <span class="kind">{KIND_LABEL[o.kind]}</span>
-                  <strong>{o.path}</strong>
-                </summary>
-                {#if o.before || o.after}
-                  <p class="origins">
-                    {#if o.before}{OTHER}: <code>{origin(o.before)}</code>{/if}
-                    {#if o.before && o.after}; {/if}
-                    {#if o.after}Here: <code>{origin(o.after)}</code>{/if}
-                  </p>
-                {/if}
-                {#if o.snippet}
-                  {@const lines = diffLines(o.snippet.before ?? '', o.snippet.after ?? '')}
-                  <div class="snippet" role="textbox" aria-readonly="true" aria-multiline="true" aria-label={`${o.snippet.language === 'tmdl' ? 'TMDL' : 'JSON'} of ${o.path}`} aria-describedby={legendId} tabindex="0">
-                    {#each lines as l, k (k)}
-                      <div class="line {l.kind}"><span class="mark">{l.kind === 'removed' ? '-' : l.kind === 'added' ? '+' : ' '}</span>{l.text}</div>
-                    {/each}
-                  </div>
-                {/if}
-                {#if o.properties.length > 0}
-                  <table>
-                    <thead>
-                      <tr><th scope="col">Property</th><th scope="col">{OTHER}</th><th scope="col">Here</th></tr>
-                    </thead>
-                    <tbody>
-                      {#each o.properties as p (p.name)}
-                        <tr>
-                          <th scope="row">{p.name}</th>
-                          <td><pre>{show(p.before)}</pre></td>
-                          <td><pre>{show(p.after)}</pre></td>
-                        </tr>
-                      {/each}
-                    </tbody>
-                  </table>
-                {/if}
-              </details>
+              <Badge size="sm" tone={CHANGE_TONE[c.change]} variant="outline">{FILE_CHANGE[c.change]}</Badge>
+              <code>{c.path}</code>
             </li>
           {/each}
         </ul>
-      {/if}
+      </section>
     {/if}
-  </section>
+    <section aria-labelledby="compare-objects">
+      <Text as="h3" role="body-strong"><span id="compare-objects">Objects</span></Text>
+      <span role="status"><VisuallyHidden>{announcement}</VisuallyHidden></span>
+      {#if error}
+        <Notice tone="bad">The comparison failed: {error}</Notice>
+      {:else if !diff}
+        <Text as="p" role="body" shade="muted">Comparing…</Text>
+      {:else}
+        <Text as="p" role="body">{summary}</Text>
+        {#if diff.objects.length > 0}
+          {#if diff.objects.some((o) => o.snippet)}
+            <p class="legend" id={legendId}>
+              <span><code aria-hidden="true">-</code><VisuallyHidden>Minus.</VisuallyHidden> Only {other}</span>
+              <span><code aria-hidden="true">+</code><VisuallyHidden>Plus.</VisuallyHidden> Only here</span>
+            </p>
+          {/if}
+          <ul class="objects" aria-label="Objects that differ">
+            {#each diff.objects as o, i (`${o.kind}:${o.path}:${i}`)}
+              <li>
+                <details open={diff.objects.length <= 5}>
+                  <summary>
+                    <Badge size="sm" tone={CHANGE_TONE[o.change]} variant="outline">{OBJECT_CHANGE[o.change]}</Badge>
+                    <Text role="label" shade="muted">{KIND_LABEL[o.kind]}</Text>
+                    <Text as="strong" role="body-strong">{o.path}</Text>
+                  </summary>
+                  {#if o.before || o.after}
+                    <p class="origins">
+                      {#if o.before}{OTHER}: <code>{origin(o.before)}</code>{/if}
+                      {#if o.before && o.after}; {/if}
+                      {#if o.after}Here: <code>{origin(o.after)}</code>{/if}
+                    </p>
+                  {/if}
+                  {#if o.snippet}
+                    {@const lines = diffLines(o.snippet.before ?? '', o.snippet.after ?? '')}
+                    <div
+                      class="snippet"
+                      role="textbox"
+                      aria-readonly="true"
+                      aria-multiline="true"
+                      aria-label={`${o.snippet.language === 'tmdl' ? 'TMDL' : 'JSON'} of ${o.path}`}
+                      aria-describedby={legendId}
+                      tabindex="0"
+                    >
+                      {#each lines as l, k (k)}
+                        <div class="line {l.kind}">
+                          <span class="mark">{l.kind === 'removed' ? '-' : l.kind === 'added' ? '+' : ' '}</span>{l.text}
+                        </div>
+                      {/each}
+                    </div>
+                  {/if}
+                  {#if o.properties.length > 0}
+                    <table>
+                      <thead>
+                        <tr><th scope="col">Property</th><th scope="col">{OTHER}</th><th scope="col">Here</th></tr>
+                      </thead>
+                      <tbody>
+                        {#each o.properties as p (p.name)}
+                          <tr>
+                            <th scope="row">{p.name}</th>
+                            <td><pre>{show(p.before)}</pre></td>
+                            <td><pre>{show(p.after)}</pre></td>
+                          </tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  {/if}
+                </details>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/if}
+    </section>
+  </Stack>
   {#snippet footer()}
     {#if onreload}
-      <button class="primary" onclick={onreload} title="Reread the files on disk; your unsaved edits are discarded">Reload from disk</button>
+      <Tooltip text="Reread the files on disk; your unsaved edits are discarded">
+        <Button variant="primary" onclick={onreload}>Reload from disk</Button>
+      </Tooltip>
     {/if}
     {#if onkeep}
-      <button onclick={onkeep} title="Keep this version; Save asks before overwriting the files on disk">Keep mine</button>
+      <Tooltip text="Keep this version; Save asks before overwriting the files on disk">
+        <Button onclick={onkeep}>Keep mine</Button>
+      </Tooltip>
     {/if}
-    <button class={onreload ? '' : 'primary'} onclick={onclose}>Close</button>
+    <Button variant={onreload ? 'secondary' : 'primary'} onclick={onclose}>Close</Button>
   {/snippet}
-</Modal>
+</Dialog>
 
 <style>
-  section + section {
-    margin-top: 12px;
-  }
-
-  h3 {
-    margin: 0 0 6px;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dc-space-gap-stack);
   }
 
   .legend {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    column-gap: 12px;
-    margin: 0 0 8px;
-    color: var(--color-text-muted);
-    font-size: 12px;
+    column-gap: var(--dc-space-gap-section);
+    margin: 0;
+    color: var(--dc-text-muted);
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   ul {
@@ -215,117 +226,115 @@
   }
 
   .files {
-    max-height: 120px;
+    --dc-const-compare-files-h: 120px; /* const: altura máxima da lista de arquivos alterados */
+    max-height: var(--dc-const-compare-files-h);
     overflow: auto;
-    font-size: 12px;
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   .files li + li {
-    margin-top: 2px;
+    margin-top: var(--dc-space-gap-tight);
   }
 
   .objects {
+    --dc-const-compare-objects-h: 420px; /* const: altura máxima da árvore de diferenças */
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    max-height: min(420px, calc(100vh - 360px));
+    gap: var(--dc-space-gap-stack);
+    max-height: var(--dc-const-compare-objects-h);
     overflow: auto;
   }
 
   .objects li {
-    padding: 6px 8px;
-    border: 1px solid var(--color-border);
-    border-radius: 4px;
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-surface);
   }
 
   summary {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--dc-space-gap-item);
     cursor: pointer;
   }
 
-  .kind {
-    color: var(--color-text-muted);
-    font-size: 12px;
-  }
-
-  .badge {
-    flex: none;
-    padding: 0 6px;
-    border: 1px solid var(--color-border);
-    border-radius: 3px;
-    font-size: 11px;
-  }
-
   .origins {
-    margin: 6px 0 0;
-    color: var(--color-text-muted);
-    font-size: 12px;
+    margin: var(--dc-space-gap-stack) 0 0;
+    color: var(--dc-text-muted);
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   table {
+    --dc-const-compare-prop-col: 140px; /* const: largura da coluna de propriedade no diff */
     width: 100%;
-    margin-top: 6px;
+    margin-top: var(--dc-space-gap-stack);
     border-collapse: collapse;
     table-layout: fixed;
-    font-size: 12px;
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   th,
   td {
-    padding: 3px 6px;
-    border: 1px solid var(--color-border);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-control);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
     text-align: left;
     vertical-align: top;
   }
 
   thead th:first-child,
   tbody th {
-    width: 140px;
+    width: var(--dc-const-compare-prop-col);
   }
 
   pre {
-    max-height: 160px;
+    --dc-const-compare-pre-h: 160px; /* const: altura máxima de célula de propriedade */
+    max-height: var(--dc-const-compare-pre-h);
     margin: 0;
     overflow: auto;
-    font-size: 12px;
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
     white-space: pre-wrap;
     word-break: break-word;
   }
 
-  .error {
-    color: var(--color-danger);
-  }
-
   .snippet {
-    max-height: 240px;
-    margin-top: 6px;
-    padding: 4px 0;
+    --dc-const-compare-snippet-h: 240px; /* const: altura máxima do trecho de código no diff */
+    max-height: var(--dc-const-compare-snippet-h);
+    margin-top: var(--dc-space-gap-stack);
+    padding: var(--dc-space-gap-inline) 0;
     overflow: auto;
-    border: 1px solid var(--color-border);
-    background: var(--color-code-bg);
-    font-family: var(--font-mono, Consolas, 'Courier New', monospace);
-    font-size: 12px;
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-sunken);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
     tab-size: 4;
   }
 
   .line {
-    padding: 0 6px;
+    padding: 0 var(--dc-space-pad-control);
     white-space: pre;
   }
 
   .mark {
     display: inline-block;
     width: 1.5ch;
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   .line.removed {
-    background: var(--color-danger-bg);
+    background-color: var(--dc-status-bad-bg);
   }
 
   .line.added {
-    background: var(--color-brand-soft);
+    background-color: var(--dc-status-good-bg);
   }
 </style>

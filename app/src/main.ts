@@ -1,6 +1,9 @@
 import { mount } from 'svelte'
 import './app.css'
+import { initAppearance } from './lib/craft/theme.svelte'
 import App from './App.svelte'
+
+initAppearance()
 
 const target = document.getElementById('app')
 if (!target) {

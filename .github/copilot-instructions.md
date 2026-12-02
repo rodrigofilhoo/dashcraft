@@ -23,7 +23,7 @@ cargo test -p <crate> <test_name_filter>
 cargo test -p <crate> --test <integration_test> <test_name_filter>
 
 # App frontend
-cd app && npm run check && npm run build
+cd app && npm run check && npm run check:tokens && npm run check:icons && npm run lint && npm run build
 ```
 
 For workspace-specific gates, fixtures, snapshots, performance checks and generated files, follow
@@ -64,6 +64,7 @@ documented coverage/catalog update requirements in `AGENTS.md` §8 and `docs/ARC
 | Dev log | [AGENTS.md §9](../AGENTS.md#9-dev-log), [docs/DEVLOG.md](../docs/DEVLOG.md) |
 | Naming (DashCraft) and trademarks | [AGENTS.md §10](../AGENTS.md#10-naming-and-trademark-policy) |
 | Commits and the trailer | [AGENTS.md §11](../AGENTS.md#11-commits) |
+| Design system (UI tokens, primitives, lint, themes) | [AGENTS.md §12](../AGENTS.md#12-design-system-ui) |
 
 ## Copilot-specific notes
 
@@ -85,7 +86,8 @@ documented coverage/catalog update requirements in `AGENTS.md` §8 and `docs/ARC
   rules 2 to 4: real report names, numbers, screenshots or URLs; gitignored paths); new
   `unwrap`/`expect`/indexing on untrusted input; an upward or new cross-layer dependency; a capability added outside `pbi-ops`; a lowered SSIM
   threshold or weakened expected-value assert; perf budgets loosened; missing tests, CHANGELOG
-  `[Unreleased]` line, `docs/GAPS.md` row or `docs/DEVLOG.md` entry.
+  `[Unreleased]` line, `docs/GAPS.md` row or `docs/DEVLOG.md` entry; raw UI colors/sizes,
+  primitive bypasses, or "ArtCraft" branding in `app/src/` ([AGENTS.md §12](../AGENTS.md#12-design-system-ui)).
 - **Public repository rule** (golden rule 17): this repository is the public
   `github.com/Jxck-S/dashcraft` (MIT OR Apache-2.0); everything committed is published, so review the
   staged diff for internal data before every push.

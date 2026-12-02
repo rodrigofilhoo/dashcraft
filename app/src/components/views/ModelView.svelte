@@ -1,6 +1,16 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Icon, { type IconName } from '../Icon.svelte'
+  import {
+    Button,
+    DocumentTabs,
+    EmptyState,
+    Icon,
+    IconButton,
+    ListRow,
+    Tooltip,
+    type DocumentTabItem,
+    type IconName,
+  } from '../../lib/craft'
   import type { ModelDiagramDto, ModelTreeDto, RelationshipDto, TableDto } from '../../lib/bindings'
   import { CARDINALITY, CROSS_FILTER, daxColumnRef, nameTooltip, type SelectedId } from '../../lib/model'
   import { NOT_AVAILABLE } from '../../lib/shell'
@@ -47,6 +57,22 @@
   const layout = $derived(layouts.find((d) => d.name === layoutName) ?? layouts.find((d) => d.name === diagram?.defaultDiagram) ?? layouts[0] ?? null)
   const tables = $derived(tree?.tables ?? [])
   const scale = $derived(zoom / 100)
+  const layoutTabItems = $derived<DocumentTabItem[]>(
+    layouts.length > 0
+      ? layouts.map((d) => ({
+          id: d.name,
+          label: d.name,
+          detail: `Saved layout (diagramLayout.json): ${d.nodes.length} tables`,
+        }))
+      : [
+          {
+            id: '__all__',
+            label: 'All tables',
+            detail: 'Every table, arranged automatically (the model has no diagramLayout.json)',
+          },
+        ],
+  )
+  const activeLayoutId = $derived(layouts.length > 0 ? (layout?.name ?? null) : '__all__')
 
   interface Card {
     table: TableDto
@@ -287,7 +313,10 @@
 
 <div class="model-view">
   {#if !tree || tree.status.availability !== 'local'}
-    <p class="empty-hint">{tree?.status.availability === 'remote' ? 'Remote model — not available offline.' : 'No semantic model loaded.'}</p>
+    <EmptyState
+      icon="model"
+      title={tree?.status.availability === 'remote' ? 'Remote model — not available offline.' : 'No semantic model loaded.'}
+    />
   {:else}
     <div
       class="viewport"
@@ -322,7 +351,7 @@
               <text class="end" x={l.from.x + (l.fromLeft ? -12 : 8)} y={l.from.y - 5}>{e.from}</text>
               <text class="end" x={l.to.x + (l.toLeft ? -12 : 8)} y={l.to.y - 5}>{e.to}</text>
               <g transform={`translate(${l.mid.x} ${l.mid.y})`} class="arrows">
-                <rect x="-9" y="-12" width="18" height="24" rx="3" />
+                <rect x="-9" y="-12" width="18" height="24" />
                 {#if l.r.crossFilter === 'both'}
                   <path d="M -4 -3 L 0 -8 L 4 -3 M -4 3 L 0 8 L 4 3" />
                 {:else}
@@ -334,49 +363,78 @@
         </svg>
         {#each cards as c (c.table.id)}
           <div class="card" class:selected={selected === c.table.id} class:hidden-table={c.table.hidden} style:left={`${c.x}px`} style:top={`${c.y}px`} style:width={`${c.w}px`} style:height={`${c.h}px`}>
-            <button class="card-header" onclick={() => onselect(c.table.id)} title={nameTooltip(c.table.name, null, c.table.description)}>
-              <Icon name={c.table.kind === 'calculatedTable' ? 'calcTable' : c.table.kind === 'remote' ? 'remote' : 'table'} size={16} />
-              <span class="name">{c.table.name}</span>
-              {#if c.table.hidden}<Icon name="hidden" size={14} title="Hidden" />{:else}<Icon name="eye" size={14} />{/if}
-            </button>
+            <div class="card-header">
+              <Tooltip text={nameTooltip(c.table.name, null, c.table.description)}>
+                <Button variant="subtle" onclick={() => onselect(c.table.id)}>
+                  <Icon name={c.table.kind === 'calculatedTable' ? 'calcTable' : c.table.kind === 'remote' ? 'remote' : 'table'} size="md" />
+                  <span class="name">{c.table.name}</span>
+                  {#if c.table.hidden}
+                    <Icon name="hidden" size="sm" title="Hidden" />
+                  {:else}
+                    <Icon name="eye" size="sm" />
+                  {/if}
+                </Button>
+              </Tooltip>
+            </div>
             {#if !c.collapsed}
               <ul class="fields">
                 {#each c.rows as row (row.id)}
                   <li>
-                    <button class:selected={selected === row.id} class:hidden-row={row.hidden} onclick={() => onselect(row.id)} title={row.name}>
-                      <span class="ficon">{#if row.key}<Icon name="key" size={12} />{:else if row.icon}<Icon name={row.icon} size={14} />{/if}</span>
-                      <span class="name">{row.name}</span>
-                      {#if row.hidden}<Icon name="hidden" size={12} />{/if}
-                    </button>
+                    <Tooltip text={row.name} placement="right">
+                      <ListRow
+                        selected={selected === row.id}
+                        icon={row.key ? 'key' : (row.icon ?? undefined)}
+                        onclick={() => onselect(row.id)}
+                      >
+                        <span class:hidden-row={row.hidden}>{row.name}</span>
+                        {#snippet trailing()}
+                          {#if row.hidden}<Icon name="hidden" size="sm" />{/if}
+                        {/snippet}
+                      </ListRow>
+                    </Tooltip>
                   </li>
                 {/each}
               </ul>
             {/if}
-            <button class="collapse" onclick={() => (collapsed[c.table.id] = !c.collapsed)}>
-              {c.collapsed ? 'Expand' : 'Collapse'}
-              <Icon name={c.collapsed ? 'chevronDown' : 'chevronUp'} size={10} />
-            </button>
+            <div class="collapse-wrap">
+              <Button variant="subtle" size="sm" onclick={() => (collapsed[c.table.id] = !c.collapsed)}>
+                <span>{c.collapsed ? 'Expand' : 'Collapse'}</span>
+                <Icon name={c.collapsed ? 'chevronDown' : 'chevronUp'} size="sm" />
+              </Button>
+            </div>
           </div>
         {/each}
       </div>
     </div>
-    <nav class="layout-tabs" aria-label="Layouts">
-      {#each layouts as d (d.name)}
-        <button class:active={layout?.name === d.name} onclick={() => (layoutName = d.name)} title={`Saved layout (diagramLayout.json): ${d.nodes.length} tables`}>{d.name}</button>
-      {:else}
-        <button class="active" title="Every table, arranged automatically (the model has no diagramLayout.json)">All tables</button>
-      {/each}
-      <button class="add" disabled title={`New layout — ${NOT_AVAILABLE}`} aria-label="New layout"><Icon name="add" size={16} /></button>
-    </nav>
+    <DocumentTabs
+      items={layoutTabItems}
+      activeId={activeLayoutId}
+      ariaLabel="Layouts"
+      onselect={(id) => {
+        if (layouts.length > 0) layoutName = String(id)
+      }}
+    >
+      {#snippet trailing()}
+        <Tooltip text={`New layout — ${NOT_AVAILABLE}`} placement="top">
+          <IconButton icon="add" label="New layout" size="sm" iconSize="md" disabled />
+        </Tooltip>
+      {/snippet}
+    </DocumentTabs>
   {/if}
 </div>
 
 <style>
   .model-view {
+    --dc-const-grid-dot: 1px; /* const: tamanho do ponto da grade do diagrama */
+    --dc-const-grid-step: 16px; /* const: espaçamento da grade pontilhada */
+    --dc-const-card-header-h: 34px; /* const: altura fixa do cabeçalho de cartão (sincronizada com HEADER_H) */
+    --dc-const-card-row-h: 22px; /* const: altura fixa da linha do cartão (sincronizada com ROW_H) */
+    --dc-const-card-footer-h: 22px; /* const: altura fixa do rodapé do cartão (sincronizada com FOOTER_H) */
+    --dc-const-rel-hit-w: 12; /* const: largura da zona de clique invisível na linha de relação */
     display: flex;
     flex-direction: column;
     height: 100%;
-    background: var(--color-canvas);
+    background: var(--dc-surface-canvas);
   }
 
   .viewport {
@@ -384,9 +442,9 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    background-color: #f3f3f3;
-    background-image: radial-gradient(#d6d6d6 1px, transparent 1px);
-    background-size: 16px 16px;
+    background-color: var(--dc-surface-raised);
+    background-image: radial-gradient(var(--dc-overlay-grid) var(--dc-const-grid-dot), transparent var(--dc-const-grid-dot));
+    background-size: var(--dc-const-grid-step) var(--dc-const-grid-step);
     cursor: grab;
     touch-action: none;
   }
@@ -411,47 +469,48 @@
 
   .rel-line {
     fill: none;
-    stroke: #8a8a8a;
-    stroke-width: 1.5;
+    stroke: var(--dc-line-mark);
+    stroke-width: var(--dc-stroke-medium);
   }
 
   .rel.inactive .rel-line {
-    stroke-dasharray: 6 4;
+    stroke-dasharray: var(--dc-stroke-dash) var(--dc-stroke-dash-gap);
   }
 
   .rel.selected .rel-line {
-    stroke: var(--color-brand);
-    stroke-width: 2.5;
+    stroke: var(--dc-accent-strong);
+    stroke-width: var(--dc-stroke-thick);
   }
 
   .rel-hit {
     fill: none;
     stroke: transparent;
-    stroke-width: 12;
+    stroke-width: var(--dc-const-rel-hit-w);
     cursor: pointer;
     pointer-events: stroke;
   }
 
   .rel-hit:focus-visible {
     outline: none;
-    stroke: rgb(17 120 101 / 0.25);
+    stroke: var(--dc-accent-soft);
   }
 
   .end {
-    fill: var(--color-text);
-    font-size: 12px;
-    font-weight: 700;
+    fill: var(--dc-text-normal);
+    font-size: var(--dc-type-body-size);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .arrows rect {
-    fill: #fff;
-    stroke: #8a8a8a;
+    fill: var(--dc-surface-raised);
+    stroke: var(--dc-line-mark);
+    rx: var(--dc-radius-sm);
   }
 
   .arrows path {
     fill: none;
-    stroke: var(--color-text);
-    stroke-width: 1.5;
+    stroke: var(--dc-text-normal);
+    stroke-width: var(--dc-stroke-medium);
     stroke-linecap: round;
     stroke-linejoin: round;
   }
@@ -460,16 +519,17 @@
     position: absolute;
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    box-shadow: 0 1.6px 3.6px rgb(0 0 0 / 0.13), 0 0.3px 0.9px rgb(0 0 0 / 0.11);
+    border: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-surface);
+    background: var(--dc-surface-panel);
+    box-shadow: var(--dc-shadow-popup);
     cursor: default;
   }
 
   .card.selected {
-    border-color: var(--color-brand);
-    box-shadow: 0 0 0 1px var(--color-brand), 0 2px 6px rgb(0 0 0 / 0.16);
+    border-color: var(--dc-accent-border);
+    outline: var(--dc-stroke-thin) solid var(--dc-accent-border);
+    box-shadow: var(--dc-shadow-popup);
   }
 
   .hidden-table {
@@ -477,24 +537,29 @@
   }
 
   .card-header {
-    display: flex;
     flex: none;
-    align-items: center;
-    gap: 6px;
-    height: 34px;
-    padding: 0 10px;
-    border: none;
-    border-bottom: 1px solid var(--color-border);
-    border-radius: 4px 4px 0 0;
-    background: transparent;
-    color: var(--color-text);
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
-  .card-header :global(svg:last-child) {
-    color: var(--color-text-muted);
+  .card-header :global(.dc-tooltip-trigger) {
+    display: block;
+    width: 100%;
+  }
+
+  .card-header :global(.dc-button) {
+    width: 100%;
+    height: var(--dc-const-card-header-h);
+    justify-content: flex-start;
+    gap: var(--dc-space-gap-stack);
+    padding: 0 var(--dc-space-pad-segment);
+    border-radius: var(--dc-radius-surface) var(--dc-radius-surface) 0 0;
+    color: var(--dc-text-normal);
+    font-weight: var(--dc-type-body-strong-weight);
+    text-align: left;
+  }
+
+  .card-header :global(.dc-button svg:last-child) {
+    color: var(--dc-text-muted);
   }
 
   .name {
@@ -514,91 +579,35 @@
     list-style: none;
   }
 
-  .fields button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .fields :global(.dc-tooltip-trigger) {
+    display: block;
     width: 100%;
-    height: 22px;
-    padding: 0 10px;
-    border: none;
-    background: transparent;
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
   }
 
-  .fields button:hover {
-    background: var(--color-hover);
-  }
-
-  .fields button.selected {
-    background: var(--color-selected);
+  .fields :global(.dc-list-row) {
+    height: var(--dc-const-card-row-h);
+    min-height: var(--dc-const-card-row-h);
+    padding: 0 var(--dc-space-pad-segment);
+    border-radius: 0;
   }
 
   .hidden-row {
-    color: var(--color-text-subtle);
+    color: var(--dc-text-faint);
   }
 
-  .ficon {
-    display: inline-flex;
+  .collapse-wrap {
     flex: none;
-    width: 14px;
-    color: var(--color-text-muted);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
-  .collapse {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 3px;
-    height: 22px;
-    padding: 0 10px;
-    border: none;
-    border-top: 1px solid var(--color-border);
-    background: transparent;
-    color: var(--color-brand);
-    font-size: 11px;
-    cursor: pointer;
-  }
-
-  .layout-tabs {
-    display: flex;
-    flex: none;
-    height: var(--pagetabs-height);
-    border-top: 1px solid var(--color-border);
-    background: var(--color-pagetabs);
-  }
-
-  .layout-tabs button {
-    position: relative;
-    padding: 0 18px;
-    border: none;
-    border-right: 1px solid var(--color-border);
-    background: transparent;
-    font-size: 13px;
-    cursor: pointer;
-  }
-
-  .layout-tabs button.active {
-    background: var(--color-pane);
-    font-weight: 600;
-  }
-
-  .layout-tabs button.active::after {
-    content: '';
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: 3px;
-    background: var(--color-brand);
-  }
-
-  .layout-tabs .add {
-    width: 40px;
-    padding: 0;
-    color: var(--color-text-disabled);
-    cursor: default;
+  .collapse-wrap :global(.dc-button) {
+    width: 100%;
+    height: var(--dc-const-card-footer-h);
+    justify-content: flex-start;
+    gap: var(--dc-space-gap-tight);
+    padding: 0 var(--dc-space-pad-segment);
+    border-radius: 0 0 var(--dc-radius-surface) var(--dc-radius-surface);
+    color: var(--dc-accent-strong);
+    font-size: var(--dc-type-caption-size);
   }
 </style>

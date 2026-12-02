@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "inputs": {
+    "light-standard-compact": "df9f2210f61a031d9998b195893210036d75589e7aa0da9ff731c8c4bee831b7",
+    "light-standard-comfortable": "c589cfa0ade2890c40fcb450a3427441b72c614b9dca7910ffdfe0afca985939",
+    "light-high-compact": "abb8565e51785e96647641493a62706892a2a562c2cec6fe92e08fe25c8bd2f1",
+    "light-high-comfortable": "204a544d15c776d28f49cf57ab1d4022dff26a775d3b92ded6f532877181acc6",
+    "dark-standard-compact": "e5325ea2580761618ea7f1d0f79e4ba1e5bdbba4affcecdb036e2a10fc0ce2c5",
+    "dark-standard-comfortable": "e8c7a6188b5967cb4e7593f5eb7d6f80ae86d379fc1f33d2219a6c3d39af959a",
+    "dark-high-compact": "11882a2e0bcf1a3ad115c4e510bc35667c50668848bfc70453e23182fb5edd9c",
+    "dark-high-comfortable": "a8d27a6a6aeacf8b1488e68041d9a797fa001fcf4c16bbb493cbc8fcc31b1cf4"
+  },
+  "tokenCount": 279
+}

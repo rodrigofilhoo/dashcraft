@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import { Button, Icon, IconButton, Notice, Spinner, Text, Tooltip } from '../../lib/craft'
   import * as backend from '../../lib/backend'
   import type { ColumnStats, GridColumn } from '../../lib/backend'
   import { dataTypeLabel } from '../../lib/data'
@@ -52,13 +52,15 @@
 
 <aside class="stats" aria-label={`Statistics of ${column.name}`}>
   <header>
-    <Icon name="stats" size={14} />
-    <h3 title={column.name}>{column.name}</h3>
-    <button class="icon-btn" onclick={onclose} title="Close statistics" aria-label="Close statistics"><Icon name="close" size={12} /></button>
+    <Icon name="stats" size="sm" />
+    <h3 title={column.name}><Text role="title" truncate>{column.name}</Text></h3>
+    <Tooltip text="Close statistics">
+      <IconButton icon="close" label="Close statistics" size="sm" iconSize="sm" onclick={onclose} />
+    </Tooltip>
   </header>
   <dl>
     <dt>Type</dt>
-    <dd>{dataTypeLabel(column.dataType)} <span class="muted mono">{column.dataType}</span></dd>
+    <dd>{dataTypeLabel(column.dataType)} <span class="mono muted">{column.dataType}</span></dd>
     {#if column.sourceName && column.sourceName !== column.name}
       <dt>Source</dt>
       <dd class="mono">{column.sourceName}</dd>
@@ -69,7 +71,7 @@
     {/if}
   </dl>
   {#if error}
-    <p class="error">{error}</p>
+    <Notice tone="bad">{error}</Notice>
   {:else if stats}
     <dl class="numbers" class:stale={loading}>
       <dt>Rows</dt>
@@ -85,55 +87,60 @@
       <dt>Max</dt>
       <dd class="value" class:blank={stats.max.isBlank} title={stats.max.text}>{stats.max.isBlank ? '(Blank)' : stats.max.text}</dd>
     </dl>
-    <p class="note muted">Whole table; the grid filter does not apply.</p>
+    <Text role="label" shade="muted">Whole table; the grid filter does not apply.</Text>
   {:else if loading}
-    <p class="muted">Computing…</p>
+    <div class="loading-row">
+      <Spinner size="sm" label="Computing" />
+      <Text role="label" shade="muted">Computing…</Text>
+    </div>
   {/if}
   {#if column.dataType === 'string' && column.kind !== 'derived'}
-    <button class="action" onclick={() => onparsepeople(column.name)} title="Preview parsing people-picker lists into “First Last; …” names">
-      <Icon name="people" size={14} /> Parse people field…
-    </button>
+    <div class="action-row">
+      <Tooltip text="Preview parsing people-picker lists into “First Last; …” names">
+        <Button variant="secondary" size="sm" icon="people" onclick={() => onparsepeople(column.name)}>
+          Parse people field…
+        </Button>
+      </Tooltip>
+    </div>
   {/if}
 </aside>
 
 <style>
   .stats {
+    --dc-const-stats-w: 240px; /* const: largura fixa do painel de estatísticas da coluna */
     display: flex;
     flex: none;
     flex-direction: column;
-    gap: 8px;
-    width: 240px;
-    padding: 8px 12px 12px;
+    gap: var(--dc-space-gap-item);
+    width: var(--dc-const-stats-w);
+    padding: var(--dc-space-pad-regular) var(--dc-space-gap-section) var(--dc-space-gap-section);
     overflow: auto;
-    border-left: 1px solid var(--color-border);
-    background: var(--color-pane);
-    font-size: 12px;
+    border-left: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-panel);
+    font-size: var(--dc-type-body-size);
   }
 
   header {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--dc-space-gap-stack);
   }
 
   h3 {
     flex: 1;
+    min-width: 0;
     margin: 0;
-    overflow: hidden;
-    font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   dl {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 3px 10px;
+    gap: var(--dc-space-gap-tight) var(--dc-space-pad-segment);
     margin: 0;
   }
 
   dt {
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   dd {
@@ -157,54 +164,26 @@
   }
 
   .blank {
-    color: var(--color-text-subtle);
+    color: var(--dc-text-faint);
     font-style: italic;
   }
 
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--dc-type-mono-family);
   }
 
-  .note {
-    margin: 0;
-    font-size: 11px;
+  .muted {
+    color: var(--dc-text-muted);
   }
 
-  .error {
-    margin: 0;
-    color: var(--color-danger);
-  }
-
-  .icon-btn {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border: none;
-    border-radius: 2px;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .icon-btn:hover {
-    background: var(--color-hover);
-  }
-
-  .action {
-    display: inline-flex;
+  .loading-row {
+    display: flex;
     align-items: center;
-    align-self: flex-start;
-    gap: 6px;
-    padding: 4px 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 2px;
-    background: var(--color-pane);
-    cursor: pointer;
+    gap: var(--dc-space-gap-stack);
   }
 
-  .action:hover {
-    background: var(--color-hover);
+  .action-row {
+    display: flex;
+    align-items: flex-start;
   }
 </style>

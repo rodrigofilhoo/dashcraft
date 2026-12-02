@@ -1,9 +1,9 @@
-// Tests of the modal-dialog focus rule (src/lib/focus.ts): where Tab and Shift+Tab go at the
-// edges of a dialog. Run by `npm run check`.
+// Tests of the modal-dialog focus rule (src/lib/craft/behavior/focus-wrap.ts): where Tab and
+// Shift+Tab go at the edges of a dialog. Run by `npm run check`.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { wrapFocus } from '../src/lib/focus.ts'
+import { wrapFocus } from '../src/lib/craft/behavior/focus-wrap.ts'
 
 test('Tab and Shift+Tab wrap at the edges of a modal and stay with the browser inside it', () => {
   const items = ['Back', 'Home', 'Close']

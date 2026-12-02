@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask", "app/src-tauri"]
+exclude = ["craft-libs"]
 # app/src-tauri (package and binary `dashcraft-app`) is added to members once scaffolded; kept out of
 # default-members so `cargo test` does not require webview system libraries.
 default-members = ["crates/*", "xtask"]

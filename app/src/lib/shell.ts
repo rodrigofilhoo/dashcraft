@@ -31,7 +31,7 @@ export interface RibbonButton {
   id: string
   label: string
   icon: IconName
-  /** Large: 32px icon over a two-line label; small: 16px icon left of the label. */
+  /** Large: lg icon over a two-line label; small: md icon left of the label. */
   size: 'large' | 'small'
   enabled: boolean
   title?: string

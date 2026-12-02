@@ -2,11 +2,10 @@
   import { onMount, tick, untrack } from 'svelte'
   import type { ExplainTarget } from './components/ai/ExplainPane.svelte'
   import CsvDialog from './components/CsvDialog.svelte'
-  import Modal from './components/Modal.svelte'
   import DiagnosticsPanel from './components/DiagnosticsPanel.svelte'
   import DropOverlay from './components/DropOverlay.svelte'
-  import Icon from './components/Icon.svelte'
   import PowerQueryDialog from './components/PowerQueryDialog.svelte'
+  import { Button, Dialog, Icon, IconButton, NotificationBar, Select, Spinner, Surface, Text, Toolbar, Tooltip } from './lib/craft'
   import PropertiesPane, { type PropertyEdit } from './components/PropertiesPane.svelte'
   import RefreshPanel from './components/RefreshPanel.svelte'
   import RelationshipsDialog from './components/RelationshipsDialog.svelte'
@@ -1852,81 +1851,86 @@
   <Ribbon tabs={ribbonTabs} active={ribbonTab} collapsed={ribbonCollapsed} onselect={(id) => (ribbonTab = id)} onfile={() => openBackstage()} ontogglecollapse={() => (ribbonCollapsed = !ribbonCollapsed)} />
 
   {#if externalBar && doc}
-    <div class="bar external" role="status" aria-label="Files changed on disk">
-      <Icon name="warning" />
-      <span>
-        <strong>Files changed on disk.</strong>
-        {externalBar.changes.length === 1 ? `${externalBar.changes[0].path} was` : `${externalBar.changes.length} project files were`} changed by another program since {history?.dirty ? 'the last save; you also have unsaved edits' : 'you opened or saved the project'}.
-      </span>
-      <button class="bar-action" onclick={() => void reloadFromDisk()} disabled={reloading || saving} title={history?.dirty ? 'Reread the project from disk (asks first: your unsaved edits are discarded)' : 'Reread the project from disk'}>
-        <Icon name="refresh" size={14} />
-        Reload
-      </button>
-      <button class="bar-action plain" onclick={keepMine} disabled={reloading} title="Keep this version; Save asks before overwriting the files changed on disk">Keep mine</button>
-      <button class="bar-action plain" onclick={() => void compareWithDisk()} disabled={reloading} title="Compare this document with the files on disk, object by object">Compare</button>
+    <div aria-label="Files changed on disk">
+      <NotificationBar tone="warn" icon="warning">
+        <span>
+          <strong>Files changed on disk.</strong>
+          {externalBar.changes.length === 1 ? `${externalBar.changes[0].path} was` : `${externalBar.changes.length} project files were`} changed by another program since {history?.dirty ? 'the last save; you also have unsaved edits' : 'you opened or saved the project'}.
+        </span>
+        {#snippet actions()}
+          <Tooltip text={history?.dirty ? 'Reread the project from disk (asks first: your unsaved edits are discarded)' : 'Reread the project from disk'}>
+            <Button variant="secondary" size="sm" icon="refresh" onclick={() => void reloadFromDisk()} disabled={reloading || saving}>Reload</Button>
+          </Tooltip>
+          <Tooltip text="Keep this version; Save asks before overwriting the files changed on disk">
+            <Button variant="subtle" size="sm" onclick={keepMine} disabled={reloading}>Keep mine</Button>
+          </Tooltip>
+          <Tooltip text="Compare this document with the files on disk, object by object">
+            <Button variant="subtle" size="sm" onclick={() => void compareWithDisk()} disabled={reloading}>Compare</Button>
+          </Tooltip>
+        {/snippet}
+      </NotificationBar>
     </div>
   {/if}
   {#if viewing && doc}
-    <div class="bar view-as" role="status" title="Every visual, table, measure and DAX query shows only the rows these roles allow (row-level security). Nothing is saved.">
-      <Icon name="viewAs" />
-      <span>
+    <NotificationBar tone="warn" icon="viewAs">
+      <span title="Every visual, table, measure and DAX query shows only the rows these roles allow (row-level security). Nothing is saved.">
         <strong>Now viewing as: {viewing.roles.length > 0 ? viewing.roles.join(', ') : (viewing.userName ?? 'no role')}</strong>
         {#if viewing.userName && viewing.roles.length > 0}<span class="view-as-user">Other user: <code>{viewing.userName}</code></span>{/if}
         {#if viewing.error}<span class="view-as-error">The role filters could not be applied, so every table is shown empty: {viewing.error}</span>{/if}
       </span>
-      <button class="bar-action" onclick={() => (viewAsOpen = true)} disabled={stoppingViewAs} title="Change the roles or the user">
-        <Icon name="viewAs" size={14} />
-        View as…
-      </button>
-      <button class="bar-action plain" onclick={() => void stopViewAs()} disabled={stoppingViewAs} title="Show all rows again">Stop viewing</button>
-    </div>
+      {#snippet actions()}
+        <Tooltip text="Change the roles or the user">
+          <Button variant="secondary" size="sm" icon="viewAs" onclick={() => (viewAsOpen = true)} disabled={stoppingViewAs}>View as…</Button>
+        </Tooltip>
+        <Tooltip text="Show all rows again">
+          <Button variant="subtle" size="sm" onclick={() => void stopViewAs()} disabled={stoppingViewAs}>Stop viewing</Button>
+        </Tooltip>
+      {/snippet}
+    </NotificationBar>
   {/if}
 
   {#if modelStatus?.availability === 'remote'}
-    <div class="bar" role="note" title={modelStatus.description ?? ''}>
-      <Icon name="remote" />
-      <span>
+    <NotificationBar tone="info" icon="remote">
+      <span title={modelStatus.description ?? ''}>
         <strong>Remote model — not available offline.</strong>
         The report is bound to a semantic model in the Power BI service (<code>byConnection</code>). Pages, visuals and fields are shown; data and the model need a local model.
       </span>
-    </div>
+    </NotificationBar>
   {:else if modelStatus?.availability === 'missing' && (doc?.summary.counts.reports ?? 0) > 0}
-    <div class="bar" role="note">
-      <Icon name="info" />
-      <span>No semantic model was found next to this report; only the report layout is available.</span>
-    </div>
+    <NotificationBar tone="info" icon="info">
+      No semantic model was found next to this report; only the report layout is available.
+    </NotificationBar>
   {/if}
   {#if cacheNote && doc}
-    <div class="bar" role="note" title={doc.summary.cache?.entry ?? ''}>
-      <Icon name="info" />
-      <span>
+    <NotificationBar tone="info" icon="info" ondismiss={() => (cacheNote = null)}>
+      <span title={doc.summary.cache?.entry ?? ''}>
         <strong>Loaded cached data{cacheNote.asOf ? ` (as of ${cacheNote.asOf})` : ''}.</strong>
         These are the values of Power BI Desktop's last refresh, stored in <code>.pbi/cache.abf</code>; no queries were run.
       </span>
-      <button class="bar-action" onclick={() => startRefresh(null, 'query')} disabled={!canRefresh || refreshing} title="Run the M queries offline (through the blob map) and recompute the calculated columns and tables">
-        <Icon name="refresh" size={14} />
-        Refresh from source
-      </button>
-      <button class="bar-close" onclick={() => (cacheNote = null)} title="Hide this note" aria-label="Hide this note">
-        <Icon name="close" size={12} />
-      </button>
-    </div>
+      {#snippet actions()}
+        <Tooltip text="Run the M queries offline (through the blob map) and recompute the calculated columns and tables">
+          <Button variant="secondary" size="sm" icon="refresh" onclick={() => startRefresh(null, 'query')} disabled={!canRefresh || refreshing}>
+            Refresh from source
+          </Button>
+        </Tooltip>
+      {/snippet}
+    </NotificationBar>
   {/if}
 
   {#if templateNote && doc}
-    <div class="bar" role="note">
-      <Icon name="info" />
+    <NotificationBar tone="info" icon="info" ondismiss={() => (templateNote = false)}>
       <span>
         <strong>Loaded with the template's saved parameter values.</strong>
         Power BI Desktop asks for them when it opens a template; DashCraft does not edit parameters yet.
       </span>
-      <button class="bar-action" onclick={() => (powerQuery = { initial: doc?.tree.expressions.find((e) => e.isParameter)?.id ?? null })} title="Show the parameters and their values">
-        View parameters
-      </button>
-      <button class="bar-close" onclick={() => (templateNote = false)} title="Hide this note" aria-label="Hide this note">
-        <Icon name="close" size={12} />
-      </button>
-    </div>
+      {#snippet actions()}
+        <Tooltip text="Show the parameters and their values">
+          <Button variant="secondary" size="sm" onclick={() => (powerQuery = { initial: doc?.tree.expressions.find((e) => e.isParameter)?.id ?? null })}>
+            View parameters
+          </Button>
+        </Tooltip>
+      {/snippet}
+    </NotificationBar>
   {/if}
 
   {#if formula}
@@ -1948,16 +1952,31 @@
     <main class="center">
       {#if !doc}
         <div class="welcome">
-          <div class="welcome-card">
-            <h2>Open a Power BI file</h2>
-            <p class="muted">PBIX, PBIT, PBIP, BIM and TMDL files or a PBIP / TMDL folder — read offline, nothing leaves this computer.</p>
-            <div class="welcome-actions">
-              <button onclick={() => pickAndOpen('file')} disabled={!backend.hasBackend} title="Ctrl+O"><Icon name="open" size={28} /><span>Open file</span></button>
-              <button onclick={() => pickAndOpen('folder')} disabled={!backend.hasBackend} title="Ctrl+Shift+O"><Icon name="folder" size={28} /><span>Open folder</span></button>
-              <button onclick={() => openBackstage('home')}><Icon name="recent" size={28} /><span>Recent files</span></button>
+          <Surface level="panel" elevation="popup" radius="window" border>
+            <div class="welcome-card">
+              <h2>Open a Power BI file</h2>
+              <Text as="p" role="body" shade="muted">PBIX, PBIT, PBIP, BIM and TMDL files or a PBIP / TMDL folder — read offline, nothing leaves this computer.</Text>
+              <div class="welcome-actions">
+                <Tooltip text="Ctrl+O">
+                  <Button variant="secondary" onclick={() => pickAndOpen('file')} disabled={!backend.hasBackend}>
+                    <Icon name="open" size="lg" />
+                    <span>Open file</span>
+                  </Button>
+                </Tooltip>
+                <Tooltip text="Ctrl+Shift+O">
+                  <Button variant="secondary" onclick={() => pickAndOpen('folder')} disabled={!backend.hasBackend}>
+                    <Icon name="folder" size="lg" />
+                    <span>Open folder</span>
+                  </Button>
+                </Tooltip>
+                <Button variant="secondary" onclick={() => openBackstage('home')}>
+                  <Icon name="recent" size="lg" />
+                  <span>Recent files</span>
+                </Button>
+              </div>
+              <Text as="p" role="label" shade="muted">Or drop a file on the window, or start with <code>dashcraft-app &lt;path&gt;</code>.</Text>
             </div>
-            <p class="muted small">Or drop a file on the window, or start with <code>dashcraft-app &lt;path&gt;</code>.</p>
-          </div>
+          </Surface>
         </div>
       {:else}
         {#key doc.summary.docId}
@@ -2014,29 +2033,46 @@
       {/if}
       {#if activeView === 'report' && report && slideshow != null && bookmarks?.[slideshow]}
         {@const current = bookmarks[slideshow]}
-        <div class="slideshow" role="group" aria-label="Bookmark slideshow" bind:this={slideshowBar}>
-          <button class="prev" onkeydown={slideshowKey} onclick={() => void stepSlideshow(-1)} disabled={slideshow === 0} aria-label="Previous bookmark" title="Previous bookmark">
-            <Icon name="chevronLeft" size={16} />
-          </button>
-          <span class="slide-name">{current.displayName}</span>
-          <span class="slide-count">{slideshow + 1} of {bookmarks.length}</span>
-          <button class="next" onkeydown={slideshowKey} onclick={() => void stepSlideshow(1)} disabled={slideshow === bookmarks.length - 1} aria-label="Next bookmark" title="Next bookmark">
-            <Icon name="chevron" size={16} />
-          </button>
-          <button class="exit" onkeydown={slideshowKey} onclick={exitSlideshow} aria-label="Exit the bookmark slideshow" title="Exit (Esc)">
-            <Icon name="close" size={16} />
-          </button>
+        <div class="slideshow" bind:this={slideshowBar}>
+          <Toolbar ariaLabel="Bookmark slideshow">
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <span class="slide-prev" onkeydown={slideshowKey}>
+              <Tooltip text="Previous bookmark">
+                <IconButton icon="chevronLeft" label="Previous bookmark" size="md" iconSize="md" disabled={slideshow === 0} onclick={() => void stepSlideshow(-1)} />
+              </Tooltip>
+            </span>
+            <span class="slide-name"><Text role="body-strong" truncate>{current.displayName}</Text></span>
+            <span class="slide-count"><Text role="label" shade="muted">{slideshow + 1} of {bookmarks.length}</Text></span>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <span class="slide-next" onkeydown={slideshowKey}>
+              <Tooltip text="Next bookmark">
+                <IconButton icon="chevron" label="Next bookmark" size="md" iconSize="md" disabled={slideshow === bookmarks.length - 1} onclick={() => void stepSlideshow(1)} />
+              </Tooltip>
+            </span>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <span class="slide-exit" onkeydown={slideshowKey}>
+              <Tooltip text="Exit (Esc)">
+                <IconButton icon="close" label="Exit the bookmark slideshow" size="md" iconSize="md" onclick={exitSlideshow} />
+              </Tooltip>
+            </span>
+          </Toolbar>
         </div>
       {/if}
       {#if activeView === 'report' && report}
         <div class="page-nav">
           {#if reports.length > 1}
-            <label class="report-pick" title="This project has several reports">
-              <Icon name="report" size={14} />
-              <select value={report.id} onchange={(e) => selectReport(Number((e.currentTarget as HTMLSelectElement).value))} aria-label="Report">
-                {#each reports as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
-              </select>
-            </label>
+            <div class="report-pick">
+              <Tooltip text="This project has several reports" placement="top">
+                <span class="report-pick-icon"><Icon name="report" size="sm" /></span>
+              </Tooltip>
+              <Select
+                size="sm"
+                ariaLabel="Report"
+                options={reports.map((r) => ({ value: String(r.id), label: r.name }))}
+                value={String(report.id)}
+                onchange={(v) => selectReport(Number(v))}
+              />
+            </div>
           {/if}
           <PageTabs pages={report.pages} activeId={page?.id ?? null} onselect={selectPage} />
         </div>
@@ -2187,27 +2223,27 @@
 
   {#if webLink}
     {@const url = webLink}
-    <Modal title="Web link" width={480} onclose={() => (webLink = null)}>
+    <Dialog title="Web link" width={480} onclose={() => (webLink = null)}>
       <p>This button opens a web page. DashCraft works offline and does not open links; copy it to open it in your browser if you trust it:</p>
       <p class="web-link"><code>{url}</code></p>
       {#snippet footer()}
-        <button onclick={() => void copyLink(url)}>Copy link</button>
-        <button onclick={() => (webLink = null)}>Close</button>
+        <Button variant="secondary" onclick={() => void copyLink(url)}>Copy link</Button>
+        <Button variant="primary" onclick={() => (webLink = null)}>Close</Button>
       {/snippet}
-    </Modal>
+    </Dialog>
   {/if}
 
   {#if question}
     {@const q = question}
     {#key q}
-      <Modal title={q.title} width={460} onclose={() => answer(null)}>
+      <Dialog title={q.title} width={460} onclose={() => answer(null)}>
         {#each q.text as line, i (i)}<p>{line}</p>{/each}
         {#snippet footer()}
           {#each q.choices as choice (choice.id)}
-            <button class:primary={choice.primary} onclick={() => answer(choice.id)}>{choice.label}</button>
+            <Button variant={choice.primary ? 'primary' : 'secondary'} onclick={() => answer(choice.id)}>{choice.label}</Button>
           {/each}
         {/snippet}
-      </Modal>
+      </Dialog>
     {/key}
   {/if}
 
@@ -2257,10 +2293,12 @@
 
 {#if busy}
   <div class="busy" role="progressbar" aria-label={busyLabel}>
-    <div class="busy-card">
-      <span class="spinner" aria-hidden="true"></span>
-      <span>{busyLabel}</span>
-    </div>
+    <Surface level="panel" elevation="popup" radius="window" pad="roomy" border>
+      <div class="busy-card">
+        <Spinner size="md" label={busyLabel} />
+        <Text role="body">{busyLabel}</Text>
+      </div>
+    </Surface>
   </div>
 {/if}
 
@@ -2269,6 +2307,13 @@
 
 <style>
   .shell {
+    --dc-const-report-pick-max-w: 220px; /* const: largura máxima do seletor de relatório */
+    --dc-const-welcome-max-w: 640px; /* const: largura máxima do cartão de boas-vindas */
+    --dc-const-welcome-pad-x: 40px; /* const: preenchimento horizontal do cartão de boas-vindas */
+    --dc-const-welcome-pad-y: 32px; /* const: preenchimento vertical do cartão de boas-vindas */
+    --dc-const-welcome-title-size: 22px; /* const: tamanho de título de destaque no cartão inicial */
+    --dc-const-welcome-btn-w: 140px; /* const: largura fixa dos cartões de ação inicial */
+    --dc-const-welcome-btn-h: 96px; /* const: altura fixa dos cartões de ação inicial */
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -2276,75 +2321,20 @@
 
   .web-link code {
     display: block;
-    padding: 6px 8px;
-    background: var(--color-code-bg);
-    font-family: var(--font-mono);
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    background: var(--dc-surface-sunken);
+    font-family: var(--dc-type-mono-family);
     word-break: break-all;
     user-select: all;
   }
 
-  .bar {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 14px;
-    border-bottom: 1px solid var(--color-warning-border);
-    background: var(--color-warning-bar);
-    font-size: 12px;
-  }
-
-  .bar-action {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
-    padding: 3px 10px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .bar-action.plain {
-    margin-left: 0;
-  }
-
   .view-as-user,
   .view-as-error {
-    margin-left: 8px;
+    margin-left: var(--dc-space-gap-item);
   }
 
   .view-as-error {
-    color: var(--color-danger);
-  }
-
-  .bar-action:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .bar-action:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .bar-close {
-    display: inline-grid;
-    flex: none;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border: none;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .bar-close:hover {
-    background: rgb(0 0 0 / 0.06);
+    color: var(--dc-status-bad-fg);
   }
 
   .workspace {
@@ -2359,69 +2349,47 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: var(--color-canvas);
+    background: var(--dc-surface-canvas);
   }
 
-  .center > :global(:first-child) {
+  .center > :global(:not(.slideshow):not(.page-nav)) {
     flex: 1;
     min-height: 0;
   }
 
   .page-nav {
     display: flex;
-    flex: none !important;
+    flex: none;
     min-width: 0;
   }
 
   .slideshow {
     display: flex;
-    flex: none !important;
+    flex: none;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: var(--dc-space-gap-item);
     min-width: 0;
-    padding: 4px 12px;
-    border-top: 1px solid var(--color-border);
-    background: var(--color-surface, #fff);
+    padding: var(--dc-space-pad-chip) var(--dc-space-gap-section);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-raised);
   }
 
-  .slideshow button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  .slideshow button:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .slideshow button:disabled {
-    color: var(--color-text-subtle);
-    cursor: default;
-  }
-
-  .slideshow .exit {
-    margin-left: 16px;
+  .slide-exit {
+    margin-left: var(--dc-space-pad-roomy);
   }
 
   .slide-name {
-    overflow: hidden;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: inline-flex;
+    min-width: 0;
   }
 
   .slide-count {
-    color: var(--color-text-muted);
+    display: inline-flex;
+    flex: none;
   }
 
-  .page-nav :global(.page-tabs) {
+  .page-nav :global(.dc-doc-tabs) {
     flex: 1;
     min-width: 0;
   }
@@ -2430,124 +2398,79 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 6px;
-    padding: 0 8px;
-    border-top: 1px solid var(--color-border);
-    border-right: 1px solid var(--color-border);
-    background: var(--color-pagetabs);
-    color: var(--color-text-muted);
+    gap: var(--dc-space-gap-stack);
+    padding: 0 var(--dc-space-pad-regular);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-chrome);
+    color: var(--dc-text-muted);
   }
 
-  .report-pick select {
-    max-width: 220px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 3px;
-    background: var(--color-pane);
-    font-size: 12px;
+  .report-pick-icon {
+    display: inline-flex;
+  }
+
+  .report-pick :global(.dc-select) {
+    max-width: var(--dc-const-report-pick-max-w);
   }
 
   .welcome {
     display: grid;
     place-items: center;
     height: 100%;
-    background: var(--color-canvas);
+    background: var(--dc-surface-canvas);
   }
 
   .welcome-card {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
-    max-width: 640px;
-    padding: 32px 40px;
-    border-radius: 6px;
-    background: var(--color-pane);
-    box-shadow: 0 1.6px 3.6px rgb(0 0 0 / 0.13), 0 0.3px 0.9px rgb(0 0 0 / 0.11);
+    gap: var(--dc-space-gap-item);
+    max-width: var(--dc-const-welcome-max-w);
+    padding: var(--dc-const-welcome-pad-y) var(--dc-const-welcome-pad-x);
     text-align: center;
   }
 
   .welcome-card h2 {
     margin: 0;
-    font-size: 22px;
-    font-weight: 600;
-  }
-
-  .welcome-card p {
-    margin: 0;
+    font-size: var(--dc-const-welcome-title-size);
+    font-weight: var(--dc-type-heading-weight);
   }
 
   .welcome-actions {
     display: flex;
-    gap: 12px;
-    margin: 16px 0 8px;
+    gap: var(--dc-space-gap-section);
+    margin: var(--dc-space-pad-roomy) 0 var(--dc-space-pad-regular);
   }
 
-  .welcome-actions button {
-    display: flex;
+  .welcome-actions :global(.dc-button) {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    width: 140px;
-    height: 96px;
-    border: 1px solid var(--color-border);
-    border-radius: 6px;
-    background: var(--color-pane);
-    cursor: pointer;
+    gap: var(--dc-space-gap-item);
+    width: var(--dc-const-welcome-btn-w);
+    height: var(--dc-const-welcome-btn-h);
+    border-radius: var(--dc-radius-window);
+    background: var(--dc-surface-panel);
   }
 
-  .welcome-actions button:hover:not(:disabled) {
-    border-color: var(--color-brand);
-    background: var(--color-brand-soft);
-  }
-
-  .welcome-actions button:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
-  }
-
-  .small {
-    font-size: 12px;
+  .welcome-actions :global(.dc-button:hover:not(:disabled)) {
+    border-color: var(--dc-accent-border);
+    background: var(--dc-accent-soft);
   }
 
   .busy {
     position: fixed;
-    inset: var(--titlebar-height) 0 var(--statusbar-height);
-    z-index: 150;
+    inset: var(--dc-layout-titlebar) 0 var(--dc-layout-statusbar);
+    z-index: var(--dc-layer-dialog);
     display: grid;
     place-items: center;
-    background: rgb(255 255 255 / 0.55);
+    background: var(--dc-surface-scrim);
   }
 
   .busy-card {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 14px 20px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 6px;
-    background: var(--color-pane);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
-  }
-
-  .spinner {
-    width: 20px;
-    height: 20px;
-    border: 3px solid var(--color-border);
-    border-top-color: var(--color-brand);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation-duration: 2.4s;
-    }
+    gap: var(--dc-space-gap-section);
   }
 </style>

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import mock_open, patch
 
-from ci_scope import main, requires_rust
+from ci_scope import ignored_by_ci, main, requires_rust
 
 
 class ScopeTests(unittest.TestCase):
@@ -52,6 +52,27 @@ class ScopeTests(unittest.TestCase):
             "crates/pbi-model/src/example.rs",
             "app/src/example.ts",
         ]))
+
+    def test_design_lint_and_app_scripts_keep_app_only(self):
+        self.assertFalse(requires_rust([
+            "app/.stylelintrc.json",
+            "app/.stylelintignore",
+            "app/design-lint.config.json",
+            "app/design-lint.baseline.json",
+            "app/scripts/design-lint.mjs",
+            "app/scripts/gen-tokens.mjs",
+            "app/scripts/gen-icons.mjs",
+            "app/scripts/icon-map.json",
+        ]))
+
+    def test_craft_libs_paths_are_ignored_by_ci_scope(self):
+        self.assertTrue(ignored_by_ci("craft-libs"))
+        self.assertTrue(ignored_by_ci("craft-libs/crates/theme/src/lib.rs"))
+        self.assertFalse(requires_rust([
+            "craft-libs/crates/theme/src/lib.rs",
+            "app/src/App.svelte",
+        ]))
+        self.assertTrue(requires_rust(["craft-libs/README.md"]))
 
     def test_missing_app_cannot_skip_both_validation_jobs(self):
         output = mock_open()

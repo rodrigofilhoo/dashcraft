@@ -20,7 +20,7 @@
 </script>
 
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import { IconButton, ListRow, SearchField, Text, TitleBar as CraftTitleBar, Tooltip } from '../../lib/craft'
   import { NOT_AVAILABLE } from '../../lib/shell'
   import { isSearchShortcut } from '../../lib/editing'
 
@@ -36,7 +36,7 @@
 
   let query = $state('')
   let open = $state(false)
-  let input = $state<HTMLInputElement | null>(null)
+  let input = $state<ReturnType<typeof SearchField> | null>(null)
   let active = $state(0)
 
   const q = $derived(query.trim().toLowerCase())
@@ -89,213 +89,156 @@
 
 <svelte:window onkeydown={globalKey} />
 
-<header class="title-bar">
-  <div class="left">
-    <span class="mark" aria-hidden="true"></span>
-    <div class="qat" role="toolbar" aria-label="Quick access toolbar">
-      {#each qatButtons as b (b.label)}
-        <button disabled={!b.action.enabled} title={b.action.title} aria-label={b.label} onclick={b.action.run}><Icon name={b.icon} size={16} /></button>
-      {/each}
-    </div>
-  </div>
-  <div class="title" title={title}>{title}</div>
-  <div class="search-wrap">
-    <label class="search" class:focused={open}>
-      <Icon name="search" size={16} />
-      <input
-        bind:this={input}
-        type="search"
-        placeholder="Search"
-        bind:value={query}
-        onfocus={() => (open = true)}
-        onblur={() => setTimeout(() => (open = false), 150)}
-        onkeydown={keydown}
-        aria-label="Search commands and fields (Alt+Q)"
-        title="Search commands and fields (Alt+Q)"
-        role="combobox"
-        aria-expanded={open && results.length > 0}
-        aria-controls="title-search-results"
-      />
-    </label>
-    {#if open && q}
-      <div class="results" id="title-search-results" role="listbox">
-        {#each results as item, i (i)}
-          {#if i === 0 || results[i - 1].kind !== item.kind}
-            <div class="section">{item.kind === 'command' ? 'Actions' : 'Fields'}</div>
-          {/if}
-          <button
-            role="option"
-            aria-selected={i === active}
-            class:active={i === active}
-            disabled={!item.enabled}
-            title={item.enabled ? item.detail : NOT_AVAILABLE}
-            onmousedown={(e) => e.preventDefault()}
-            onclick={() => run(item)}
-          >
-            <Icon name={item.icon} size={16} />
-            <span class="label">{item.label}</span>
-            {#if item.detail}<span class="detail">{item.detail}</span>{/if}
-          </button>
-        {:else}
-          <div class="none">No commands or fields match “{query}”.</div>
+<CraftTitleBar>
+  {#snippet left()}
+    <div class="left">
+      <span class="mark" aria-hidden="true"></span>
+      <div class="qat" role="toolbar" aria-label="Quick access toolbar">
+        {#each qatButtons as b (b.label)}
+          <Tooltip text={b.action.title} placement="bottom">
+            <IconButton
+              icon={b.icon}
+              label={b.label}
+              size="sm"
+              iconSize="md"
+              disabled={!b.action.enabled}
+              onclick={b.action.run}
+            />
+          </Tooltip>
         {/each}
       </div>
-    {/if}
-  </div>
-  <div class="right"></div>
-</header>
+    </div>
+  {/snippet}
+
+  {#snippet center()}
+    <span class="title" title={title}>
+      <Text role="body" truncate>{title}</Text>
+    </span>
+  {/snippet}
+
+  {#snippet right()}
+    <div class="search-wrap">
+      <Tooltip text="Search commands and fields (Alt+Q)" placement="bottom">
+        <div class="search-box">
+          <SearchField
+            bind:this={input}
+            size="sm"
+            placeholder="Search"
+            bind:value={query}
+            onfocus={() => (open = true)}
+            onblur={() => setTimeout(() => (open = false), 150)}
+            onkeydown={keydown}
+            ariaLabel="Search commands and fields (Alt+Q)"
+            role="combobox"
+            ariaExpanded={open && results.length > 0}
+            ariaControls="title-search-results"
+          />
+        </div>
+      </Tooltip>
+      {#if open && q}
+        <div class="results" id="title-search-results" role="listbox">
+          {#each results as item, i (i)}
+            {#if i === 0 || results[i - 1].kind !== item.kind}
+              <div class="section">
+                <Text role="caption" shade="muted">{item.kind === 'command' ? 'Actions' : 'Fields'}</Text>
+              </div>
+            {/if}
+            <Tooltip
+              text={item.enabled ? (item.detail ?? '') : NOT_AVAILABLE}
+              disabled={item.enabled && !item.detail}
+              placement="left"
+            >
+              <ListRow
+                selected={i === active}
+                disabled={!item.enabled}
+                icon={item.icon}
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => run(item)}
+              >
+                {item.label}
+                {#snippet trailing()}
+                  {#if item.detail}
+                    <Text role="caption" shade="faint" truncate>{item.detail}</Text>
+                  {/if}
+                {/snippet}
+              </ListRow>
+            </Tooltip>
+          {:else}
+            <div class="none">
+              <Text role="body" shade="faint" italic>No commands or fields match “{query}”.</Text>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/snippet}
+</CraftTitleBar>
 
 <style>
-  .title-bar {
-    position: relative;
-    z-index: 60;
-    display: grid;
-    flex: none;
-    grid-template-columns: minmax(150px, 1fr) auto minmax(220px, 420px) minmax(40px, 1fr);
-    align-items: center;
-    gap: 16px;
-    height: var(--titlebar-height);
-    padding: 0 8px;
-    background: var(--color-chrome);
-  }
-
   .left {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--dc-space-gap-item);
   }
 
   .mark {
-    width: 18px;
-    height: 18px;
-    margin-left: 4px;
-    background: url('/favicon.svg') center / contain no-repeat;
+    width: var(--dc-size-icon-md);
+    height: var(--dc-size-icon-md);
+    margin-left: var(--dc-space-gap-inline);
+    background-image: url('/favicon.png');
+    background-position: center;
+    background-size: contain;
+    background-repeat: no-repeat;
   }
 
   .qat {
     display: flex;
-    gap: 2px;
-  }
-
-  .qat button {
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 26px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    cursor: pointer;
-  }
-
-  .qat button:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .qat button:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
+    gap: var(--dc-space-gap-tight);
   }
 
   .title {
+    display: block;
+    max-width: 100%;
     overflow: hidden;
-    font-size: 13px;
     text-align: center;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .search-wrap {
+    --dc-const-title-search-w: 360px; /* const: largura máxima da busca na barra de título */
     position: relative;
+    width: min(100%, var(--dc-const-title-search-w));
   }
 
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 26px;
-    padding: 0 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    color: var(--color-text-muted);
+  .search-wrap :global(.dc-tooltip-trigger) {
+    width: 100%;
   }
 
-  .search.focused {
-    border-color: var(--color-brand);
-  }
-
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    outline: none;
-    background: transparent;
-    color: var(--color-text);
-    font-size: 13px;
+  .search-box {
+    width: 100%;
   }
 
   .results {
+    --dc-const-search-results-h: 420px; /* const: altura máxima do popover de busca no título */
     position: absolute;
-    top: 30px;
+    top: calc(100% + var(--dc-space-gap-tight));
     right: 0;
     left: 0;
-    max-height: 420px;
+    z-index: var(--dc-layer-popup);
+    max-height: var(--dc-const-search-results-h);
     overflow: auto;
-    padding: 4px 0;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    box-shadow: 0 8px 16px rgb(0 0 0 / 0.14);
+    padding: var(--dc-space-pad-chip) 0;
+    border: var(--dc-stroke-thin) solid var(--dc-line-frame);
+    border-radius: var(--dc-radius-surface);
+    background-color: var(--dc-surface-raised);
+    box-shadow: var(--dc-shadow-popup);
   }
 
   .section {
-    padding: 6px 12px 2px;
-    color: var(--color-text-muted);
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .results button {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 5px 12px;
-    border: none;
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .results button.active,
-  .results button:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .results button:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
-  }
-
-  .label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .detail {
-    margin-left: auto;
-    overflow: hidden;
-    color: var(--color-text-subtle);
-    font-size: 11px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular) var(--dc-space-gap-tight);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .none {
-    padding: 8px 12px;
-    color: var(--color-text-subtle);
-    font-style: italic;
+    padding: var(--dc-space-pad-regular) var(--dc-space-pad-segment);
   }
 </style>

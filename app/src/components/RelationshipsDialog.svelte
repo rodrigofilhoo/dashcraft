@@ -1,6 +1,5 @@
 <script lang="ts">
-  import Icon from './Icon.svelte'
-  import Modal from './Modal.svelte'
+  import { Button, Dialog, DialogFooter, EmptyState, Icon, Link, Tooltip } from '../lib/craft'
   import type { RelationshipDto } from '../lib/bindings'
   import { CARDINALITY, CROSS_FILTER, daxColumnRef } from '../lib/model'
   import { NOT_AVAILABLE } from '../lib/shell'
@@ -15,9 +14,9 @@
   }: { relationships: RelationshipDto[]; selected: number | null; onselect: (id: number) => void; onclose: () => void } = $props()
 </script>
 
-<Modal title="Manage relationships" width={860} {onclose}>
+<Dialog title="Manage relationships" width={860} {onclose}>
   {#if relationships.length === 0}
-    <p class="muted">The model has no relationships.</p>
+    <EmptyState title="The model has no relationships." />
   {:else}
     <table>
       <thead>
@@ -26,8 +25,18 @@
       <tbody>
         {#each relationships as r (r.id)}
           <tr class:selected={selected === r.id} class:inactive={!r.active}>
-            <td><span class="box" class:checked={r.active} aria-label={r.active ? 'Active' : 'Inactive'}>{#if r.active}<Icon name="check" size={10} />{/if}</span></td>
-            <td><button class="link" onclick={() => onselect(r.id)} title="Show in the Properties pane"><code>{daxColumnRef(r.fromTable, r.fromColumn)}</code></button></td>
+            <td>
+              <span class="box" class:checked={r.active} aria-label={r.active ? 'Active' : 'Inactive'}>
+                {#if r.active}<Icon name="check" size="glyph-sm" />{/if}
+              </span>
+            </td>
+            <td>
+              <Tooltip text="Show in the Properties pane">
+                <Link size="sm" onclick={() => onselect(r.id)}>
+                  <code>{daxColumnRef(r.fromTable, r.fromColumn)}</code>
+                </Link>
+              </Tooltip>
+            </td>
             <td><code>{daxColumnRef(r.toTable, r.toColumn)}</code></td>
             <td>{CARDINALITY[r.cardinality].long} ({CARDINALITY[r.cardinality].short})</td>
             <td>{CROSS_FILTER[r.crossFilter]}</td>
@@ -37,89 +46,67 @@
     </table>
   {/if}
   {#snippet footer()}
-    <button disabled title={NOT_AVAILABLE}>New relationship</button>
-    <button disabled title={NOT_AVAILABLE}>Autodetect</button>
-    <span class="spacer"></span>
-    <button class="primary" onclick={onclose}>Close</button>
+    <DialogFooter align="between">
+      {#snippet leading()}
+        <Tooltip text={NOT_AVAILABLE}>
+          <Button disabled>New relationship</Button>
+        </Tooltip>
+        <Tooltip text={NOT_AVAILABLE}>
+          <Button disabled>Autodetect</Button>
+        </Tooltip>
+      {/snippet}
+      <Button variant="primary" onclick={onclose}>Close</Button>
+    </DialogFooter>
   {/snippet}
-</Modal>
+</Dialog>
 
 <style>
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12px;
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   th,
   td {
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--color-border);
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
     text-align: left;
   }
 
   th {
-    background: var(--color-chrome);
-    font-weight: 600;
+    background-color: var(--dc-surface-chrome);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   tbody tr:hover {
-    background: var(--color-hover);
+    background-color: var(--dc-state-hover);
   }
 
   tr.selected {
-    background: var(--color-selected);
+    background-color: var(--dc-state-selected);
+    color: var(--dc-text-on-selected);
   }
 
   tr.inactive {
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   .box {
     display: inline-grid;
     place-items: center;
-    width: 14px;
-    height: 14px;
-    border: 1px solid var(--color-text-muted);
-    border-radius: 2px;
-    color: #fff;
+    width: var(--dc-size-icon-md);
+    height: var(--dc-size-icon-md);
+    border: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-sm);
+    background-color: var(--dc-surface-sunken);
+    color: var(--dc-text-on-strong);
   }
 
   .box.checked {
-    border-color: var(--color-text-muted);
-    background: var(--color-text-muted);
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  button {
-    height: 28px;
-    padding: 0 14px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
-    cursor: pointer;
-  }
-
-  button:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
-  }
-
-  button.link {
-    height: auto;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--color-brand);
-    text-align: left;
-  }
-
-  button.primary {
-    border-color: var(--color-brand);
-    background: var(--color-brand);
-    color: #fff;
+    border-color: var(--dc-accent-strong);
+    background-color: var(--dc-accent-strong);
   }
 </style>

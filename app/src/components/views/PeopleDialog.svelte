@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Modal from '../Modal.svelte'
+  import { Button, Dialog, Notice, Stack, Text } from '../../lib/craft'
   import * as backend from '../../lib/backend'
   import type { PeoplePreview } from '../../lib/backend'
   import type { DerivedColumnOut } from '../../lib/ops'
@@ -47,92 +47,82 @@
   }
 </script>
 
-<Modal title={`Parse people field — ${table}[${column}]`} width={720} {onclose}>
-  <p class="intro muted">
-    Turns people-picker lists such as <code>[{"{"}'firstName': 'Ada', 'lastName': 'Lovelace'{"}"}]</code> into
-    <code>Ada Lovelace</code> (several people joined with <code>; </code>). Text that is not a list is kept.
-  </p>
-  {#if error}
-    <p class="error" role="alert">{error}</p>
-  {/if}
-  {#if preview}
-    <p class="counts">
-      <strong>{preview.rows.toLocaleString()}</strong> rows:
-      <span class="ok">{preview.names.toLocaleString()} parsed</span> ·
-      <span class:warn={preview.unparsed > 0}>{preview.unparsed.toLocaleString()} kept as is</span> ·
-      <span class="muted">{preview.empty.toLocaleString()} empty</span>
-    </p>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr><th>{column}</th><th>{preview.newColumn}</th></tr>
-        </thead>
-        <tbody>
-          {#each preview.samples as s, i (i)}
-            <tr class={s.outcome}>
-              <td class="raw" title={s.raw ?? ''}>{s.raw ?? ''}</td>
-              <td title={OUTCOME[s.outcome]}>{s.parsed ?? ''}</td>
-            </tr>
-          {:else}
-            <tr><td colspan="2" class="muted">No non-empty values.</td></tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
-    <p class="note muted">
-      Adds <strong>{preview.newColumn}</strong> to the grid for this session: it sorts, filters and has statistics, is
-      recomputed after each refresh, and is not part of the model or its measures.
-    </p>
-  {:else if !error}
-    <p class="muted">Parsing…</p>
-  {/if}
+<Dialog title={`Parse people field — ${table}[${column}]`} width={720} {onclose}>
+  <Stack gap="item">
+    <Text as="p" role="label" shade="muted">
+      Turns people-picker lists such as <code>[{"{"}'firstName': 'Ada', 'lastName': 'Lovelace'{"}"}]</code> into
+      <code>Ada Lovelace</code> (several people joined with <code>; </code>). Text that is not a list is kept.
+    </Text>
+    {#if error}
+      <Notice tone="bad">{error}</Notice>
+    {/if}
+    {#if preview}
+      <Text as="p" role="body">
+        <strong>{preview.rows.toLocaleString()}</strong> rows:
+        <Text tone="accent">{preview.names.toLocaleString()} parsed</Text> ·
+        <Text tone={preview.unparsed > 0 ? 'warn' : 'default'}>{preview.unparsed.toLocaleString()} kept as is</Text> ·
+        <Text shade="muted">{preview.empty.toLocaleString()} empty</Text>
+      </Text>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr><th>{column}</th><th>{preview.newColumn}</th></tr>
+          </thead>
+          <tbody>
+            {#each preview.samples as s, i (i)}
+              <tr class={s.outcome}>
+                <td class="raw" title={s.raw ?? ''}>{s.raw ?? ''}</td>
+                <td title={OUTCOME[s.outcome]}>{s.parsed ?? ''}</td>
+              </tr>
+            {:else}
+              <tr><td colspan="2"><Text shade="muted">No non-empty values.</Text></td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      <Text as="p" role="label" shade="muted">
+        Adds <strong>{preview.newColumn}</strong> to the grid for this session: it sorts, filters and has statistics, is
+        recomputed after each refresh, and is not part of the model or its measures.
+      </Text>
+    {:else if !error}
+      <Text as="p" role="body" shade="muted">Parsing…</Text>
+    {/if}
+  </Stack>
   {#snippet footer()}
-    <button onclick={onclose}>Cancel</button>
-    <button class="primary" onclick={add} disabled={!preview || adding || preview.names === 0}>
+    <Button onclick={onclose}>Cancel</Button>
+    <Button
+      variant="primary"
+      onclick={add}
+      disabled={!preview || adding || preview.names === 0}
+      loading={adding}
+    >
       {adding ? 'Adding…' : `Add “${preview?.newColumn ?? `${column} (parsed)`}”`}
-    </button>
+    </Button>
   {/snippet}
-</Modal>
+</Dialog>
 
 <style>
-  .intro {
-    margin: 0 0 8px;
-    font-size: 12px;
-  }
-
-  .counts {
-    margin: 6px 0;
-  }
-
-  .ok {
-    color: var(--color-brand);
-  }
-
-  .warn {
-    color: var(--color-accent-dark);
-  }
-
-  .error {
-    color: var(--color-danger);
-  }
-
   .table-scroll {
-    max-height: 320px;
+    --dc-const-people-table-h: 320px; /* const: altura máxima da pré-visualização da coluna */
+    max-height: var(--dc-const-people-table-h);
     overflow: auto;
-    border: 1px solid var(--color-border);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-surface);
   }
 
   table {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
-    font-size: 12px;
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   th,
   td {
-    padding: 3px 8px;
-    border-bottom: 1px solid var(--color-border);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-regular);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-divider);
     overflow: hidden;
     text-align: left;
     text-overflow: ellipsis;
@@ -142,22 +132,20 @@
   th {
     position: sticky;
     top: 0;
-    background: var(--color-chrome);
+    z-index: var(--dc-layer-sticky);
+    background-color: var(--dc-surface-chrome);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .raw {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--color-text-muted);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
+    color: var(--dc-text-muted);
   }
 
   tr.unparsed td:last-child {
-    color: var(--color-accent-dark);
+    color: var(--dc-status-warn-fg);
     font-style: italic;
-  }
-
-  .note {
-    margin: 8px 0 0;
-    font-size: 12px;
   }
 </style>

@@ -1,7 +1,17 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte'
-  import Menu from './Menu.svelte'
   import { tick } from 'svelte'
+  import {
+    Icon,
+    Menu,
+    Ribbon as CraftRibbon,
+    RibbonButton as CraftRibbonButton,
+    RibbonGallery as CraftRibbonGallery,
+    RibbonGroup as CraftRibbonGroup,
+    RibbonTabs,
+    Text,
+    TextField,
+    Tooltip,
+  } from '../../lib/craft'
   import type { MenuItem, RibbonButton, RibbonGroup, RibbonTab } from '../../lib/shell'
 
   // Desktop-style ribbon: File (opens the backstage) + view-dependent tabs (contextual tabs in
@@ -31,11 +41,12 @@
 
   const tab = $derived(tabs.find((t) => t.id === active) ?? tabs[0] ?? null)
   const showBody = $derived(!collapsed || floating)
+  const tabDescriptors = $derived(tabs.map((t) => ({ id: t.id, label: t.label, contextual: t.contextual })))
 
   // Group widths measured while expanded, per tab and group; the compacted groups.
   const COMPACT_WIDTH = 74
   const RESERVED = 44
-  let body = $state<HTMLDivElement | null>(null)
+  let bodyEl = $state<HTMLDivElement | null>(null)
   let bodyWidth = $state(0)
   let natural = $state<Record<string, number>>({})
   const key = (g: RibbonGroup) => `${tab?.id}:${g.id}:${g.controls.length}`
@@ -58,10 +69,10 @@
     void compact
     void showBody
     void tick().then(() => {
-      if (!body || !tab) return
+      if (!bodyEl || !tab) return
       const next = { ...natural }
       let changed = false
-      for (const el of body.querySelectorAll<HTMLElement>('.group[data-group]')) {
+      for (const el of bodyEl.querySelectorAll<HTMLElement>('.dc-ribbon-group[data-group]')) {
         if (el.dataset.compact === 'true') continue
         const g = tab.groups.find((x) => x.id === el.dataset.group)
         if (!g) continue
@@ -103,8 +114,14 @@
     return 'more' as const
   }
 
-  function openGroupMenu(g: RibbonGroup, event: MouseEvent) {
-    const r = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  function fieldSizeToken(width?: number): string {
+    if (width !== undefined && width <= 130) return 'var(--dc-size-length-short)'
+    if (width !== undefined && width >= 165) return 'var(--dc-size-length-field-md)'
+    return 'var(--dc-size-length-field-sm)'
+  }
+
+  function openGroupMenu(g: RibbonGroup, anchor: HTMLElement) {
+    const r = anchor.getBoundingClientRect()
     menu = { items: groupMenu(g), x: r.left, y: r.bottom + 2, label: g.label }
   }
 
@@ -119,11 +136,10 @@
     menu = { items: b.menu, x: r.left, y: r.bottom + 2, label: b.label }
   }
 
-  function press(b: RibbonButton, event: MouseEvent) {
+  function press(b: RibbonButton, anchor: HTMLElement) {
     if (!b.enabled) return
-    const anchor = event.currentTarget as HTMLElement
     if (b.menu && !b.split) {
-      openMenu(b, anchor.closest('.btn-wrap') ?? anchor)
+      openMenu(b, anchor)
       return
     }
     b.onclick?.()
@@ -145,137 +161,141 @@
   $effect(() => {
     if (!collapsed) floating = false
   })
+
+  const FALLBACK_SWATCHES = [
+    'var(--dc-report-swatch-fallback)',
+    'var(--dc-report-border)',
+    'var(--dc-report-border-input)',
+    'var(--dc-report-text-muted)',
+    'var(--dc-report-border-dark)',
+    'var(--dc-report-text)',
+  ]
 </script>
 
 <svelte:window onmousedown={closeFloating} />
 
 {#snippet ribbonButton(b: RibbonButton)}
   {@const menuEnabled = !!b.menu && b.menu.some((m) => m.enabled !== false && !m.header && !m.separator)}
-  {#if b.split && b.menu && b.size === 'large'}
-    <!-- Large split button, as in Desktop: the icon runs the command, the label opens the menu. -->
-    <span class="btn-wrap large split">
-      <button class="btn split-top" disabled={!b.enabled} title={b.title ?? b.label} onclick={(e) => press(b, e)} aria-label={b.label}>
-        <Icon name={b.icon} size={32} />
-      </button>
-      <button
-        class="btn split-bottom"
-        disabled={!menuEnabled}
-        title={`${b.label} options`}
-        aria-haspopup="menu"
-        onclick={(e) => openMenu(b, (e.currentTarget as HTMLElement).closest('.btn-wrap') as HTMLElement)}
-      >
-        <span class="label">{b.label}<span class="caret"><Icon name="chevronDown" size={10} /></span></span>
-      </button>
-    </span>
-  {:else}
-    <span class="btn-wrap {b.size}" class:split={b.split && b.menu}>
-      <button
-        class="btn {b.size}"
-        class:pressed={b.pressed}
-        disabled={!b.enabled}
-        title={b.title ?? b.label}
-        aria-pressed={b.pressed === undefined ? undefined : b.pressed}
-        aria-haspopup={b.menu && !b.split ? 'menu' : undefined}
-        onclick={(e) => press(b, e)}
-      >
-        <Icon name={b.icon} size={b.size === 'large' ? 32 : 16} />
-        <span class="label">
-          {b.label}{#if b.menu && !b.split}<span class="caret"><Icon name="chevronDown" size={10} /></span>{/if}
-        </span>
-      </button>
-      {#if b.split && b.menu}
-        <button
-          class="arrow {b.size}"
-          disabled={!menuEnabled}
-          title={`${b.label} options`}
-          aria-haspopup="menu"
-          aria-label={`${b.label} options`}
-          onclick={(e) => openMenu(b, (e.currentTarget as HTMLElement).closest('.btn-wrap') as HTMLElement)}
-        >
-          <Icon name="chevronDown" size={10} />
-        </button>
-      {/if}
-    </span>
-  {/if}
+  <Tooltip text={b.title ?? b.label} placement="bottom">
+    <CraftRibbonButton
+      label={b.label}
+      icon={b.icon}
+      layout={b.size}
+      pressed={b.pressed}
+      disabled={!b.enabled}
+      menuDisabled={!menuEnabled}
+      hasMenu={!!b.menu}
+      split={!!b.split}
+      menuOpen={menu?.label === b.label}
+      onclick={(e) => press(b, e.currentTarget as HTMLElement)}
+      onmenu={(anchor) => openMenu(b, anchor)}
+    />
+  </Tooltip>
 {/snippet}
 
-<div class="ribbon" class:collapsed bind:this={root}>
-  <div class="tabs" role="tablist" aria-label="Ribbon" tabindex="-1" onkeydown={tabKeydown}>
-    <button class="tab file" onclick={onfile} title="File: open, recent files, options and about (backstage)">File</button>
-    {#each tabs as t (t.id)}
-      <button
-        role="tab"
-        class="tab"
-        class:active={showBody && t.id === tab?.id}
-        class:selected={t.id === tab?.id}
-        class:contextual={t.contextual}
-        aria-selected={t.id === tab?.id}
-        onclick={() => selectTab(t.id)}
-        ondblclick={ontogglecollapse}
-      >
-        {t.label}
-      </button>
-    {/each}
-  </div>
+<div class="ribbon-root" bind:this={root}>
+  <CraftRibbon {collapsed} {floating}>
+    {#snippet tabs()}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="ribbon-tabs-wrap" onkeydown={tabKeydown}>
+        <RibbonTabs
+          tabs={tabDescriptors}
+          active={tab?.id ?? ''}
+          {collapsed}
+          fileTitle="File: open, recent files, options and about (backstage)"
+          collapseTitle={collapsed ? 'Pin the ribbon (Ctrl+F1)' : 'Collapse the ribbon (Ctrl+F1)'}
+          {onfile}
+          onselect={selectTab}
+          {ontogglecollapse}
+        />
+      </div>
+    {/snippet}
 
-  {#if showBody && tab}
-    <div class="body" class:floating role="tabpanel" aria-label={tab.label} bind:this={body} bind:clientWidth={bodyWidth}>
-      {#each tab.groups as g (g.id)}
-        {#if compact.has(g.id)}
-          <div class="group" role="group" aria-label={g.label} data-group={g.id} data-compact="true">
-            <div class="controls">
-              <span class="btn-wrap large">
-                <button class="btn large" onclick={(e) => openGroupMenu(g, e)} title={`${g.label} (more commands)`} aria-haspopup="menu">
-                  <Icon name={firstIcon(g)} size={32} />
-                  <span class="label">{g.label}<span class="caret"><Icon name="chevronDown" size={10} /></span></span>
-                </button>
-              </span>
-            </div>
-            <div class="group-label">{g.label}</div>
-          </div>
-        {:else}
-        <div class="group" role="group" aria-label={g.label} data-group={g.id}>
-          <div class="controls">
-            {#each g.controls as c (c.id)}
-              {#if c.kind === 'button'}
-                {@render ribbonButton(c)}
-              {:else if c.kind === 'stack'}
-                <div class="stack">
-                  {#each c.items as b (b.id)}
-                    {@render ribbonButton(b)}
+    {#snippet body()}
+      {#if tab}
+        <div
+          class="ribbon-body-inner"
+          role="tabpanel"
+          aria-label={tab.label}
+          bind:this={bodyEl}
+          bind:clientWidth={bodyWidth}
+        >
+          {#each tab.groups as g (g.id)}
+            {#if compact.has(g.id)}
+              <CraftRibbonGroup label={g.label} groupId={g.id} compact>
+                <Tooltip text={`${g.label} (more commands)`} placement="bottom">
+                  <CraftRibbonButton
+                    label={g.label}
+                    icon={firstIcon(g)}
+                    layout="large"
+                    hasMenu
+                    menuOpen={menu?.label === g.label}
+                    onmenu={(anchor) => openGroupMenu(g, anchor)}
+                  />
+                </Tooltip>
+              </CraftRibbonGroup>
+            {:else}
+              <CraftRibbonGroup label={g.label} groupId={g.id}>
+                <div class="controls" class:fields={g.controls.some((c) => c.kind === 'field')}>
+                  {#each g.controls as c (c.id)}
+                    {#if c.kind === 'button'}
+                      {@render ribbonButton(c)}
+                    {:else if c.kind === 'stack'}
+                      <div class="stack">
+                        {#each c.items as b (b.id)}
+                          {@render ribbonButton(b)}
+                        {/each}
+                      </div>
+                    {:else if c.kind === 'field'}
+                      <Tooltip text={c.title ?? `${c.label}: ${c.value} (read-only)`} placement="bottom">
+                        <div class="field">
+                          {#if c.icon}<Icon name={c.icon} size="md" />{/if}
+                          <span class="field-label"><Text role="label" shade="muted">{c.label}</Text></span>
+                          <div class="field-input" style:width={fieldSizeToken(c.width)}>
+                            <TextField value={c.value} readonly size="sm" ariaLabel={c.label} />
+                          </div>
+                        </div>
+                      </Tooltip>
+                    {:else if c.kind === 'themes'}
+                      {@const colors = c.theme?.dataColors ?? []}
+                      <CraftRibbonGallery ariaLabel="Themes">
+                        <Tooltip
+                          text={c.theme
+                            ? `Current theme: ${c.theme.name ?? c.theme.customTheme ?? c.theme.baseTheme ?? 'default'} (read-only)`
+                            : 'No report'}
+                          placement="bottom"
+                        >
+                          <div class="themes">
+                            <div
+                              class="theme-tile selected"
+                              style:background={c.theme?.background ?? 'var(--dc-report-page-bg)'}
+                              style:color={c.theme?.foreground ?? 'var(--dc-report-text)'}
+                            >
+                              <span class="aa">Aa</span>
+                              <span class="bars">
+                                {#each (colors.length > 0 ? colors : FALLBACK_SWATCHES).slice(0, 6) as color, i (i)}
+                                  <span style:background={color} style:height={`${40 + ((i * 37) % 55)}%`}></span>
+                                {/each}
+                              </span>
+                            </div>
+                            <span class="theme-name">
+                              <Text role="caption" shade="muted" truncate>
+                                {c.theme?.customTheme ?? c.theme?.name ?? c.theme?.baseTheme ?? 'Default'}{c.theme?.customTheme ? ' (custom)' : ''}
+                              </Text>
+                            </span>
+                          </div>
+                        </Tooltip>
+                      </CraftRibbonGallery>
+                    {/if}
                   {/each}
                 </div>
-              {:else if c.kind === 'field'}
-                <label class="field" title={c.title ?? `${c.label}: ${c.value} (read-only)`}>
-                  {#if c.icon}<Icon name={c.icon} size={16} />{/if}
-                  <span class="field-label">{c.label}</span>
-                  <input value={c.value} readonly style:width={`${c.width ?? 150}px`} aria-label={c.label} />
-                </label>
-              {:else if c.kind === 'themes'}
-                {@const colors = c.theme?.dataColors ?? []}
-                <div class="themes" title={c.theme ? `Current theme: ${c.theme.name ?? c.theme.customTheme ?? c.theme.baseTheme ?? 'default'} (read-only)` : 'No report'}>
-                  <div class="theme-tile selected" style:background={c.theme?.background ?? '#ffffff'} style:color={c.theme?.foreground ?? '#252423'}>
-                    <span class="aa">Aa</span>
-                    <span class="bars">
-                      {#each (colors.length > 0 ? colors : ['#c8c8c8', '#b0b0b0', '#989898', '#808080', '#686868', '#505050']).slice(0, 6) as color, i (i)}
-                        <span style:background={color} style:height={`${40 + ((i * 37) % 55)}%`}></span>
-                      {/each}
-                    </span>
-                  </div>
-                  <span class="theme-name">{c.theme?.customTheme ?? c.theme?.name ?? c.theme?.baseTheme ?? 'Default'}{c.theme?.customTheme ? ' (custom)' : ''}</span>
-                </div>
-              {/if}
-            {/each}
-          </div>
-          <div class="group-label">{g.label}</div>
+              </CraftRibbonGroup>
+            {/if}
+          {/each}
         </div>
-        {/if}
-      {/each}
-      <button class="collapse" onclick={ontogglecollapse} title={collapsed ? 'Pin the ribbon (Ctrl+F1)' : 'Collapse the ribbon (Ctrl+F1)'} aria-label={collapsed ? 'Pin the ribbon' : 'Collapse the ribbon'}>
-        <Icon name={collapsed ? 'chevronDown' : 'chevronUp'} size={14} />
-      </button>
-    </div>
-  {/if}
+      {/if}
+    {/snippet}
+  </CraftRibbon>
 </div>
 
 {#if menu}
@@ -283,329 +303,99 @@
 {/if}
 
 <style>
-  .ribbon {
+  .ribbon-root {
     position: relative;
-    z-index: 40;
+    z-index: var(--dc-layer-overlay);
     flex: none;
-    background: var(--color-chrome);
   }
 
-  .tabs {
+  .ribbon-body-inner {
     display: flex;
     align-items: stretch;
-    gap: 2px;
-    height: var(--ribbon-tabs-height);
-    padding: 0 8px;
-    background: var(--color-chrome);
-  }
-
-  .tab {
-    position: relative;
-    padding: 0 12px;
-    border: none;
-    background: transparent;
-    color: var(--color-text);
-    font-size: 14px;
-    cursor: pointer;
-  }
-
-  .tab:hover {
-    background: var(--color-hover);
-  }
-
-  .tab.active::after,
-  .collapsed .tab.selected.active::after {
-    content: '';
-    position: absolute;
-    right: 12px;
-    bottom: 3px;
-    left: 12px;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--color-brand);
-  }
-
-  .tab.selected {
-    font-weight: 600;
-  }
-
-  .tab.contextual {
-    color: var(--color-brand);
-  }
-
-  .tab.file {
-    padding: 0 14px;
-  }
-
-  .body {
-    position: relative;
-    display: flex;
-    align-items: stretch;
-    height: var(--ribbon-body-height);
-    padding: 4px 32px 0 6px;
-    overflow: hidden;
-    border-top: 1px solid var(--color-border);
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-ribbon);
-  }
-
-  .body.floating {
-    position: absolute;
-    top: var(--ribbon-tabs-height);
-    right: 0;
-    left: 0;
-    box-shadow: 0 6px 12px rgb(0 0 0 / 0.14);
-  }
-
-  .group {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    padding: 0 6px;
-    border-right: 1px solid var(--color-border);
+    width: 100%;
+    height: 100%;
+    min-width: 0;
   }
 
   .controls {
     display: flex;
-    flex: 1;
-    align-items: flex-start;
-    gap: 2px;
-    min-height: 0;
+    align-items: center;
+    gap: var(--dc-space-gap-tight);
+    height: 100%;
   }
 
-  .group-label {
-    padding: 2px 0 4px;
-    color: var(--color-text-muted);
-    font-size: 11px;
-    text-align: center;
-    white-space: nowrap;
+  .controls.fields {
+    flex-direction: column;
+    flex-wrap: wrap;
+    max-height: calc(var(--dc-layout-ribbon-body) - var(--dc-size-bar-column));
+    align-content: flex-start;
   }
 
   .stack {
     display: flex;
     flex-direction: column;
-    gap: 1px;
-  }
-
-  .btn-wrap {
-    display: inline-flex;
-    border: 1px solid transparent;
-    border-radius: 4px;
-  }
-
-  .btn-wrap.large {
-    flex-direction: column;
-  }
-
-  .btn-wrap.split:hover:has(button:not(:disabled)) {
-    border-color: var(--color-border);
-  }
-
-  .btn {
-    display: flex;
-    align-items: center;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--color-text);
-    cursor: pointer;
-  }
-
-  .btn.large {
-    flex-direction: column;
-    justify-content: flex-start;
-    gap: 2px;
-    min-width: 46px;
-    max-width: 84px;
-    height: 66px;
-    padding: 3px 4px 0;
-    font-size: 12px;
-    line-height: 1.2;
-  }
-
-  .btn.small {
-    gap: 6px;
-    height: 22px;
-    padding: 0 6px 0 4px;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-
-  .btn:hover:not(:disabled),
-  .arrow:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .btn:active:not(:disabled),
-  .arrow:active:not(:disabled) {
-    background: var(--color-pressed);
-  }
-
-  .btn.pressed {
-    background: var(--color-selected);
-    box-shadow: inset 0 -2px 0 var(--color-brand);
-  }
-
-  .btn:disabled,
-  .arrow:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
-  }
-
-  .btn.large .label {
-    display: -webkit-box;
-    overflow: hidden;
-    text-align: center;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-
-  .caret {
-    display: inline-flex;
-    margin-left: 2px;
-    vertical-align: middle;
-  }
-
-  .arrow {
-    display: grid;
-    place-items: center;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--color-text);
-    cursor: pointer;
-  }
-
-  .split-top {
-    justify-content: center;
-    min-width: 54px;
-    height: 36px;
-    padding-top: 3px;
-    border-radius: 4px 4px 0 0;
-  }
-
-  .split-bottom {
-    justify-content: center;
-    max-width: 84px;
-    height: 30px;
-    padding: 0 4px;
-    border-radius: 0 0 4px 4px;
-    font-size: 12px;
-    line-height: 1.2;
-  }
-
-  .split-bottom .label {
-    display: -webkit-box;
-    overflow: hidden;
-    text-align: center;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-  }
-
-  .arrow.small {
-    width: 16px;
+    gap: var(--dc-stroke-thin);
   }
 
   .field {
     display: flex;
     align-items: center;
-    gap: 6px;
-    height: 24px;
-    margin: 2px 4px;
-    color: var(--color-text-muted);
-    font-size: 12px;
-  }
-
-  .controls:has(.field) {
-    flex-direction: column;
-    flex-wrap: wrap;
-    max-height: 70px;
-    align-content: flex-start;
+    gap: var(--dc-space-gap-stack);
+    height: var(--dc-size-control-md);
+    margin: var(--dc-space-gap-tight) var(--dc-space-gap-inline);
+    color: var(--dc-text-muted);
   }
 
   .field-label {
-    min-width: 72px;
+    min-width: var(--dc-size-length-number-md);
     white-space: nowrap;
-  }
-
-  .field input {
-    height: 22px;
-    padding: 0 6px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 3px;
-    background: var(--color-chrome);
-    color: var(--color-text);
-    font-size: 12px;
   }
 
   .themes {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
-    padding: 2px 6px 0;
+    gap: var(--dc-space-gap-tight);
   }
 
   .theme-tile {
+    --dc-const-theme-tile-w: 74px; /* const: largura da amostra do tema do relatório */
+    --dc-const-theme-tile-h: 44px; /* const: altura da amostra do tema do relatório */
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    width: 74px;
-    height: 46px;
-    padding: 2px 5px 3px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 3px;
+    width: var(--dc-const-theme-tile-w);
+    height: var(--dc-const-theme-tile-h);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-chip);
+    border: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-control);
   }
 
   .theme-tile.selected {
-    outline: 2px solid var(--color-brand);
-    outline-offset: 1px;
+    outline: var(--dc-stroke-focus) solid var(--dc-accent-border);
+    outline-offset: var(--dc-stroke-thin);
   }
 
   .aa {
-    font-size: 11px;
-    line-height: 1;
+    font-family: var(--dc-type-caption-family);
+    font-size: var(--dc-type-caption-size);
+    line-height: var(--dc-type-caption-line);
   }
 
   .bars {
     display: flex;
     align-items: flex-end;
-    gap: 2px;
-    height: 24px;
+    gap: var(--dc-space-gap-tight);
+    height: var(--dc-size-icon-lg);
   }
 
   .bars span {
     flex: 1;
-    border-radius: 1px 1px 0 0;
+    border-radius: var(--dc-radius-sm) var(--dc-radius-sm) 0 0;
   }
 
   .theme-name {
-    max-width: 100px;
+    max-width: var(--dc-size-length-short);
     overflow: hidden;
-    color: var(--color-text-muted);
-    font-size: 11px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .collapse {
-    position: absolute;
-    right: 6px;
-    bottom: 4px;
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border: none;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .collapse:hover {
-    background: var(--color-hover);
   }
 </style>

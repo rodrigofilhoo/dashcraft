@@ -12,7 +12,20 @@
 
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Icon from '../Icon.svelte'
+  import {
+    Button,
+    EmptyState,
+    Icon,
+    IconButton,
+    Link,
+    Menu,
+    Notice,
+    Spinner,
+    Text,
+    TextField,
+    Tooltip,
+    type MenuEntry,
+  } from '../../lib/craft'
   import ColumnStatsPanel from './ColumnStatsPanel.svelte'
   import DataGrid, { type GridInfo } from './DataGrid.svelte'
   import PeopleDialog from './PeopleDialog.svelte'
@@ -160,10 +173,26 @@
     ondatachanged()
   }
 
-  function closeMenu(event: MouseEvent | KeyboardEvent) {
-    if (!menu) return
-    if (event instanceof KeyboardEvent ? event.key === 'Escape' : !(event.target as Element | null)?.closest('.column-menu')) menu = null
-  }
+  const menuItems = $derived.by<MenuEntry[]>(() => {
+    if (!menu || !table) return []
+    const c = menu.column
+    const entries: MenuEntry[] = [
+      { label: c.name, header: true },
+      { label: 'Sort ascending', icon: 'sortAsc', onclick: () => menuAction(() => (sort = { column: c.name, ascending: true })) },
+      { label: 'Sort descending', icon: 'sortDesc', onclick: () => menuAction(() => (sort = { column: c.name, ascending: false })) },
+      { label: 'Clear sort', icon: 'close', enabled: sort?.column === c.name, onclick: () => menuAction(() => (sort = null)) },
+      { label: '', separator: true },
+      { label: 'Column statistics', icon: 'stats', onclick: () => menuAction(() => selectColumn(c)) },
+      { label: 'Filter on this column…', icon: 'filter', onclick: () => menuAction(() => insertColumn(c.name)) },
+    ]
+    if (c.dataType === 'string' && c.kind !== 'derived') {
+      entries.push({ label: 'Parse people field…', icon: 'people', onclick: () => menuAction(() => (peopleColumn = c.name)) })
+    }
+    if (c.kind === 'derived') {
+      entries.push({ label: 'Remove derived column', icon: 'close', onclick: () => menuAction(() => void removeDerived(c.name)) })
+    }
+    return entries
+  })
 
   const KIND: Record<string, string> = {
     data: 'Data',
@@ -173,60 +202,73 @@
   }
 </script>
 
-<svelte:window onmousedown={closeMenu} onkeydown={closeMenu} />
-
 <div class="table-view">
   {#if !table}
-    <p class="empty-hint">{tables.length === 0 ? 'No tables to show.' : 'Select a table in the Data pane.'}</p>
+    <EmptyState icon="table" title={tables.length === 0 ? 'No tables to show.' : 'Select a table in the Data pane.'} />
   {:else}
     {#if table.kind === 'remote'}
-      <p class="banner warn"><Icon name="remote" size={14} /> <span>Remote table: its data lives in the Power BI service and is not available offline.</span></p>
+      <div class="banner-wrap">
+        <Notice tone="warn" icon="remote">
+          Remote table: its data lives in the Power BI service and is not available offline.
+        </Notice>
+      </div>
     {:else if lastStatus && lastStatus.state !== 'ok'}
-      <div class="banner" class:error={lastStatus.state === 'error'} class:warn={lastStatus.state === 'skipped'} role="status">
-        <Icon name={lastStatus.state === 'error' ? 'error' : 'warning'} size={14} />
-        <span class="banner-text">
-          <strong>{lastStatus.state === 'error' ? 'Refresh failed' : 'Not refreshed'}:</strong>
-          {statusMessage(lastStatus)}
-          {#if statusHint(lastStatus)}<span class="hint">{statusHint(lastStatus)}</span>{/if}
-          {#if status?.loaded}<span class="hint">Showing the data loaded earlier.</span>{/if}
-        </span>
-        {#if csvFallback(lastStatus) && table}
-          {@const name = table.name}
-          <button class="tool" onclick={() => onloadcsv(name, statusMessage(lastStatus))} disabled={refreshing}><Icon name="csv" size={14} /> Load CSV manually…</button>
-        {/if}
+      <div class="banner-wrap" role="status">
+        <Notice tone={lastStatus.state === 'error' ? 'bad' : 'warn'}>
+          <span class="banner-text">
+            <strong>{lastStatus.state === 'error' ? 'Refresh failed' : 'Not refreshed'}:</strong>
+            {statusMessage(lastStatus)}
+            {#if statusHint(lastStatus)}<span class="hint"><Text role="label" shade="muted">{statusHint(lastStatus)}</Text></span>{/if}
+            {#if status?.loaded}<span class="hint"><Text role="label" shade="muted">Showing the data loaded earlier.</Text></span>{/if}
+          </span>
+          {#snippet actions()}
+            {#if csvFallback(lastStatus) && table}
+              {@const name = table.name}
+              <Button variant="secondary" size="sm" icon="csv" onclick={() => onloadcsv(name, statusMessage(lastStatus))} disabled={refreshing}>
+                Load CSV manually…
+              </Button>
+            {/if}
+          {/snippet}
+        </Notice>
       </div>
     {:else if status && !status.loaded}
-      <p class="banner">
-        <Icon name="info" size={14} />
-        <span>No data loaded yet. Use <strong>Refresh</strong> to run the table's queries{status.canLoadCsv ? ', or load a CSV' : ''}.</span>
-      </p>
+      <div class="banner-wrap">
+        <Notice tone="info">
+          No data loaded yet. Use <strong>Refresh</strong> to run the table's queries{status.canLoadCsv ? ', or load a CSV' : ''}.
+        </Notice>
+      </div>
     {/if}
 
     {#if mode === 'grid'}
       <div class="filter-bar" title="DashCraft: filter the rows with a SQL WHERE expression">
-        <Icon name="filter" size={14} />
-        <input
-          class="filter mono"
-          class:invalid={info.error != null && appliedFilter !== ''}
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder={'SQL filter, e.g. "Region" = \'West\''}
-          bind:value={filterInput}
-          onkeydown={filterKey}
-          aria-label="SQL filter (WHERE expression)"
-          aria-describedby="filter-help"
-        />
-        <button class="tool" onclick={applyFilter} disabled={filterInput.trim() === appliedFilter} title="Apply the filter (Enter)">Apply</button>
+        <Icon name="filter" size="sm" />
+        <div class="filter-input">
+          <TextField
+            mono
+            spellcheck={false}
+            size="sm"
+            invalid={info.error != null && appliedFilter !== ''}
+            placeholder={'SQL filter, e.g. "Region" = \'West\''}
+            bind:value={filterInput}
+            onkeydown={filterKey}
+            ariaLabel="SQL filter (WHERE expression)"
+            ariaDescribedby="filter-help"
+          />
+        </div>
+        <Tooltip text="Apply the filter (Enter)">
+          <Button variant="secondary" size="sm" onclick={applyFilter} disabled={filterInput.trim() === appliedFilter}>Apply</Button>
+        </Tooltip>
         {#if appliedFilter || filterInput}
-          <button class="icon-btn" onclick={clearFilter} title="Clear the filter (Esc)" aria-label="Clear the filter"><Icon name="close" size={12} /></button>
+          <Tooltip text="Clear the filter (Esc)">
+            <IconButton icon="close" label="Clear the filter" size="sm" iconSize="sm" onclick={clearFilter} />
+          </Tooltip>
         {/if}
-        <button class="icon-btn" class:active={helpOpen} onclick={() => (helpOpen = !helpOpen)} title="Filter syntax" aria-label="Filter syntax" aria-expanded={helpOpen}>
-          <Icon name="info" size={14} />
-        </button>
-        <span class="count muted" aria-live="polite">
-          {#if info.loading}<span class="spinner" aria-hidden="true"></span>{/if}
-          {info.totalRows.toLocaleString()} {appliedFilter ? 'matching rows' : 'rows'}
+        <Tooltip text="Filter syntax">
+          <IconButton icon="info" label="Filter syntax" size="sm" iconSize="sm" pressed={helpOpen} onclick={() => (helpOpen = !helpOpen)} />
+        </Tooltip>
+        <span class="count" aria-live="polite">
+          {#if info.loading}<Spinner size="sm" label="Loading" />{/if}
+          <Text role="label" shade="muted">{info.totalRows.toLocaleString()} {appliedFilter ? 'matching rows' : 'rows'}</Text>
         </span>
       </div>
       <p id="filter-help" class="help" class:open={helpOpen}>
@@ -236,12 +278,16 @@
           <code>"Amount" &gt; 100</code> · <code>"Product Name" LIKE 'A%'</code> · <code>"Owner" IS NULL</code> ·
           <code>lower("Status") = 'done' AND "Year" IN (2025, 2026)</code>. Insert a column:
           {#each info.columns as c (c.name)}
-            <button class="col-chip" onclick={() => insertColumn(c.name)}>{c.name}</button>
+            <span class="col-chip">
+              <Button variant="secondary" size="sm" onclick={() => insertColumn(c.name)}>{c.name}</Button>
+            </span>
           {/each}
         {/if}
       </p>
       {#if info.error}
-        <p class="filter-error" role="alert"><Icon name="error" size={14} /> {info.error}</p>
+        <div class="banner-wrap" role="alert">
+          <Notice tone="bad">{info.error}</Notice>
+        </div>
       {/if}
       <div class="grid-area">
         <div class="grid-wrap">
@@ -286,9 +332,9 @@
             {#each table.columns as c (c.id)}
               <tr class:selected={selected === c.id} class:hidden-row={c.hidden}>
                 <td>
-                  <button class="link" onclick={() => onselect(c.id)} title={nameTooltip(c.name, c.sourceColumn, c.description)}>
-                    {c.name}
-                  </button>
+                  <Tooltip text={nameTooltip(c.name, c.sourceColumn, c.description)}>
+                    <Link size="sm" onclick={() => onselect(c.id)}>{c.name}</Link>
+                  </Tooltip>
                 </td>
                 <td class="mono">{c.dataType}</td>
                 <td>{KIND[c.kind] ?? c.kind}</td>
@@ -303,7 +349,7 @@
                 <td><strong>{name}</strong></td>
                 <td class="mono">string</td>
                 <td>Derived (session only)</td>
-                <td colspan="4" class="muted">Parse people field</td>
+                <td colspan="4"><Text role="label" shade="muted">Parse people field</Text></td>
               </tr>
             {/each}
           </tbody>
@@ -314,22 +360,7 @@
 </div>
 
 {#if menu && table}
-  {@const c = menu.column}
-  <div class="column-menu" role="menu" style:left={`${Math.min(menu.x, window.innerWidth - 230)}px`} style:top={`${Math.min(menu.y, window.innerHeight - 260)}px`}>
-    <div class="menu-title" title={c.name}>{c.name}</div>
-    <button role="menuitem" onclick={() => menuAction(() => (sort = { column: c.name, ascending: true }))}><Icon name="sortAsc" size={14} /> Sort ascending</button>
-    <button role="menuitem" onclick={() => menuAction(() => (sort = { column: c.name, ascending: false }))}><Icon name="sortDesc" size={14} /> Sort descending</button>
-    <button role="menuitem" disabled={sort?.column !== c.name} onclick={() => menuAction(() => (sort = null))}><Icon name="close" size={14} /> Clear sort</button>
-    <hr />
-    <button role="menuitem" onclick={() => menuAction(() => selectColumn(c))}><Icon name="stats" size={14} /> Column statistics</button>
-    <button role="menuitem" onclick={() => menuAction(() => insertColumn(c.name))}><Icon name="filter" size={14} /> Filter on this column…</button>
-    {#if c.dataType === 'string' && c.kind !== 'derived'}
-      <button role="menuitem" onclick={() => menuAction(() => (peopleColumn = c.name))}><Icon name="people" size={14} /> Parse people field…</button>
-    {/if}
-    {#if c.kind === 'derived'}
-      <button role="menuitem" onclick={() => menuAction(() => void removeDerived(c.name))}><Icon name="close" size={14} /> Remove derived column</button>
-    {/if}
-  </div>
+  <Menu items={menuItems} x={menu.x} y={menu.y} label={`Actions for ${menu.column.name}`} onclose={() => (menu = null)} />
 {/if}
 
 {#if peopleColumn && table}
@@ -347,146 +378,58 @@
 
 <style>
   .table-view {
+    --dc-const-count-min-w: 110px; /* const: largura mínima do indicador de contagem de linhas */
     display: flex;
     flex-direction: column;
     height: 100%;
-    background: var(--color-pane);
+    background: var(--dc-surface-panel);
   }
 
-  .tool {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 5px;
-    height: 26px;
-    padding: 0 9px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 2px;
-    background: var(--color-pane);
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  .tool:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .tool:disabled {
-    color: var(--color-text-subtle);
-    cursor: default;
-  }
-
-  .banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    padding: 6px 12px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-info-bg);
-    font-size: 12px;
-  }
-
-  .banner.error {
-    background: var(--color-danger-bg);
-  }
-
-  .banner.warn {
-    background: var(--color-warning-bg);
+  .banner-wrap {
+    padding: var(--dc-space-pad-chip) var(--dc-space-gap-section);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .banner-text {
-    flex: 1;
-    min-width: 0;
+    display: block;
     overflow-wrap: anywhere;
   }
 
   .hint {
     display: block;
-    color: var(--color-text-muted);
   }
 
   .filter-bar {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-bottom: 1px solid var(--color-border);
-    color: var(--color-text-muted);
+    gap: var(--dc-space-gap-stack);
+    padding: var(--dc-space-pad-control) var(--dc-space-gap-section);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+    color: var(--dc-text-muted);
   }
 
-  .filter {
+  .filter-input {
     flex: 1;
     min-width: 0;
-    height: 26px;
-    padding: 0 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 2px;
-    color: var(--color-text);
-    font-size: 12px;
-  }
-
-  .filter:focus {
-    border-color: var(--color-brand);
-    outline: none;
-  }
-
-  .filter.invalid {
-    border-color: var(--color-danger);
-  }
-
-  .icon-btn {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    border: none;
-    border-radius: 2px;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .icon-btn:hover,
-  .icon-btn.active {
-    background: var(--color-hover);
   }
 
   .count {
     flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-width: 110px;
+    gap: var(--dc-space-gap-stack);
+    min-width: var(--dc-const-count-min-w);
     justify-content: flex-end;
-    font-size: 12px;
-  }
-
-  .spinner {
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--color-border);
-    border-top-color: var(--color-brand);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
 
   .help {
     display: none;
     margin: 0;
-    padding: 6px 12px 8px 32px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-code-bg);
-    font-size: 12px;
-    line-height: 1.7;
+    padding: var(--dc-space-pad-control) var(--dc-space-gap-section) var(--dc-space-pad-regular) var(--dc-space-inset-page-margin);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-sunken);
+    font-size: var(--dc-type-body-size);
+    line-height: var(--dc-type-heading-line);
   }
 
   .help.open {
@@ -494,26 +437,8 @@
   }
 
   .col-chip {
-    margin: 0 2px;
-    padding: 0 6px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 9px;
-    background: var(--color-pane);
-    font-size: 11px;
-    cursor: pointer;
-  }
-
-  .filter-error {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin: 0;
-    padding: 4px 12px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-danger-bg);
-    color: var(--color-danger);
-    font-size: 12px;
-    overflow-wrap: anywhere;
+    display: inline-flex;
+    margin: 0 var(--dc-space-gap-tight);
   }
 
   .grid-area {
@@ -536,115 +461,46 @@
 
   .schema {
     border-collapse: collapse;
-    font-size: 12px;
+    font-size: var(--dc-type-body-size);
     white-space: nowrap;
   }
 
   .schema th,
   .schema td {
-    padding: 4px 10px;
-    border-right: 1px solid var(--color-border);
-    border-bottom: 1px solid var(--color-border);
+    padding: var(--dc-space-pad-chip) var(--dc-space-pad-segment);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
     text-align: left;
   }
 
   .schema th {
     position: sticky;
     top: 0;
-    background: var(--color-chrome);
-    font-weight: 600;
+    background: var(--dc-surface-chrome);
+    font-weight: var(--dc-type-body-strong-weight);
   }
 
   .schema tbody tr:hover {
-    background: var(--color-hover);
+    background: var(--dc-state-hover);
   }
 
   tr.selected {
-    background: var(--color-selected);
+    background: var(--dc-state-selected);
   }
 
   .hidden-row {
-    color: var(--color-text-subtle);
+    color: var(--dc-text-faint);
   }
 
   .derived-row {
-    background: var(--color-info-bg);
+    background: var(--dc-status-info-bg);
   }
 
   .mono {
-    font-family: var(--font-mono);
+    font-family: var(--dc-type-mono-family);
   }
 
   .differs {
-    color: var(--color-brand);
-  }
-
-  .link {
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .link:hover {
-    text-decoration: underline;
-  }
-
-  .column-menu {
-    position: fixed;
-    z-index: 170;
-    display: flex;
-    flex-direction: column;
-    min-width: 210px;
-    padding: 4px 0;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 3px;
-    background: var(--color-pane);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
-    font-size: 12px;
-  }
-
-  .menu-title {
-    padding: 4px 12px 6px;
-    overflow: hidden;
-    color: var(--color-text-muted);
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .column-menu button {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 12px;
-    border: none;
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .column-menu button:hover:not(:disabled) {
-    background: var(--color-hover);
-  }
-
-  .column-menu button:disabled {
-    color: var(--color-text-subtle);
-    cursor: default;
-  }
-
-  .column-menu hr {
-    width: 100%;
-    margin: 4px 0;
-    border: none;
-    border-top: 1px solid var(--color-border);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation-duration: 2.4s;
-    }
+    color: var(--dc-accent-strong);
   }
 </style>

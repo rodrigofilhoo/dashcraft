@@ -12,7 +12,7 @@
 
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Icon from '../Icon.svelte'
+  import { Badge, Icon, IconButton, SIZES, Tooltip, resolved } from '../../lib/craft'
   import * as backend from '../../lib/backend'
   import type { Cell, Sort } from '../../lib/backend'
   import { columnTooltip } from '../../lib/data'
@@ -44,8 +44,8 @@
     oninfo: (info: GridInfo) => void
   } = $props()
 
-  const ROW_HEIGHT = 24
-  const HEADER_HEIGHT = 30
+  const ROW_HEIGHT = $derived(SIZES[resolved.density].size.control.md)
+  const HEADER_HEIGHT = $derived(SIZES[resolved.density].size.control.md)
   const PAGE_SIZE = 200
   const MAX_CACHED_PAGES = 30
   const MAX_SCROLL_PX = 8_000_000
@@ -67,6 +67,7 @@
   let resizedAt = 0
   let lastTable = ''
   let lastQuery = ''
+  let prevRowHeight = untrack(() => ROW_HEIGHT)
 
   const query = $derived(JSON.stringify([table, sort?.column ?? null, sort?.ascending ?? null, filter]))
   const bodyHeight = $derived(Math.max(0, viewportHeight - HEADER_HEIGHT))
@@ -93,6 +94,24 @@
   function rowAt(row: number): Cell[] | undefined {
     return pages.get(Math.floor(row / PAGE_SIZE))?.[row % PAGE_SIZE]
   }
+
+  // Keep the visible row aligned when UI density changes ROW_HEIGHT / HEADER_HEIGHT.
+  $effect(() => {
+    const nextH = ROW_HEIGHT
+    if (nextH !== prevRowHeight) {
+      const prevH = prevRowHeight
+      prevRowHeight = nextH
+      untrack(() => {
+        if (scroller && scrollTop > 0 && prevH > 0) {
+          const ratio = nextH / prevH
+          const nextMax = Math.max(0, Math.min(total * nextH, MAX_SCROLL_PX) - Math.max(0, viewportHeight - nextH))
+          const nextScroll = Math.min(nextMax, Math.round(scrollTop * ratio))
+          scroller.scrollTop = nextScroll
+          scrollTop = nextScroll
+        }
+      })
+    }
+  })
 
   // Reset the cache when the query or the data changes; a new table/sort/filter also scrolls to
   // the top, a data change keeps the position.
@@ -217,7 +236,6 @@
         role="columnheader"
         aria-sort={sorted}
         tabindex="0"
-        title={columnTooltip(c)}
         onclick={() => performance.now() - resizedAt > 250 && onsort(c.name)}
         onkeydown={(e) => headerKey(e, c)}
         oncontextmenu={(e) => {
@@ -225,22 +243,35 @@
           oncolumnmenu(c, e.clientX, e.clientY)
         }}
       >
-        <span class="th-name">{c.name}</span>
-        {#if c.kind === 'calculated'}<span class="badge" title="Calculated column (DAX)">fx</span>{/if}
-        {#if c.kind === 'derived'}<span class="badge" title="Derived column (session only)">⇢</span>{/if}
-        {#if sorted !== 'none'}<Icon name={sorted === 'ascending' ? 'sortAsc' : 'sortDesc'} size={12} />{/if}
-        <button
-          class="menu-btn"
-          title="Column actions"
-          aria-label={`Actions for ${c.name}`}
-          onclick={(e) => {
-            e.stopPropagation()
-            const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-            oncolumnmenu(c, r.left, r.bottom)
-          }}
-        >
-          <Icon name="chevronDown" size={12} />
-        </button>
+        <Tooltip text={columnTooltip(c)}>
+          <span class="th-name">{c.name}</span>
+        </Tooltip>
+        {#if c.kind === 'calculated'}
+          <Tooltip text="Calculated column (DAX)">
+            <Badge size="sm">fx</Badge>
+          </Tooltip>
+        {/if}
+        {#if c.kind === 'derived'}
+          <Tooltip text="Derived column (session only)">
+            <Badge tone="info" size="sm">⇢</Badge>
+          </Tooltip>
+        {/if}
+        {#if sorted !== 'none'}<Icon name={sorted === 'ascending' ? 'sortAsc' : 'sortDesc'} size="sm" />{/if}
+        <span class="menu-btn">
+          <Tooltip text="Column actions">
+            <IconButton
+              icon="chevronDown"
+              label={`Actions for ${c.name}`}
+              size="sm"
+              iconSize="sm"
+              onclick={(e) => {
+                e.stopPropagation()
+                const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                oncolumnmenu(c, r.left, r.bottom)
+              }}
+            />
+          </Tooltip>
+        </span>
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <span class="resize" aria-hidden="true" title="Drag to resize" onpointerdown={(e) => startResize(e, c)}></span>
       </div>
@@ -264,10 +295,17 @@
               style:width={`${widthOf(c)}px`}
               role="gridcell"
               tabindex="-1"
-              title={cell && !cell.isBlank && cell.text.length > 24 ? cell.text : undefined}
               onclick={() => onselectcolumn(c)}
             >
-              {#if cell}{cell.isBlank ? '(Blank)' : cell.text}{/if}
+              {#if cell}
+                {#if !cell.isBlank && cell.text.length > 24}
+                  <Tooltip text={cell.text}>
+                    <span class="td-text">{cell.text}</span>
+                  </Tooltip>
+                {:else}
+                  <span class="td-text">{cell.isBlank ? '(Blank)' : cell.text}</span>
+                {/if}
+              {/if}
             </div>
           {/each}
         </div>
@@ -278,20 +316,23 @@
 
 <style>
   .scroller {
+    --dc-const-resize-w: 6px; /* const: largura da zona de redimensionamento de coluna */
+    --dc-const-resize-offset: -3px; /* const: deslocamento da zona de redimensionamento sobre a borda */
+    --dc-const-focus-inset: -1px; /* const: deslocamento interno do contorno de foco no cabeçalho */
     position: relative;
     height: 100%;
     overflow: auto;
-    font-size: 12px;
-    background: var(--color-pane);
+    font-size: var(--dc-type-body-size);
+    background: var(--dc-surface-panel);
   }
 
   .header {
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: var(--dc-layer-overlay);
     display: flex;
-    background: var(--color-chrome);
-    border-bottom: 1px solid var(--color-border-strong);
+    background: var(--dc-surface-chrome);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
   }
 
   .th,
@@ -300,10 +341,10 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 4px;
-    padding: 0 6px 0 8px;
-    border-right: 1px solid var(--color-border);
-    font-weight: 600;
+    gap: var(--dc-space-gap-inline);
+    padding: 0 var(--dc-space-pad-control) 0 var(--dc-space-pad-regular);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
+    font-weight: var(--dc-type-body-strong-weight);
     white-space: nowrap;
     user-select: none;
   }
@@ -313,25 +354,31 @@
   }
 
   .th:hover {
-    background: var(--color-hover);
+    background: var(--dc-state-hover);
   }
 
   .th:focus-visible {
-    outline: 1px solid var(--color-brand);
-    outline-offset: -1px;
+    outline: var(--dc-stroke-thin) solid var(--dc-line-focus);
+    outline-offset: var(--dc-const-focus-inset);
   }
 
   .th.num {
     justify-content: flex-end;
   }
 
+  .th :global(.dc-tooltip-trigger) {
+    min-width: 0;
+    overflow: hidden;
+  }
+
   .th-name {
+    display: block;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .th.num .th-name {
+  .th.num :global(.dc-tooltip-trigger) {
     order: 1;
   }
 
@@ -342,60 +389,36 @@
   }
 
   .th.hidden-col .th-name {
-    color: var(--color-text-subtle);
+    color: var(--dc-text-faint);
   }
 
   .th.derived {
-    background: var(--color-info-bg);
+    background: var(--dc-status-info-bg);
   }
 
   .th.selected-col {
-    background: var(--color-brand);
-    color: #fff;
+    background: var(--dc-accent-strong);
+    color: var(--dc-text-on-strong);
   }
 
   .th.selected-col .menu-btn {
-    background: var(--color-pane);
-  }
-
-  .badge {
-    flex: none;
-    padding: 0 3px;
-    border-radius: 2px;
-    background: var(--color-pane);
-    color: var(--color-brand);
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-style: italic;
-    font-weight: 400;
+    border-radius: var(--dc-radius-control);
+    background: var(--dc-surface-panel);
+    color: var(--dc-text-normal);
   }
 
   .menu-btn {
-    display: grid;
+    display: inline-flex;
     flex: none;
-    place-items: center;
-    width: 18px;
-    height: 18px;
     margin-left: auto;
-    padding: 0;
-    border: none;
-    border-radius: 2px;
-    background: transparent;
-    color: var(--color-text-muted);
-    box-shadow: inset 0 0 0 1px var(--color-border-strong);
-    cursor: pointer;
-  }
-
-  .menu-btn:hover {
-    background: var(--color-selected);
   }
 
   .resize {
     position: absolute;
     top: 0;
-    right: -3px;
-    z-index: 1;
-    width: 6px;
+    right: var(--dc-const-resize-offset);
+    z-index: var(--dc-layer-sticky);
+    width: var(--dc-const-resize-w);
     height: 100%;
     cursor: col-resize;
   }
@@ -403,20 +426,20 @@
   .rownum {
     position: sticky;
     left: 0;
-    z-index: 1;
+    z-index: var(--dc-layer-sticky);
     flex: none;
-    padding: 0 6px;
-    border-right: 1px solid var(--color-border-strong);
-    background: var(--color-chrome);
-    color: var(--color-text-subtle);
+    padding: 0 var(--dc-space-pad-control);
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    background: var(--dc-surface-chrome);
+    color: var(--dc-text-faint);
     font-variant-numeric: tabular-nums;
     text-align: right;
   }
 
   .corner {
-    z-index: 3;
+    z-index: var(--dc-layer-overlay);
     justify-content: flex-end;
-    color: var(--color-text-subtle);
+    color: var(--dc-text-faint);
   }
 
   .body {
@@ -435,15 +458,15 @@
   .row {
     display: flex;
     align-items: stretch;
-    border-bottom: 1px solid var(--color-border);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 
   .row.odd {
-    background: #fafafa;
+    background: var(--dc-state-stripe);
   }
 
   .row:hover {
-    background: var(--color-hover);
+    background: var(--dc-state-hover);
   }
 
   .row .rownum {
@@ -454,13 +477,22 @@
 
   .td {
     flex: none;
-    padding: 0 8px;
+    padding: 0 var(--dc-space-pad-regular);
     overflow: hidden;
-    border-right: 1px solid var(--color-border);
-    line-height: 23px;
+    border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
+    line-height: var(--dc-size-control-md);
     text-overflow: ellipsis;
     white-space: nowrap;
     cursor: default;
+  }
+
+  .td :global(.dc-tooltip-trigger),
+  .td-text {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .td.num {
@@ -469,16 +501,19 @@
   }
 
   .td.blank {
-    color: var(--color-text-subtle);
+    color: var(--dc-text-faint);
     font-style: italic;
-    background: rgb(0 0 0 / 0.025);
+    background: var(--dc-state-stripe);
   }
 
   .td.selected-col {
-    background: #ebebeb;
+    background: var(--dc-state-selected);
   }
 
   .td.pending {
-    background: linear-gradient(90deg, transparent 8px, var(--color-chrome) 8px, var(--color-chrome) 60%, transparent 60%) no-repeat center / 100% 8px;
+    background-image: linear-gradient(90deg, transparent var(--dc-space-pad-regular), var(--dc-surface-chrome) var(--dc-space-pad-regular), var(--dc-surface-chrome) 60%, transparent 60%);
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 100% var(--dc-space-pad-regular);
   }
 </style>

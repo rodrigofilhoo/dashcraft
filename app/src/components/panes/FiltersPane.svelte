@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import { Button, Checkbox, EmptyState, Icon, IconButton, SearchField, Stack, Text, Tooltip } from '../../lib/craft'
   import type { FilterDto, PageDto, ReportDto, VisualDto } from '../../lib/bindings'
   import type { SelectionOut } from '../../lib/ops'
   import { NOT_AVAILABLE } from '../../lib/shell'
@@ -67,126 +67,137 @@
 </script>
 
 <div class="filters-pane">
-  <label class="search">
-    <Icon name="search" size={14} />
-    <input type="search" placeholder="Search" bind:value={search} aria-label="Search filter cards" />
-  </label>
+  <Stack gap="stack">
+    <SearchField size="sm" placeholder="Search" bind:value={search} ariaLabel="Search filter cards" />
 
-  {#if !report}
-    <p class="empty-hint">No report.</p>
-  {/if}
+    {#if !report}
+      <EmptyState title="No report." />
+    {/if}
 
-  {#each sections as s (s.id)}
-    {@const shown = s.filters.filter((f) => visible(f) && matches(f))}
-    <section>
-      <h3>{s.label}</h3>
-      {#if s.id === 'page'}
-        {#each shownSelections as sel (`${sel.kind}:${sel.visual}`)}
-          <div class="card selection-card">
+    {#each sections as s (s.id)}
+      {@const shown = s.filters.filter((f) => visible(f) && matches(f))}
+      <section>
+        <div class="section-heading">
+          <Text as="h3" role="title">{s.label}</Text>
+        </div>
+        {#if s.id === 'page'}
+          {#each shownSelections as sel (`${sel.kind}:${sel.visual}`)}
+            <div class="card selection-card">
+              <div class="card-head">
+                <div class="card-title-wrap">
+                  <Tooltip text={`${sel.fields.join(', ')}\n${sel.summary}`} placement="left">
+                    <Button variant="subtle" onclick={() => onselectvisualname?.(sel.visual)}>
+                      <span class="card-title-inner">
+                        <Text role="body-strong" truncate>{sel.kind === 'slicer' ? 'Slicer' : 'Selection'}: {sel.label}</Text>
+                        <Text role="label" shade="muted" truncate>{sel.summary}</Text>
+                      </span>
+                    </Button>
+                  </Tooltip>
+                </div>
+                <span class="flags">
+                  <Tooltip text={sel.kind === 'slicer' ? 'Clear selections' : 'Clear the selection'}>
+                    <IconButton
+                      icon="close"
+                      label="Clear"
+                      size="sm"
+                      onclick={() => onclearselection?.(sel.visual)}
+                    />
+                  </Tooltip>
+                </span>
+              </div>
+            </div>
+          {/each}
+        {/if}
+        {#each shown as f (f.id)}
+          {@const expanded = open[f.id] ?? false}
+          <div class="card" class:selected={selected === f.id} class:hidden-card={f.hidden}>
             <div class="card-head">
-              <button class="card-title" onclick={() => onselectvisualname?.(sel.visual)} title={`${sel.fields.join(', ')}\n${sel.summary}`}>
-                <span class="name">{sel.kind === 'slicer' ? 'Slicer' : 'Selection'}: {sel.label}</span>
-                <span class="condition">{sel.summary}</span>
-              </button>
+              <div class="card-title-wrap">
+                <Tooltip text={`${f.field ?? f.name}\n${f.summary}`} placement="left">
+                  <Button variant="subtle" onclick={() => onselect(f.id)}>
+                    <span class="card-title-inner">
+                      <Text role="body-strong" shade={f.hidden ? 'muted' : 'normal'} truncate>{title(f)}</Text>
+                      <Text role="label" shade="muted" truncate>{friendly(f)}</Text>
+                    </span>
+                  </Button>
+                </Tooltip>
+              </div>
               <span class="flags">
-                <button class="chev" onclick={() => onclearselection?.(sel.visual)} title={sel.kind === 'slicer' ? 'Clear selections' : 'Clear the selection'} aria-label="Clear">
-                  <Icon name="close" size={12} />
-                </button>
+                {#if f.locked}
+                  <Tooltip text="Locked: report readers cannot change this filter">
+                    <span class="flag-icon"><Icon name="lock" size="sm" /></span>
+                  </Tooltip>
+                {/if}
+                {#if f.hidden}
+                  <Tooltip text="Hidden: report readers do not see this filter">
+                    <span class="flag-icon"><Icon name="hidden" size="sm" /></span>
+                  </Tooltip>
+                {/if}
+                <IconButton
+                  icon={expanded ? 'chevronUp' : 'chevronDown'}
+                  label={expanded ? 'Collapse the filter card' : 'Expand the filter card'}
+                  size="sm"
+                  pressed={expanded}
+                  onclick={() => (open[f.id] = !expanded)}
+                />
               </span>
             </div>
+            {#if expanded}
+              <dl class="details">
+                <dt>Filter type</dt>
+                <dd>{f.filterType}</dd>
+                {#if f.field}<dt>Field</dt><dd class="mono">{f.field}</dd>{/if}
+                <dt>Condition</dt>
+                <dd class="mono">{f.summary || '—'}</dd>
+              </dl>
+            {/if}
           </div>
-        {/each}
-      {/if}
-      {#each shown as f (f.id)}
-        {@const expanded = open[f.id] ?? false}
-        <div class="card" class:selected={selected === f.id} class:hidden-card={f.hidden}>
-          <div class="card-head">
-            <button class="card-title" onclick={() => onselect(f.id)} title={`${f.field ?? f.name}\n${f.summary}`}>
-              <span class="name">{title(f)}</span>
-              <span class="condition">{friendly(f)}</span>
-            </button>
-            <span class="flags">
-              {#if f.locked}<span title="Locked: report readers cannot change this filter"><Icon name="lock" size={14} /></span>{/if}
-              {#if f.hidden}<span title="Hidden: report readers do not see this filter"><Icon name="hidden" size={14} /></span>{/if}
-              <button class="chev" onclick={() => (open[f.id] = !expanded)} aria-expanded={expanded} aria-label={expanded ? 'Collapse the filter card' : 'Expand the filter card'}>
-                <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={14} />
-              </button>
-            </span>
-          </div>
-          {#if expanded}
-            <dl class="details">
-              <dt>Filter type</dt>
-              <dd>{f.filterType}</dd>
-              {#if f.field}<dt>Field</dt><dd class="mono">{f.field}</dd>{/if}
-              <dt>Condition</dt>
-              <dd class="mono">{f.summary || '—'}</dd>
-            </dl>
+        {:else}
+          {#if q && s.filters.length > 0 && !(s.id === 'page' && shownSelections.length > 0)}
+            <Text as="p" role="label" shade="faint">No matching filters.</Text>
           {/if}
-        </div>
-      {:else}
-        {#if q && s.filters.length > 0 && !(s.id === 'page' && shownSelections.length > 0)}<p class="none">No matching filters.</p>{/if}
-      {/each}
-      <div class="drop" title={NOT_AVAILABLE}>Add data fields here</div>
-    </section>
-  {/each}
+        {/each}
+        <Tooltip text={NOT_AVAILABLE}>
+          <div class="drop">
+            <Text role="label" shade="faint">Add data fields here</Text>
+          </div>
+        </Tooltip>
+      </section>
+    {/each}
 
-  {#if hiddenCount > 0}
-    <label class="hidden-note" title="Filter cards hidden in reading view (isHiddenInViewMode) still apply">
-      <input type="checkbox" bind:checked={showHidden} />
-      Show {hiddenCount} hidden filter card{hiddenCount === 1 ? '' : 's'}
-    </label>
-  {/if}
+    {#if hiddenCount > 0}
+      <Tooltip text="Filter cards hidden in reading view (isHiddenInViewMode) still apply">
+        <Checkbox bind:checked={showHidden}>
+          <Text role="label" shade="muted">Show {hiddenCount} hidden filter card{hiddenCount === 1 ? '' : 's'}</Text>
+        </Checkbox>
+      </Tooltip>
+    {/if}
+  </Stack>
 </div>
 
 <style>
   .filters-pane {
-    padding: 0 12px 16px;
+    padding: 0 var(--dc-space-pad-regular) var(--dc-space-pad-roomy);
   }
 
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    margin-bottom: 6px;
-    padding: 0 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    color: var(--color-text-muted);
-  }
-
-  .search input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    outline: none;
-    background: transparent;
-  }
-
-  .search:focus-within {
-    border-color: var(--color-brand);
-  }
-
-  h3 {
-    margin: 12px 0 6px;
-    font-size: 13px;
-    font-weight: 600;
+  .section-heading {
+    margin: var(--dc-space-gap-stack) 0 var(--dc-space-gap-stack);
   }
 
   .card {
-    margin-bottom: 6px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    background: var(--color-pane);
+    margin-bottom: var(--dc-space-gap-stack);
+    border: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-raised);
   }
 
   .card.selected {
-    border-color: var(--color-brand);
-    box-shadow: 0 0 0 1px var(--color-brand);
+    border-color: var(--dc-accent-border);
+    box-shadow: 0 0 0 var(--dc-stroke-thin) var(--dc-accent-border);
   }
 
-  .hidden-card .name {
-    color: var(--color-text-muted);
+  .selection-card {
+    border-left: var(--dc-stroke-heavy) solid var(--dc-accent-strong);
   }
 
   .card-head {
@@ -194,74 +205,63 @@
     align-items: flex-start;
   }
 
-  .card-title {
-    display: flex;
+  .card-title-wrap {
     flex: 1;
-    flex-direction: column;
-    gap: 1px;
     min-width: 0;
-    padding: 6px 4px 6px 10px;
-    border: none;
-    background: transparent;
+  }
+
+  .card-title-wrap :global(.dc-tooltip-trigger),
+  .card-title-wrap :global(.dc-button) {
+    width: 100%;
+  }
+
+  .card-title-wrap :global(.dc-button) {
+    height: auto;
+    justify-content: flex-start;
+    padding: var(--dc-space-pad-control) var(--dc-space-gap-inline) var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    border-radius: var(--dc-radius-control);
     text-align: left;
-    cursor: pointer;
   }
 
-  .name {
-    overflow: hidden;
-    font-weight: 600;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .card-title-wrap :global(.dc-button-label) {
+    flex: 1;
+    min-width: 0;
   }
 
-  .condition {
-    overflow: hidden;
-    color: var(--color-text-muted);
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .card-title-inner {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dc-stroke-thin);
+    min-width: 0;
   }
 
   .flags {
     display: flex;
     align-items: center;
-    gap: 2px;
-    padding: 4px 4px 0 0;
-    color: var(--color-text-muted);
+    gap: var(--dc-space-gap-tight);
+    padding: var(--dc-space-gap-inline) var(--dc-space-gap-inline) 0 0;
+    color: var(--dc-text-muted);
   }
 
-  .flags > span {
+  .flag-icon {
     display: inline-flex;
-  }
-
-  .chev {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border: none;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--color-text);
-    cursor: pointer;
-  }
-
-  .chev:hover {
-    background: var(--color-hover);
+    align-items: center;
   }
 
   .details {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 3px 10px;
+    gap: var(--dc-space-gap-tight) var(--dc-space-gap-item);
     margin: 0;
-    padding: 4px 10px 8px;
-    border-top: 1px solid var(--color-border);
-    font-size: 12px;
+    padding: var(--dc-space-gap-inline) var(--dc-space-pad-regular) var(--dc-space-pad-regular);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    font-family: var(--dc-type-label-family);
+    font-size: var(--dc-type-label-size);
+    line-height: var(--dc-type-label-line);
   }
 
   dt {
-    color: var(--color-text-muted);
+    color: var(--dc-text-muted);
   }
 
   dd {
@@ -271,34 +271,19 @@
   }
 
   .mono {
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
   }
 
   .drop {
-    padding: 7px 10px;
-    border: 1px dashed var(--color-border-strong);
-    border-radius: 4px;
-    color: var(--color-text-subtle);
-    font-size: 12px;
+    width: 100%;
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    border: var(--dc-stroke-thin) dashed var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-control);
   }
 
-  .selection-card {
-    border-left: 3px solid var(--color-brand);
-  }
-
-  .hidden-note {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 12px;
-    color: var(--color-text-muted);
-    font-size: 12px;
-  }
-
-  .none {
-    margin: 0 0 6px;
-    color: var(--color-text-subtle);
-    font-size: 12px;
+  .filters-pane :global(.dc-tooltip-trigger):has(> .drop) {
+    width: 100%;
   }
 </style>

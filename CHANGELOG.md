@@ -5,6 +5,7 @@ All notable changes to DashCraft (named pbiview before [ADR-0009](docs/adr/0009-
 ## [Unreleased]
 
 ### Added
+- UI: Craft design system — light, dark and high-contrast themes, Compact and Comfortable densities, and reduced-motion support (**File → Options → Appearance**), backed by Craft Svelte 5 primitives and semantic `--dc-*` tokens, Lucide/Phosphor icons and the Inter UI chrome font (report pages keep Power BI's fixed light appearance).
 - Linter rule `LINT019` (`CIRCULAR_SORT_BY`): flags self-referencing (`col.sortByColumn == col.name`) and circular `sortByColumn` chains (`A → B → A`) on model columns with Power BI Desktop-aligned error diagnostics (M10.11).
 - Linter rule `LINT020` (`MULTIPLE_ACTIVE_RELATIONSHIPS`): flags multiple active relationships between the same pair of tables with Power BI Desktop-aligned error diagnostics (M10.11).
 

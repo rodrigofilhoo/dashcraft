@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Icon from '../Icon.svelte'
+  import { IconButton, Text, Tooltip } from '../../lib/craft'
   import DaxEditor from '../DaxEditor.svelte'
   import { expressionStart, formulaText } from '../../lib/editing'
   import type { DaxService } from '../../lib/daxEditor'
@@ -82,8 +82,26 @@
 </script>
 
 <div class="formula-bar" class:expanded class:editable={!!oncommit} title={oncommit ? undefined : `${kind} (read-only)`}>
-  <button class="icon-btn" disabled={!oncommit || !changed || saving} onclick={cancel} title={oncommit ? 'Cancel (Esc)' : `${kind} (read-only)`} aria-label="Cancel"><Icon name="close" size={16} /></button>
-  <button class="icon-btn" disabled={!oncommit || !changed || saving} onclick={() => void commit()} title={oncommit ? 'Commit (Enter)' : `${kind} (read-only)`} aria-label="Commit"><Icon name="check" size={16} /></button>
+  <Tooltip text={oncommit ? 'Cancel (Esc)' : `${kind} (read-only)`}>
+    <IconButton
+      icon="close"
+      label="Cancel"
+      size="sm"
+      iconSize="md"
+      disabled={!oncommit || !changed || saving}
+      onclick={cancel}
+    />
+  </Tooltip>
+  <Tooltip text={oncommit ? 'Commit (Enter)' : `${kind} (read-only)`}>
+    <IconButton
+      icon="check"
+      label="Commit"
+      size="sm"
+      iconSize="md"
+      disabled={!oncommit || !changed || saving}
+      onclick={() => void commit()}
+    />
+  </Tooltip>
   {#if oncommit}
     <div class="editor-wrap">
       <DaxEditor
@@ -99,18 +117,45 @@
         onkeydown={keydown}
         onformat={formatted}
       />
-      <div class="error" id={errorId} aria-live="polite">{error ?? ''}</div>
+      <div class="error" id={errorId} aria-live="polite">
+        {#if error}<Text role="label" tone="bad">{error}</Text>{/if}
+      </div>
     </div>
   {:else}
-    <div class="formula" role="textbox" aria-readonly="true" aria-multiline="true" aria-label={`${kind} formula`} tabindex="0">{#each expanded ? lines : lines.slice(0, 1) as line, i (i)}<span class="line"><span class="no">{i + 1}</span>{line}</span>{/each}</div>
+    <div
+      class="formula"
+      role="textbox"
+      aria-readonly="true"
+      aria-multiline="true"
+      aria-label={`${kind} formula`}
+      tabindex="0"
+    >
+      {#each expanded ? lines : lines.slice(0, 1) as line, i (i)}<span class="line"><span class="no">{i + 1}</span>{line}</span>{/each}
+    </div>
   {/if}
   {#if explain}
-    <button class="icon-btn" disabled={!explain.enabled} onclick={explain.run} title={explain.title} aria-label="Explain with AI"><Icon name="ai" size={16} /></button>
+    <Tooltip text={explain.title}>
+      <IconButton
+        icon="ai"
+        label="Explain with AI"
+        size="sm"
+        iconSize="md"
+        disabled={!explain.enabled}
+        onclick={explain.run}
+      />
+    </Tooltip>
   {/if}
   {#if lines.length > 1 || oncommit}
-    <button class="icon-btn" onclick={() => (expanded = !expanded)} title={expanded ? 'Collapse the formula bar' : 'Expand the formula bar'} aria-label={expanded ? 'Collapse the formula bar' : 'Expand the formula bar'} aria-expanded={expanded}>
-      <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={14} />
-    </button>
+    <Tooltip text={expanded ? 'Collapse the formula bar' : 'Expand the formula bar'}>
+      <IconButton
+        icon={expanded ? 'chevronUp' : 'chevronDown'}
+        label={expanded ? 'Collapse the formula bar' : 'Expand the formula bar'}
+        size="sm"
+        iconSize="sm"
+        pressed={expanded}
+        onclick={() => (expanded = !expanded)}
+      />
+    </Tooltip>
   {/if}
 </div>
 
@@ -119,48 +164,27 @@
     display: flex;
     flex: none;
     align-items: flex-start;
-    gap: 2px;
-    min-height: 32px;
-    padding: 3px 6px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-pane);
-  }
-
-  .icon-btn {
-    display: grid;
-    flex: none;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--color-text);
-    cursor: pointer;
-  }
-
-  .icon-btn:disabled {
-    color: var(--color-text-disabled);
-    cursor: default;
-  }
-
-  .icon-btn:hover:not(:disabled) {
-    background: var(--color-hover);
+    gap: var(--dc-space-gap-tight);
+    min-height: var(--dc-size-bar-title);
+    padding: var(--dc-space-gap-inline) var(--dc-space-pad-control);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background-color: var(--dc-surface-panel);
   }
 
   .formula {
+    --dc-const-formula-max-h: 220px; /* const: altura máxima da barra de fórmulas expandida */
     flex: 1;
     min-width: 0;
-    max-height: 220px;
-    margin: 0 0 0 6px;
-    padding: 4px 8px;
+    max-height: var(--dc-const-formula-max-h);
+    margin: 0 0 0 var(--dc-space-gap-stack);
+    padding: var(--dc-space-gap-inline) var(--dc-space-pad-regular);
     overflow: auto;
-    border: 1px solid var(--color-border);
-    border-radius: 3px;
-    background: var(--color-code-bg);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 1.5;
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-sunken);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-mono-size);
+    line-height: var(--dc-type-mono-line);
   }
 
   .formula-bar:not(.expanded) .formula {
@@ -177,8 +201,8 @@
   .no {
     display: inline-block;
     width: 2.5ch;
-    margin-right: 8px;
-    color: var(--color-text-muted);
+    margin-right: var(--dc-space-gap-item);
+    color: var(--dc-text-muted);
     text-align: right;
     user-select: none;
     -webkit-user-select: none;
@@ -189,16 +213,11 @@
     flex: 1;
     flex-direction: column;
     min-width: 0;
-    margin-left: 6px;
+    margin-left: var(--dc-space-gap-stack);
   }
 
   .formula-bar:not(.expanded) .editor-wrap :global(textarea) {
     overflow: hidden;
-  }
-
-  .error {
-    color: var(--color-danger);
-    font-size: 12px;
   }
 
   .error:empty {

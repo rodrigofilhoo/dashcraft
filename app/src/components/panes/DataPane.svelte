@@ -13,8 +13,7 @@
 
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Icon, { type IconName } from '../Icon.svelte'
-  import Menu from '../shell/Menu.svelte'
+  import { Badge, EmptyState, Icon, IconButton, Menu, Notice, SearchField, Text, Tooltip, TreeRow, type IconName } from '../../lib/craft'
   import type { ModelTreeDto, TableStatus } from '../../lib/backend'
   import { compactCount, dataTypeLabel, tableState, tableTooltip } from '../../lib/data'
   import { nameTooltip, treeTables, type SelectedId } from '../../lib/model'
@@ -147,25 +146,29 @@
 
 <div class="data-pane">
   <div class="search-row">
-    <label class="search">
-      <Icon name="search" size={14} />
-      <input type="search" placeholder="Search" bind:value={filter} aria-label="Search tables and fields" />
-    </label>
-    <button class="more" onclick={moreMenu} title="More options (View hidden, expand / collapse)" aria-label="More options"><Icon name="more" size={16} /></button>
+    <div class="search-wrap">
+      <SearchField size="sm" placeholder="Search" bind:value={filter} ariaLabel="Search tables and fields" />
+    </div>
+    <Tooltip text="More options (View hidden, expand / collapse)" placement="left">
+      <IconButton icon="more" label="More options" size="sm" onclick={moreMenu} />
+    </Tooltip>
   </div>
 
   <div class="tree-scroll">
     {#if !tree}
-      <p class="empty-hint">Open a file to see its tables, columns and measures.</p>
+      <EmptyState title="Open a file to see its tables, columns and measures." />
     {:else if tree.status.availability === 'remote'}
-      <p class="notice" title={tree.status.description ?? ''}>
-        <Icon name="remote" />
-        <span><strong>Remote model</strong> — not available offline. The report is bound to a semantic model in the Power BI service.</span>
-      </p>
+      <Tooltip text={tree.status.description ?? ''} disabled={!tree.status.description} placement="left">
+        <div class="notice-wrap">
+          <Notice tone="warn" icon="remote">
+            <strong>Remote model</strong> — not available offline. The report is bound to a semantic model in the Power BI service.
+          </Notice>
+        </div>
+      </Tooltip>
     {:else if tree.status.availability === 'missing'}
-      <p class="empty-hint">No semantic model in this file.</p>
+      <EmptyState title="No semantic model in this file." />
     {:else if rows.length === 0}
-      <p class="empty-hint">{searching ? `No fields match “${filter}”.` : 'The model has no tables.'}</p>
+      <EmptyState title={searching ? `No fields match “${filter}”.` : 'The model has no tables.'} />
     {/if}
 
     {#if tree && rows.length > 0}
@@ -173,56 +176,99 @@
         {#each rows as { table, fields } (table.id)}
           {@const open = isOpen(table)}
           {@const status = statusByName.get(table.name)}
-          <li role="treeitem" aria-expanded={open} aria-selected={selected === table.id}>
-            <div
-              class="row table-row"
-              class:selected={selected === table.id}
-              class:current={current === table.name}
-              class:hidden-item={table.hidden}
-              role="presentation"
-              oncontextmenu={(e) => openMenu(e, { kind: 'table', table })}
+          <li class="table-item" class:current={current === table.name}>
+            <Tooltip
+              text={nameTooltip(
+                table.name,
+                null,
+                table.kind === 'calculatedTable'
+                  ? 'Calculated table (DAX)'
+                  : table.kind === 'remote'
+                    ? 'Remote table (not available offline)'
+                    : 'Table',
+                table.description,
+              )}
+              placement="left"
             >
-              <button class="twisty" class:open onclick={() => toggle(table)} aria-label={open ? 'Collapse' : 'Expand'}>
-                <Icon name="chevron" size={12} />
-              </button>
-              <button class="label" title={nameTooltip(table.name, null, table.kind === 'calculatedTable' ? 'Calculated table (DAX)' : table.kind === 'remote' ? 'Remote table (not available offline)' : 'Table', table.description)} onclick={() => onselect(table.id)} ondblclick={() => toggle(table)}>
-                <Icon name={tableIcon(table)} size={16} />
-                <span class="name">{table.name}</span>
-                {#if table.hidden}<Icon name="hidden" size={12} title="Hidden" />{/if}
-              </button>
-              {#if status}
-                {@const dataState = tableState(status)}
-                <span class="status {dataState}" title={tableTooltip(status)}>
-                  {#if dataState === 'error'}<Icon name="error" size={11} />{:else if dataState === 'partial' || dataState === 'skipped'}<Icon name="warning" size={11} />{/if}
-                  {dataState === 'notLoaded' ? '—' : compactCount(status.rows)}
+              <TreeRow
+                level={0}
+                expandable
+                expanded={open}
+                selected={selected === table.id}
+                icon={tableIcon(table)}
+                ontoggle={() => toggle(table)}
+                onclick={() => onselect(table.id)}
+                ondblclick={() => toggle(table)}
+                oncontextmenu={(e) => openMenu(e, { kind: 'table', table })}
+              >
+                <span class="row-label">
+                  <Text role="body-strong" shade={table.hidden ? 'faint' : 'normal'} truncate>{table.name}</Text>
+                  {#if table.hidden}
+                    <span class="hidden-flag" title="Hidden"><Icon name="hidden" size="sm" /></span>
+                  {/if}
                 </span>
-              {/if}
-            </div>
+                {#snippet trailing()}
+                  {#if status}
+                    {@const dataState = tableState(status)}
+                    <Tooltip text={tableTooltip(status)} placement="left">
+                      <Badge
+                        size="sm"
+                        tone={dataState === 'ok'
+                          ? 'accent'
+                          : dataState === 'error'
+                            ? 'bad'
+                            : dataState === 'partial' || dataState === 'skipped'
+                              ? 'warn'
+                              : 'neutral'}
+                        variant={dataState === 'notLoaded' ? 'outline' : 'soft'}
+                      >
+                        {#if dataState === 'error'}
+                          <Icon name="error" size="sm" />
+                        {:else if dataState === 'partial' || dataState === 'skipped'}
+                          <Icon name="warning" size="sm" />
+                        {/if}
+                        <span class="tabular">{dataState === 'notLoaded' ? '—' : compactCount(status.rows)}</span>
+                      </Badge>
+                    </Tooltip>
+                  {/if}
+                {/snippet}
+              </TreeRow>
+            </Tooltip>
             {#if open}
               <ul role="group">
                 {#each fields as f (f.item.id)}
                   {@const icon = fieldIcon(f)}
                   {@const isUsed = used?.has(fieldKey(table.name, f.item.name)) ?? false}
-                  <li role="treeitem" aria-selected={selected === f.item.id}>
-                    <button
-                      class="row label leaf"
-                      class:selected={selected === f.item.id}
-                      class:hidden-item={f.item.hidden}
-                      title={fieldTooltip(f)}
-                      onclick={() => onselect(f.item.id)}
-                      oncontextmenu={(e) => openMenu(e, { kind: 'field', table, field: f })}
-                    >
-                      {#if used}
-                        <span class="box" class:checked={isUsed} aria-hidden="true">{#if isUsed}<Icon name="check" size={10} />{/if}</span>
-                      {/if}
-                      <span class="ficon">{#if icon}<Icon name={icon} size={16} />{/if}</span>
-                      <span class="name">{f.item.name}</span>
-                      {#if f.item.hidden}<Icon name="hidden" size={12} title="Hidden" />{/if}
-                    </button>
+                  <li>
+                    <Tooltip text={fieldTooltip(f)} placement="left">
+                      <TreeRow
+                        level={1}
+                        selected={selected === f.item.id}
+                        onclick={() => onselect(f.item.id)}
+                        oncontextmenu={(e) => openMenu(e, { kind: 'field', table, field: f })}
+                      >
+                        <span class="leaf-inner">
+                          {#if used}
+                            <span class="box" class:checked={isUsed} aria-hidden="true">
+                              {#if isUsed}<Icon name="check" size="glyph-sm" />{/if}
+                            </span>
+                          {/if}
+                          <span class="ficon" aria-hidden="true">
+                            {#if icon}<Icon name={icon} size="md" />{/if}
+                          </span>
+                          <Text role="body" shade={f.item.hidden ? 'faint' : 'normal'} truncate>{f.item.name}</Text>
+                          {#if f.item.hidden}
+                            <span class="hidden-flag" title="Hidden"><Icon name="hidden" size="sm" /></span>
+                          {/if}
+                        </span>
+                      </TreeRow>
+                    </Tooltip>
                   </li>
                 {/each}
                 {#if fields.length === 0}
-                  <li class="empty-leaf muted">No fields</li>
+                  <li class="empty-leaf">
+                    <Text role="label" shade="faint" italic>No fields</Text>
+                  </li>
                 {/if}
               </ul>
             {/if}
@@ -248,68 +294,24 @@
   .search-row {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 8px 6px 12px;
+    gap: var(--dc-space-gap-inline);
+    padding: 0 var(--dc-space-pad-regular) var(--dc-space-pad-control) var(--dc-space-pad-segment);
   }
 
-  .search {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 8px;
-    border: 1px solid var(--color-border-strong);
-    border-radius: 4px;
-    color: var(--color-text-muted);
-    background: var(--color-pane);
-  }
-
-  .search input {
+  .search-wrap {
     flex: 1;
     min-width: 0;
-    border: none;
-    outline: none;
-    background: transparent;
-    color: var(--color-text);
-  }
-
-  .search:focus-within {
-    border-color: var(--color-brand);
-  }
-
-  .more {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .more:hover {
-    background: var(--color-hover);
   }
 
   .tree-scroll {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 0 0 12px;
+    padding: 0 0 var(--dc-space-pad-regular);
   }
 
-  .notice {
-    display: flex;
-    gap: 8px;
-    margin: 12px;
-    padding: 8px 10px;
-    border: 1px solid var(--color-warning-border);
-    border-radius: 4px;
-    background: var(--color-warning-bar);
-    font-size: 12px;
+  .notice-wrap {
+    padding: var(--dc-space-pad-regular);
   }
 
   .tree,
@@ -319,146 +321,58 @@
     padding: 0;
   }
 
-  .row {
-    display: flex;
-    align-items: center;
+  .tree :global(.dc-tooltip-trigger),
+  .tree :global(.dc-tree-row) {
     width: 100%;
-    min-height: 26px;
-    border: none;
-    background: transparent;
-    text-align: left;
-    cursor: default;
   }
 
-  .row:hover {
-    background: var(--color-hover);
+  .table-item.current > :global(.dc-tooltip-trigger > .dc-tree-row) {
+    box-shadow: inset var(--dc-stroke-heavy) 0 0 var(--dc-accent-strong);
   }
 
-  .row.selected {
-    background: var(--color-selected);
-  }
-
-  .row.current {
-    box-shadow: inset 3px 0 0 var(--color-brand);
-  }
-
-  .twisty {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 26px;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-
-  .twisty :global(svg) {
-    transition: transform 120ms ease;
-  }
-
-  .twisty.open :global(svg) {
-    transform: rotate(90deg);
-  }
-
-  .label {
+  .row-label,
+  .leaf-inner {
     display: flex;
     align-items: center;
-    gap: 6px;
-    flex: 1;
+    gap: var(--dc-space-gap-inline);
     min-width: 0;
-    height: 26px;
-    padding: 0 8px 0 0;
-    border: none;
-    background: transparent;
-    font-size: 13px;
-    text-align: left;
-    cursor: pointer;
   }
 
-  .name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .hidden-flag {
+    display: inline-flex;
+    flex: none;
+    color: var(--dc-text-faint);
   }
 
-  .table-row .label {
-    font-weight: 600;
-  }
-
-  .leaf {
-    padding-left: 24px;
+  .tabular {
+    font-variant-numeric: tabular-nums;
   }
 
   .box {
     display: grid;
     flex: none;
     place-items: center;
-    width: 14px;
-    height: 14px;
-    border: 1px solid var(--color-text-muted);
-    border-radius: 2px;
-    background: var(--color-pane);
-    color: #fff;
+    width: var(--dc-size-icon-md);
+    height: var(--dc-size-icon-md);
+    border: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-sm);
+    background-color: var(--dc-surface-sunken);
+    color: var(--dc-text-on-strong);
   }
 
   .box.checked {
-    border-color: var(--color-brand);
-    background: var(--color-brand);
+    border-color: var(--dc-accent-strong);
+    background-color: var(--dc-accent-strong);
   }
 
   .ficon {
     display: inline-flex;
     flex: none;
-    width: 16px;
-    color: var(--color-text-muted);
+    width: var(--dc-size-icon-md);
+    color: var(--dc-text-muted);
   }
 
   .empty-leaf {
-    padding: 2px 0 4px 46px;
-    font-size: 12px;
-    font-style: italic;
-  }
-
-  .hidden-item {
-    color: var(--color-text-subtle);
-  }
-
-  .status {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 2px;
-    margin-right: 8px;
-    padding: 0 6px;
-    border: 1px solid var(--color-border);
-    border-radius: 9px;
-    background: var(--color-chrome);
-    color: var(--color-text-muted);
-    font-size: 10px;
-    font-variant-numeric: tabular-nums;
-    font-weight: 400;
-    line-height: 15px;
-    cursor: default;
-  }
-
-  .status.ok {
-    border-color: #9fd4c7;
-    background: var(--color-brand-soft);
-    color: var(--color-brand);
-  }
-
-  .status.error {
-    border-color: var(--color-danger);
-    background: var(--color-danger-bg);
-    color: var(--color-danger);
-  }
-
-  .status.partial,
-  .status.skipped {
-    border-color: var(--color-warning-border);
-    background: var(--color-warning-bar);
-    color: var(--color-text);
+    padding: var(--dc-space-gap-tight) 0 var(--dc-space-gap-inline) calc(var(--dc-space-pad-roomy) * 2);
   }
 </style>

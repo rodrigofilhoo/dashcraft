@@ -1,8 +1,10 @@
-// Icon catalog: semantic names used by the UI → Fluent UI System Icons (MIT, © Microsoft
-// Corporation; see `src/assets/icons/LICENSE`). Only the SVGs listed here are vendored in
-// `src/assets/icons/` as `<fluent>_20_regular.svg` (plus `_24_regular.svg` where Fluent has it,
-// used for icons drawn larger than 20px). The SVGs carry no fill: `Icon.svelte` paints them
-// with `currentColor`, so CSS decides the color.
+// Icon catalog: semantic names used by the UI → Craft icon packs (Lucide ISC, Phosphor MIT;
+// see `src/assets/icons/craft/*/LICENSE` and `scripts/icon-map.json`), with Fluent UI System
+// Icons (MIT, © Microsoft Corporation; see `src/assets/icons/LICENSE`) kept for Power BI visual
+// types and domain glyphs without a Craft equivalent. `Icon.svelte` paints stroke glyphs and
+// fill glyphs with `currentColor`, so CSS tokens decide the color.
+
+import { CRAFT_ICONS } from './craft/icons.gen'
 
 export const ICONS = {
   // Model objects (Data pane, Model view)
@@ -201,23 +203,28 @@ export const ICONS = {
 
 export type IconName = keyof typeof ICONS
 
-interface Glyph {
+export interface Glyph {
+  kind: 'stroke' | 'fill'
   viewBox: string
   body: string
 }
 
 const files = import.meta.glob('../assets/icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
-const glyphs = new Map<string, Glyph>()
+const fluentGlyphs = new Map<string, Glyph>()
 for (const [path, svg] of Object.entries(files)) {
   const file = path.slice(path.lastIndexOf('/') + 1, -'.svg'.length)
   const viewBox = /viewBox="([^"]+)"/.exec(svg)?.[1] ?? '0 0 20 20'
   const body = svg.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '')
-  glyphs.set(file, { viewBox, body })
+  fluentGlyphs.set(file, { kind: 'fill', viewBox, body })
 }
 
-/** The glyph for `name` drawn at `size` px: the 24px design above 20px when vendored. */
+/** The glyph for `name`: Craft pack first (`lucide` / `phosphor`), else Fluent fallback. */
 export function glyph(name: IconName, size: number): Glyph | null {
+  const craft = CRAFT_ICONS[name]
+  if (craft) {
+    return { kind: craft.kind, viewBox: craft.viewBox, body: craft.body }
+  }
   const base = ICONS[name]
-  return (size > 20 ? glyphs.get(`${base}_24_regular`) : undefined) ?? glyphs.get(`${base}_20_regular`) ?? null
+  return (size > 20 ? fluentGlyphs.get(`${base}_24_regular`) : undefined) ?? fluentGlyphs.get(`${base}_20_regular`) ?? null
 }
