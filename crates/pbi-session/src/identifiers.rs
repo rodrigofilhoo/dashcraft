@@ -13,6 +13,9 @@ use pbi_model::Model;
 pub trait IdentifierGenerator: Send + Sync + fmt::Debug {
     /// A new lineage tag: a lowercase, hyphenated GUID.
     fn lineage_tag(&self) -> String;
+
+    /// A new visual container name: 20 lowercase hexadecimal characters.
+    fn visual_name(&self) -> String;
 }
 
 /// Random version 4 GUIDs from the operating system's generator: the
@@ -23,6 +26,15 @@ pub struct RandomIdentifiers;
 impl IdentifierGenerator for RandomIdentifiers {
     fn lineage_tag(&self) -> String {
         uuid::Uuid::new_v4().hyphenated().to_string()
+    }
+
+    fn visual_name(&self) -> String {
+        uuid::Uuid::new_v4()
+            .simple()
+            .to_string()
+            .chars()
+            .take(20)
+            .collect()
     }
 }
 
@@ -48,6 +60,11 @@ impl IdentifierGenerator for SequentialIdentifiers {
     fn lineage_tag(&self) -> String {
         let n = self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1) & 0xffff_ffff_ffff;
         format!("{:08x}-0000-4000-8000-{n:012x}", self.seed)
+    }
+
+    fn visual_name(&self) -> String {
+        let n = self.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1) & 0xffff_ffff_ffff;
+        format!("{:08x}{n:012x}", self.seed)
     }
 }
 
@@ -108,5 +125,27 @@ mod tests {
         let ids = SequentialIdentifiers::new(0xacce);
         assert_eq!(ids.lineage_tag(), "0000acce-0000-4000-8000-000000000001");
         assert_eq!(ids.lineage_tag(), "0000acce-0000-4000-8000-000000000002");
+    }
+
+    #[test]
+    fn random_visual_names_are_20_lowercase_hex_chars() {
+        let a = RandomIdentifiers.visual_name();
+        let b = RandomIdentifiers.visual_name();
+        assert_ne!(a, b);
+        for name in [&a, &b] {
+            assert_eq!(name.len(), 20);
+            assert!(
+                name.chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn sequential_visual_names_are_deterministic_20_hex_chars() {
+        let ids = SequentialIdentifiers::new(0xacce);
+        assert_eq!(ids.visual_name(), "0000acce000000000001");
+        assert_eq!(ids.visual_name(), "0000acce000000000002");
     }
 }

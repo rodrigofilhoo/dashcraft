@@ -11,6 +11,7 @@
     hasMenu = false,
     split = false,
     menuOpen = false,
+    preserveFocus = false,
     onclick,
     onmenu,
   }: {
@@ -23,6 +24,7 @@
     hasMenu?: boolean
     split?: boolean
     menuOpen?: boolean
+    preserveFocus?: boolean
     onclick?: (event: MouseEvent) => void
     onmenu?: (anchor: HTMLElement, event: MouseEvent) => void
   } = $props()
@@ -45,6 +47,9 @@
       aria-label={label}
       aria-pressed={pressed}
       {disabled}
+      onpointerdown={(e) => {
+        if (preserveFocus) e.preventDefault()
+      }}
       {onclick}
     >
       <Icon name={icon} size="lg" />
@@ -73,6 +78,9 @@
     aria-haspopup={hasMenu ? 'menu' : undefined}
     aria-expanded={hasMenu ? menuOpen : undefined}
     {disabled}
+    onpointerdown={(e) => {
+      if (preserveFocus) e.preventDefault()
+    }}
     onclick={(e) => {
       if (disabled) return
       if (hasMenu && onmenu) {

@@ -22,6 +22,7 @@
   } = $props()
 
   let filter = $state('')
+  let scriptEl = $state<HTMLElement | null>(null)
   const q = $derived(filter.trim().toLowerCase())
   const files = $derived((tmdl?.files ?? []).filter((f) => !q || f.path.toLowerCase().includes(q) || f.text.toLowerCase().includes(q)))
   const current = $derived(tmdl?.files.find((f) => f.path === path) ?? tmdl?.files.find((f) => f.path === 'model.tmdl') ?? tmdl?.files[0] ?? null)
@@ -34,6 +35,24 @@
     }
     return [...groups.entries()]
   })
+
+  function selectedScriptText(): string {
+    if (!scriptEl || typeof window === 'undefined') return ''
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed) return ''
+    const anchor = sel.anchorNode
+    const focus = sel.focusNode
+    if (!anchor || !focus || (!scriptEl.contains(anchor) && !scriptEl.contains(focus))) return ''
+    return sel.toString()
+  }
+
+  /** Returns selected TMDL text if any, else the current TMDL script text. */
+  export function getCopyPayload(): { text: string; label: string } | null {
+    const selected = selectedScriptText()
+    if (selected) return { text: selected, label: 'selected TMDL text' }
+    if (current) return { text: current.text, label: current.path }
+    return null
+  }
 </script>
 
 <div class="tmdl-view">
@@ -79,7 +98,7 @@
           <EmptyState icon="document" title={`No script matches “${filter}”.`} />
         {/each}
       </nav>
-      <section class="script">
+      <section class="script" bind:this={scriptEl}>
         {#if current}
           {#key current.path}
             <CodeView text={current.text} language="text" languageLabel="TMDL" label={current.path} />

@@ -49,12 +49,13 @@ pub mod semantic;
 pub(crate) mod test_support;
 
 pub use command::{
-    Applied, ChangeEvent, Command, CommandError, CommandGroup, CreateColumn, CreateHierarchy,
-    CreateMeasure, CreateRelationship, CreateTable, DeleteColumn, DeleteHierarchy, DeleteMeasure,
-    DeleteRelationship, DeleteTable, History, HistoryResult, MoveVisual, RenameColumn,
-    RenameExpression, RenameMeasure, RenameTable, ReplaceObjects, SetColumnProperties,
-    SetDescription, SetFilterDefinition, SetMeasureExpression, SetMeasureProperties,
-    SetRelationshipProperties, SetTableDefinition, SetVisualObjects, SetVisualPosition, Snapshot,
+    AddVisuals, Applied, ChangeEvent, Command, CommandError, CommandGroup, CreateColumn,
+    CreateHierarchy, CreateMeasure, CreateRelationship, CreateTable, DeleteColumn, DeleteHierarchy,
+    DeleteMeasure, DeleteRelationship, DeleteTable, DeleteVisuals, History, HistoryResult,
+    MoveVisual, RenameColumn, RenameExpression, RenameMeasure, RenameTable, ReplaceObjects,
+    SetColumnProperties, SetDescription, SetFilterDefinition, SetMeasureExpression,
+    SetMeasureProperties, SetRelationshipProperties, SetTableDefinition, SetVisualFormatting,
+    SetVisualObjects, SetVisualPosition, Snapshot,
 };
 pub use document::{
     Diagnostic, Document, ModelStatus, ObjectKind, ObjectPath, ObjectRef, PartInfo, Severity,

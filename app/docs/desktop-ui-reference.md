@@ -58,7 +58,7 @@ Microsoft Power BI icons, images, logos or CSS are used; the app is named "DashC
 
 | Group | Buttons | DashCraft |
 |---|---|---|
-| Clipboard | Paste, Cut, Copy, Format painter | ⛔ |
+| Clipboard | Paste, Cut, Copy, Format painter | ✅ context-sensitive across all 5 views: in **Report view**, Cut/Copy/Paste visuals and groups (`dashcraft.visuals` OS clipboard JSON + workspace store; cascade `+16,+16` on the same page, original coordinates across pages/reports) and one-shot **Format painter** (same-type and cross-type formatting merge, cascading onto visual groups in one undo step, `Esc` / canvas click / view switch cancels); also in the visual and page right-click menus; in **DAX query view**, Cut/Copy/Paste in the editor; in **TMDL view** (read-only), Copy selection or script; in **Table view**, Copy selected cell, column or schema row; in **Model view**, disabled on the diagram and active in focused editable fields (Formula Bar, Properties, search) |
 | Data | Get data, Excel workbook, OneLake catalog, SQL Server, Enter data, Dataverse, Recent sources | ⛔ |
 | Queries | **Transform data** (split button), **Refresh** | ✅ Transform data opens a read-only *Power Query Editor* (M queries, parameters, DAX expressions — the old Queries tab); its arrow menu has **Data source settings → Blob map…** (plus "Stop using the blob map"), **Edit parameters** (read-only) and ✚ **Load CSV manually…** per table; ✅ Refresh (all tables, offline; progress and Cancel in the refresh panel) |
 | Insert | New visual, Text box, More visuals | ⛔ |
@@ -100,19 +100,20 @@ Calculations, Security (**View as** ✅, Manage roles ⛔), Sensitivity, Share.
 
 | View | Desktop | DashCraft |
 |---|---|---|
-| Report [7] | canvas on a gray surround, page tabs, zoom | ✅ `ReportCanvas`: the page rendered by pbi-render (SVG), interactive as in reading view — slicer selection (Ctrl+click multi-select, Select all, dropdown popups, search, Clear selections), cross-filtering per `visualInteractions`, table / matrix / list scrolling, matrix expand / collapse, data point tooltips, ⚠ error tooltips with the DAX, Back / page navigation / bookmark buttons (Web URL shown, never opened; drillthrough, Q&A not available), Esc; Page view / zoom slider / Ctrl+wheel, selection outline; ✚ View → **Reset to default**; ✚ Measures panel docked under the canvas (collapsed by default): every measure as on the canvas (filters + slicers + cross-filter) or under no / report / report + page filters; the values also show in the Data pane's measure tooltips |
-| Table [8] | grid with column header menus, formula bar, Data pane, status bar | ✅ virtualized grid (sort, column menu, resize), column statistics, status bar `Table: … (n rows) Column: … (n distinct values)`; ✚ SQL filter bar, **Parse people field…** (column menu, Column tools, statistics panel), Rows / Schema (Table tools) |
+| Report [7] | canvas on a gray surround, page tabs, zoom | ✅ `ReportCanvas`: the page rendered by pbi-render (SVG), interactive as in reading view — slicer selection (Ctrl+click multi-select, Select all, dropdown popups, search, Clear selections), cross-filtering per `visualInteractions`, table / matrix / list scrolling, matrix expand / collapse, data point tooltips, ⚠ error tooltips with the DAX, Back / page navigation / bookmark buttons (Web URL shown, never opened; drillthrough, Q&A not available), Esc; Page view / zoom slider / Ctrl+wheel, selection outline, visual/page context menu (Cut, Copy, Paste, Format painter, Delete) and one-shot Format painter targeting; ✚ View → **Reset to default**; ✚ Measures panel docked under the canvas (collapsed by default): every measure as on the canvas (filters + slicers + cross-filter) or under no / report / report + page filters; the values also show in the Data pane's measure tooltips |
+| Table [8] | grid with column header menus, formula bar, Data pane, status bar | ✅ virtualized grid (sort, column menu, resize, cell/column selection and Copy cell / Copy column), column statistics, status bar `Table: … (n rows) Column: … (n distinct values)`; ✚ SQL filter bar, **Parse people field…** (column menu, Column tools, statistics panel), Rows / Schema (Table tools) |
 | Model [9] | cards with fields, relationship lines with cardinality and cross-filter arrows, layout tabs, zoom / fit | ✅ positions from `diagramLayout.json`, else a layered auto-layout; cardinality marks, single / both arrows, inactive dashed; drag to pan, Ctrl+wheel and status bar zoom, Fit to screen, card collapse, layout tabs ("+" ⛔) |
-| DAX query [10] | editor, Run ↔ Cancel, results (Result dropdown, Copy), query tabs with status, quick queries | ✅ editor (line numbers, Ctrl+/ comment, F5 / Ctrl+Enter, runs the selected lines if any), Run ↔ Cancel, results (≤ 1000 rows per EVALUATE, "Result n of m", Copy as TSV), query tabs with success / error / cancelled marks kept across view switches, quick queries; queries never change the model |
-| TMDL [11] | script editor, Apply | ✅ read-only: the project's `.tmdl` files verbatim, or TMDL generated from TMSL / PBIX models; script list with filter; selecting a table opens its script; ⛔ Apply |
+| DAX query [10] | editor, Run ↔ Cancel, results (Result dropdown, Copy), query tabs with status, quick queries | ✅ editor (line numbers, Ctrl+/ comment, Home → Clipboard Cut/Copy/Paste, F5 / Ctrl+Enter, runs the selected lines if any), Run ↔ Cancel, results (≤ 1000 rows per EVALUATE, "Result n of m", Copy as TSV), query tabs with success / error / cancelled marks kept across view switches, quick queries; queries never change the model |
+| TMDL [11] | script editor, Apply | ✅ read-only: the project's `.tmdl` files verbatim, or TMDL generated from TMSL / PBIX models; script list with filter; selecting a table opens its script; Home → Clipboard Copy (selection or script); ⛔ Apply |
 
 ## Keyboard
 
 Ctrl/⌘+O open, Ctrl/⌘+Shift+O open folder, Ctrl/⌘+S save, Ctrl/⌘+Shift+S save as, Ctrl/⌘+Z
-undo, Ctrl/⌘+Y or Ctrl/⌘+Shift+Z redo (in a text field these undo and redo its typing), Ctrl+F1
+undo, Ctrl/⌘+Y or Ctrl/⌘+Shift+Z redo (in a text field these undo and redo its typing),
+Ctrl/⌘+C copy, Ctrl/⌘+X cut, Ctrl/⌘+V paste (when not editing text or selecting DOM text, copies/cuts/pastes report visuals in Report view or copies the selected cell/column/script in Table/TMDL views), Delete / Backspace deletes the selected visual or group in Report view, Ctrl+F1
 collapse / pin the ribbon, Alt+Q (⌥Q on macOS) search,
 Ctrl/⌘+Page Up / Page Down previous / next page, Ctrl/⌘+wheel zoom (canvas, diagram), F5 or
-Ctrl/⌘+Enter run a DAX query, Ctrl/⌘+/ comment lines, Esc closes menus, File and dialogs.
+Ctrl/⌘+Enter run a DAX query, Ctrl/⌘+/ comment lines, Esc closes menus, File and dialogs and cancels Format painter.
 
 In the formula bar (M7.5, as Desktop's formula editor): Enter commits, Esc cancels, Shift+Enter
 new line (keeps the indentation), Ctrl+Shift+Enter line above; Ctrl+Space suggestions,

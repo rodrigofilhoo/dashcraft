@@ -6,6 +6,8 @@
 //! (`lineageTag`) come with the object: the session draws them before the
 //! command is built (ADR-0014), so undo and redo keep them.
 
+use std::collections::HashSet;
+
 use super::edit::{changed, swap};
 use super::rename::{check_measure_name, check_report_measures, validate_name};
 use super::snapshot::{ReplaceObjects, Snapshot};
@@ -13,6 +15,7 @@ use super::{Applied, ChangeEvent, Command, CommandError, expect_kind, model, mod
 use crate::document::{Document, ObjectKind, ObjectPath};
 use crate::ids::ObjectId;
 use crate::names::{dax_column_ref, names_eq};
+use crate::report::{Visual, VisualInteraction};
 use crate::semantic::{
     Cardinality, Column, ColumnKind, ColumnRef, CrossFilter, Hierarchy, Measure, Model,
     PartitionSource, Relationship, SecurityFilteringBehavior, Table, TableKind, TablePermission,
@@ -1292,5 +1295,300 @@ impl Command for RestoreHierarchy {
 
     fn label(&self) -> String {
         format!("Restore hierarchy '{}'", self.hierarchy.name)
+    }
+}
+
+/// Adds one or more visuals and any internal interactions among them to a
+/// page. Incoming `id`s on the visuals and their filters are ignored: each
+/// gets a fresh [`ObjectId`] from the document's generator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddVisuals {
+    pub page: ObjectId,
+    pub visuals: Vec<Visual>,
+    pub interactions: Vec<VisualInteraction>,
+}
+
+impl Command for AddVisuals {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Page { report, page } = expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        let page_ref = doc
+            .reports
+            .get(report)
+            .and_then(|r| r.pages.get(page))
+            .ok_or(CommandError::NotFound(self.page))?;
+
+        let mut added_names = HashSet::with_capacity(self.visuals.len());
+        for (i, visual) in self.visuals.iter().enumerate() {
+            validate_name(&visual.name)?;
+            if let Some(other) = page_ref
+                .visuals
+                .iter()
+                .find(|v| names_eq(&v.name, &visual.name))
+            {
+                return Err(CommandError::NameConflict {
+                    name: visual.name.clone(),
+                    existing: format!("visual '{}' on page '{}'", other.name, page_ref.name),
+                });
+            }
+            if let Some(earlier) = self
+                .visuals
+                .iter()
+                .take(i)
+                .find(|v| names_eq(&v.name, &visual.name))
+            {
+                return Err(CommandError::NameConflict {
+                    name: visual.name.clone(),
+                    existing: format!("visual '{}' in added visuals", earlier.name),
+                });
+            }
+            added_names.insert(visual.name.as_str());
+        }
+
+        let existing_names: HashSet<&str> =
+            page_ref.visuals.iter().map(|v| v.name.as_str()).collect();
+        let mut seen_interactions = HashSet::with_capacity(self.interactions.len());
+        for interaction in &self.interactions {
+            let source_added = added_names.contains(interaction.source.as_str());
+            let target_added = added_names.contains(interaction.target.as_str());
+            if !source_added && !target_added {
+                return Err(CommandError::Rejected(format!(
+                    "interaction {} -> {} does not reference an added visual",
+                    interaction.source, interaction.target
+                )));
+            }
+            let source_exists =
+                source_added || existing_names.contains(interaction.source.as_str());
+            let target_exists =
+                target_added || existing_names.contains(interaction.target.as_str());
+            if !source_exists || !target_exists {
+                return Err(CommandError::Rejected(format!(
+                    "interaction {} -> {} references a visual not on page '{}'",
+                    interaction.source, interaction.target, page_ref.name
+                )));
+            }
+            if !seen_interactions.insert((interaction.source.as_str(), interaction.target.as_str()))
+            {
+                return Err(CommandError::Rejected(format!(
+                    "duplicate interaction {} -> {}",
+                    interaction.source, interaction.target
+                )));
+            }
+        }
+
+        let mut visuals = Vec::with_capacity(self.visuals.len());
+        let mut added_ids = Vec::with_capacity(self.visuals.len());
+        let mut events = Vec::with_capacity(self.visuals.len());
+        for v in &self.visuals {
+            let mut visual = v.clone();
+            visual.id = doc.ids.next_id();
+            for filter in &mut visual.filters {
+                filter.id = doc.ids.next_id();
+            }
+            added_ids.push(visual.id);
+            events.push(ChangeEvent::ObjectAdded { id: visual.id });
+            visuals.push(visual);
+        }
+
+        let page_mut = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .ok_or(CommandError::NotFound(self.page))?;
+        page_mut.visuals.extend(visuals);
+        page_mut
+            .visual_interactions
+            .extend(self.interactions.iter().cloned());
+
+        Ok(Applied::new(
+            DeleteVisuals {
+                page: self.page,
+                visuals: added_ids,
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        if self.visuals.len() == 1 {
+            "Add visual".to_owned()
+        } else {
+            format!("Add {} visuals", self.visuals.len())
+        }
+    }
+}
+
+/// Removes one or more visuals from a page. Any visual group in `visuals`
+/// expands automatically to include all of its members (including nested
+/// groups) so no orphaned children remain. Also removes any
+/// `visual_interactions` on the page that reference any removed visual.
+///
+/// Undo puts every removed visual and interaction back at its exact original
+/// position with its original `ObjectId`s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteVisuals {
+    pub page: ObjectId,
+    pub visuals: Vec<ObjectId>,
+}
+
+impl Command for DeleteVisuals {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Page { report, page } = expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        let page_ref = doc
+            .reports
+            .get(report)
+            .and_then(|r| r.pages.get(page))
+            .ok_or(CommandError::NotFound(self.page))?;
+
+        let mut to_remove = vec![false; page_ref.visuals.len()];
+        for &id in &self.visuals {
+            let ObjectPath::Visual {
+                report: vr,
+                page: vp,
+                visual: vi,
+            } = expect_kind(doc, id, ObjectKind::Visual)?
+            else {
+                return Err(CommandError::NotFound(id));
+            };
+            if vr != report || vp != page || vi >= page_ref.visuals.len() {
+                return Err(CommandError::Rejected(format!(
+                    "visual {id} does not belong to page {}",
+                    self.page
+                )));
+            }
+            if !to_remove[vi] {
+                to_remove[vi] = true;
+                for member in page_ref.group_members(vi) {
+                    to_remove[member] = true;
+                }
+            }
+        }
+
+        let page_mut = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .ok_or(CommandError::NotFound(self.page))?;
+
+        let old_visuals = std::mem::take(&mut page_mut.visuals);
+        let mut removed_visuals = Vec::new();
+        let mut removed_names = HashSet::new();
+        let mut events = Vec::new();
+        for (i, visual) in old_visuals.into_iter().enumerate() {
+            if to_remove[i] {
+                removed_names.insert(visual.name.clone());
+                events.push(ChangeEvent::ObjectRemoved { id: visual.id });
+                removed_visuals.push((i, visual));
+            } else {
+                page_mut.visuals.push(visual);
+            }
+        }
+
+        let old_interactions = std::mem::take(&mut page_mut.visual_interactions);
+        let mut removed_interactions = Vec::new();
+        for (i, interaction) in old_interactions.into_iter().enumerate() {
+            if removed_names.contains(&interaction.source)
+                || removed_names.contains(&interaction.target)
+            {
+                removed_interactions.push((i, interaction));
+            } else {
+                page_mut.visual_interactions.push(interaction);
+            }
+        }
+
+        Ok(Applied::new(
+            RestoreVisuals {
+                page: self.page,
+                visuals: removed_visuals,
+                interactions: removed_interactions,
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        if self.visuals.len() == 1 {
+            "Delete visual".to_owned()
+        } else {
+            format!("Delete {} visuals", self.visuals.len())
+        }
+    }
+}
+
+/// Inverse of [`DeleteVisuals`]: puts removed visuals and interactions back
+/// at their exact original indices with their original `ObjectId`s.
+#[derive(Debug, Clone, PartialEq)]
+struct RestoreVisuals {
+    page: ObjectId,
+    /// Removed visuals with their original indices in `Page::visuals`, in
+    /// ascending order.
+    visuals: Vec<(usize, Visual)>,
+    /// Removed interactions with their original indices in
+    /// `Page::visual_interactions`, in ascending order.
+    interactions: Vec<(usize, VisualInteraction)>,
+}
+
+impl Command for RestoreVisuals {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let mut ids = Vec::new();
+        for (_, visual) in &self.visuals {
+            ids.push(visual.id);
+            for filter in &visual.filters {
+                ids.push(filter.id);
+            }
+        }
+        for &used in &ids {
+            if !used.is_assigned() || doc.locate(used).is_some() {
+                return Err(CommandError::Rejected(format!(
+                    "cannot restore visual: ID {used} is in use"
+                )));
+            }
+        }
+        let ObjectPath::Page { report, page } = expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        let page_mut = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .ok_or(CommandError::NotFound(self.page))?;
+
+        let mut restored_ids = Vec::with_capacity(self.visuals.len());
+        let mut events = Vec::with_capacity(self.visuals.len());
+        for (index, visual) in &self.visuals {
+            let at = (*index).min(page_mut.visuals.len());
+            restored_ids.push(visual.id);
+            events.push(ChangeEvent::ObjectAdded { id: visual.id });
+            page_mut.visuals.insert(at, visual.clone());
+        }
+        for (index, interaction) in &self.interactions {
+            let at = (*index).min(page_mut.visual_interactions.len());
+            page_mut.visual_interactions.insert(at, interaction.clone());
+        }
+        for used in ids {
+            doc.ids.reserve_through(used);
+        }
+
+        Ok(Applied::new(
+            DeleteVisuals {
+                page: self.page,
+                visuals: restored_ids,
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        if self.visuals.len() == 1 {
+            "Restore visual".to_owned()
+        } else {
+            format!("Restore {} visuals", self.visuals.len())
+        }
     }
 }

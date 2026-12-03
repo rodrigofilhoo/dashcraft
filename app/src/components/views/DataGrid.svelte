@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { Badge, Icon, IconButton, SIZES, Tooltip, resolved } from '../../lib/craft'
   import * as backend from '../../lib/backend'
   import type { Cell, Sort } from '../../lib/backend'
@@ -26,9 +26,11 @@
     filter,
     version,
     selectedColumn,
+    selectedCell = $bindable(null),
     onsort,
     onselectcolumn,
     oncolumnmenu,
+    oncellmenu,
     oninfo,
   }: {
     table: string
@@ -38,9 +40,11 @@
     /** Bumped when the table's data changes (refresh, CSV load, derived column). */
     version: number
     selectedColumn: string | null
+    selectedCell?: { row: number; col: string } | null
     onsort: (column: string) => void
     onselectcolumn: (column: GridColumn) => void
     oncolumnmenu: (column: GridColumn, x: number, y: number) => void
+    oncellmenu?: (row: number, column: GridColumn, x: number, y: number) => void
     oninfo: (info: GridInfo) => void
   } = $props()
 
@@ -130,9 +134,12 @@
       pages = new Map()
       error = null
       epoch += 1
-      if (queryChanged && scroller) {
-        scroller.scrollTop = 0
-        scrollTop = 0
+      if (queryChanged) {
+        selectedCell = null
+        if (scroller) {
+          scroller.scrollTop = 0
+          scrollTop = 0
+        }
       }
     })
   })
@@ -212,12 +219,93 @@
   function headerKey(event: KeyboardEvent, c: GridColumn) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
+      selectedCell = null
       onsort(c.name)
     } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       event.preventDefault()
       const r = (event.currentTarget as HTMLElement).getBoundingClientRect()
       oncolumnmenu(c, r.left, r.bottom)
     }
+  }
+
+  function selectCell(row: number, c: GridColumn) {
+    selectedCell = { row, col: c.name }
+    onselectcolumn(c)
+  }
+
+  async function moveCell(nextRow: number, nextColIdx: number) {
+    const col = columns[nextColIdx]
+    if (!col || total <= 0) return
+    const clampedRow = Math.max(0, Math.min(total - 1, nextRow))
+    selectCell(clampedRow, col)
+    if (scroller) {
+      const top = clampedRow * ROW_HEIGHT
+      const viewTop = scroller.scrollTop
+      const viewBot = viewTop + bodyHeight
+      if (top < viewTop) scroller.scrollTop = top
+      else if (top + ROW_HEIGHT > viewBot) scroller.scrollTop = top + ROW_HEIGHT - bodyHeight
+    }
+    await tick()
+    const target = scroller?.querySelector<HTMLElement>(`.td[data-row="${clampedRow}"][data-col-idx="${nextColIdx}"]`)
+    target?.focus()
+  }
+
+  function cellKey(event: KeyboardEvent, row: number, colIdx: number, c: GridColumn) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      void moveCell(row + 1, colIdx)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      void moveCell(row - 1, colIdx)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      void moveCell(row, Math.min(columns.length - 1, colIdx + 1))
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      void moveCell(row, Math.max(0, colIdx - 1))
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      selectCell(row, c)
+    } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      event.preventDefault()
+      selectCell(row, c)
+      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+      oncellmenu?.(row, c, rect.left, rect.bottom)
+    }
+  }
+
+  /** Copies the selected cell (or column when selected by header/Data pane) as plain text / TSV. */
+  export async function copySelection(): Promise<{ text: string; label: string } | null> {
+    if (selectedCell) {
+      const colIdx = columns.findIndex((c) => c.name === selectedCell?.col)
+      if (colIdx < 0) return null
+      let row = rowAt(selectedCell.row)
+      if (!row) {
+        const pageResult = await backend.tablePage(table, selectedCell.row, 1, sort, filter.trim() || null)
+        if (!pageResult.ok) return null
+        row = pageResult.value.rows[0]
+      }
+      const cell = row?.[colIdx]
+      const text = !cell || cell.isBlank ? '' : cell.text
+      return { text, label: `cell ${selectedCell.col} (row ${selectedCell.row + 1})` }
+    }
+    if (selectedColumn) {
+      return copyColumn(selectedColumn)
+    }
+    return null
+  }
+
+  /** Copies a column's header and values as newline-separated text. */
+  export async function copyColumn(colName: string): Promise<{ text: string; label: string } | null> {
+    const colIdx = columns.findIndex((c) => c.name === colName)
+    if (colIdx < 0) return null
+    if (total === 0) return { text: colName, label: `column '${colName}'` }
+    const limit = Math.min(total, 10_000)
+    const result = await backend.tablePage(table, 0, limit, sort, filter.trim() || null)
+    if (!result.ok) return null
+    const values = result.value.rows.map((r) => (r[colIdx]?.isBlank ? '' : (r[colIdx]?.text ?? '')))
+    const suffix = total > limit ? ` (first ${limit.toLocaleString()} rows)` : ''
+    return { text: [colName, ...values].join('\n'), label: `column '${colName}'${suffix}` }
   }
 </script>
 
@@ -236,7 +324,12 @@
         role="columnheader"
         aria-sort={sorted}
         tabindex="0"
-        onclick={() => performance.now() - resizedAt > 250 && onsort(c.name)}
+        onclick={() => {
+          if (performance.now() - resizedAt > 250) {
+            selectedCell = null
+            onsort(c.name)
+          }
+        }}
         onkeydown={(e) => headerKey(e, c)}
         oncontextmenu={(e) => {
           e.preventDefault()
@@ -285,17 +378,30 @@
           <div class="rownum" style:width={`${rowNumberWidth}px`}>{(r + 1).toLocaleString()}</div>
           {#each columns as c, i (c.name)}
             {@const cell = row?.[i]}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            {@const isCellSelected = selectedCell?.row === r && selectedCell?.col === c.name}
             <div
               class="td"
               class:num={c.numeric}
               class:blank={cell?.isBlank}
               class:pending={!row}
               class:selected-col={selectedColumn === c.name}
+              class:selected-cell={isCellSelected}
               style:width={`${widthOf(c)}px`}
               role="gridcell"
-              tabindex="-1"
-              onclick={() => onselectcolumn(c)}
+              aria-selected={isCellSelected ? 'true' : undefined}
+              tabindex={isCellSelected || (!selectedCell && r === firstRow && i === 0) ? 0 : -1}
+              data-row={r}
+              data-col-idx={i}
+              onclick={(e) => {
+                selectCell(r, c)
+                ;(e.currentTarget as HTMLElement).focus()
+              }}
+              onkeydown={(e) => cellKey(e, r, i, c)}
+              oncontextmenu={(e) => {
+                e.preventDefault()
+                selectCell(r, c)
+                oncellmenu?.(r, c, e.clientX, e.clientY)
+              }}
             >
               {#if cell}
                 {#if !cell.isBlank && cell.text.length > 24}
@@ -319,6 +425,7 @@
     --dc-const-resize-w: 6px; /* const: largura da zona de redimensionamento de coluna */
     --dc-const-resize-offset: -3px; /* const: deslocamento da zona de redimensionamento sobre a borda */
     --dc-const-focus-inset: -1px; /* const: deslocamento interno do contorno de foco no cabeçalho */
+    --dc-const-cell-focus-inset: -2px; /* const: deslocamento interno do contorno de foco da célula */
     position: relative;
     height: 100%;
     overflow: auto;
@@ -508,6 +615,18 @@
 
   .td.selected-col {
     background: var(--dc-state-selected);
+  }
+
+  .td.selected-cell {
+    background: var(--dc-accent-soft);
+    color: var(--dc-accent-on-soft);
+    outline: var(--dc-stroke-thin) solid var(--dc-accent-border);
+    outline-offset: var(--dc-const-focus-inset);
+  }
+
+  .td:focus-visible {
+    outline: var(--dc-stroke-focus) solid var(--dc-line-focus);
+    outline-offset: var(--dc-const-cell-focus-inset);
   }
 
   .td.pending {

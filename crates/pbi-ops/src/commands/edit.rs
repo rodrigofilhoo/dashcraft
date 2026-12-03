@@ -70,7 +70,7 @@ impl DocumentEditOut {
     /// The outcome of `result` on `entry`'s document; reports the change to
     /// `ctx` when the edit committed one (ADR-0012: failed and no-op edits
     /// report nothing).
-    fn committed(ctx: &Ctx, entry: &DocEntry, result: &HistoryResult) -> Self {
+    pub(crate) fn committed(ctx: &Ctx, entry: &DocEntry, result: &HistoryResult) -> Self {
         let session = entry.session();
         let recalculated = if result.changed {
             session.recalculated(result.revision)
@@ -4296,6 +4296,10 @@ impl Command for DocumentUndo {
     async fn run(ws: &Workspace, params: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
         let entry = doc(ws, &params.doc_id)?;
         let result = entry.session().undo_document_command().await?;
+        if result.changed {
+            let document = entry.session().document();
+            entry.canvas.sync_with_document(&document);
+        }
         Ok(DocumentEditOut::committed(ctx, &entry, &result))
     }
 }
@@ -4323,6 +4327,10 @@ impl Command for DocumentRedo {
     async fn run(ws: &Workspace, params: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
         let entry = doc(ws, &params.doc_id)?;
         let result = entry.session().redo_document_command().await?;
+        if result.changed {
+            let document = entry.session().document();
+            entry.canvas.sync_with_document(&document);
+        }
         Ok(DocumentEditOut::committed(ctx, &entry, &result))
     }
 }

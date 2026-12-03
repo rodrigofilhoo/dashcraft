@@ -5,9 +5,10 @@
 
 mod common;
 
+use pbi_model::rewrite::Rename;
 use pbi_model::{
     AggregationFunction, ComparisonKind, Condition, DisplayOption, FieldExpr, FilterKind,
-    InteractionKind, Literal, Report, SortDirection,
+    InteractionKind, Literal, Position, Report, SortDirection, Visual,
 };
 use pbi_pbir::{
     LegacyReport, TextEncoding, codes, legacy_to_report_ast, read_legacy_layout,
@@ -313,4 +314,107 @@ fn legacy_bookmarks_come_from_the_config() {
     let west = report.bookmark("west").unwrap();
     assert_eq!(west.options["targetVisualNames"][0], SLICER);
     assert_eq!(west.exploration_state["activeSection"], PERFORMANCE);
+}
+
+#[test]
+fn legacy_layout_mutations_round_trip() {
+    let mut legacy = read_legacy_layout(LAYOUT.as_bytes()).unwrap();
+    let initial = convert(&legacy);
+    let card_before = initial.pages[0].visual(CARD).unwrap().clone();
+
+    // 1. Rename measure and table.
+    let renames = vec![
+        Rename::Measure {
+            table: "Orders".into(),
+            old: "Total Sales".into(),
+            new: "Revenue".into(),
+        },
+        Rename::Table {
+            old: "Orders".into(),
+            new: "Sales".into(),
+        },
+    ];
+    legacy.apply_renames(&renames).unwrap();
+
+    // 2. Move + resize card, update its objects & vcObjects.
+    let new_pos = Position {
+        x: 300.5,
+        width: 500.0,
+        ..card_before.position.clone()
+    };
+    legacy
+        .patch_visual_position(PERFORMANCE, CARD, &card_before.position, &new_pos)
+        .unwrap();
+    let mut updated_card = card_before.clone();
+    updated_card.objects = serde_json::json!({"border": [{"properties": {"show": {"expr": {"Literal": {"Value": "true"}}}}}]});
+    updated_card.container_objects = serde_json::json!({"title": [{"properties": {"show": {"expr": {"Literal": {"Value": "true"}}}}}]});
+    legacy
+        .sync_visual_state(PERFORMANCE, &updated_card, true, true, false)
+        .unwrap();
+
+    // 3. Remove textbox and update interactions, then add a cloned visual.
+    legacy.remove_visual(PERFORMANCE, TEXTBOX).unwrap();
+    let new_interactions = vec![
+        pbi_model::VisualInteraction {
+            source: SLICER.into(),
+            target: CARD.into(),
+            kind: InteractionKind::DataFilter,
+        },
+        pbi_model::VisualInteraction {
+            source: SLICER.into(),
+            target: "newcard0123456789abc".into(),
+            kind: InteractionKind::NoFilter,
+        },
+    ];
+    legacy
+        .set_page_interactions(PERFORMANCE, &new_interactions)
+        .unwrap();
+
+    let mut cloned = Visual {
+        name: "newcard0123456789abc".into(),
+        position: Position {
+            x: 316.5,
+            y: 92.0,
+            z: 9000.0,
+            width: 500.0,
+            height: 136.0,
+            tab_order: Some(9000),
+            angle: None,
+        },
+        ..updated_card.clone()
+    };
+    for r in &renames {
+        r.apply_to_visual(&mut cloned);
+    }
+    legacy.add_visual(PERFORMANCE, &cloned).unwrap();
+
+    // Re-serialize outer layout JSON and parse back.
+    let bytes = serde_json::to_vec(&legacy.layout).unwrap();
+    let reopened = read_legacy_layout(&bytes).unwrap();
+    let after = convert(&reopened);
+
+    let main = after.page(PERFORMANCE).unwrap();
+    assert!(main.visual(TEXTBOX).is_none());
+    let card_after = main.visual(CARD).unwrap();
+    assert_eq!(card_after.position.x, 300.5);
+    assert_eq!(card_after.position.width, 500.0);
+    assert_eq!(card_after.objects, updated_card.objects);
+    assert_eq!(card_after.container_objects, updated_card.container_objects);
+    assert_eq!(
+        card_after.projections[0].field,
+        FieldExpr::measure("Sales", "Revenue")
+    );
+    assert_eq!(card_after.projections[0].query_ref, "Sales.Revenue");
+    assert_eq!(
+        card_after.projections[0].native_query_ref.as_deref(),
+        Some("Revenue")
+    );
+    let pasted = main.visual("newcard0123456789abc").unwrap();
+    assert_eq!(pasted.position.x, 316.5);
+    assert_eq!(pasted.visual_type, "cardVisual");
+    assert_eq!(
+        pasted.projections[0].field,
+        FieldExpr::measure("Sales", "Revenue")
+    );
+    assert_eq!(main.visual_interactions, new_interactions);
 }

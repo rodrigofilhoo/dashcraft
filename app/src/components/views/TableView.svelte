@@ -7,6 +7,8 @@
     filtered: boolean
     column: GridColumn | null
     distinct: number | null
+    hasCellSelection: boolean
+    hasSchemaSelection: boolean
   }
 </script>
 
@@ -51,6 +53,7 @@
     ondatachanged,
     onerror,
     oninfo,
+    oncopytext,
     parsePeople = $bindable(null),
   }: {
     tables: TableDto[]
@@ -67,6 +70,7 @@
     ondatachanged: () => void
     onerror: (message: string) => void
     oninfo: (info: TableInfo) => void
+    oncopytext?: (text: string, label: string) => void
     /** Set by the parent (Column tools → Parse people field…) to open the dialog. */
     parsePeople?: string | null
   } = $props()
@@ -76,9 +80,11 @@
   let appliedFilter = $state('')
   let helpOpen = $state(false)
   let info = $state.raw<GridInfo>({ columns: [], totalRows: 0, loading: false, error: null })
+  let grid = $state<ReturnType<typeof DataGrid> | null>(null)
   let selectedColumn = $state<string | null>(null)
+  let selectedCell = $state<{ row: number; col: string } | null>(null)
   let distinct = $state<number | null>(null)
-  let menu = $state<{ column: GridColumn; x: number; y: number } | null>(null)
+  let menu = $state<{ column: GridColumn; row?: number; x: number; y: number } | null>(null)
   let peopleColumn = $state<string | null>(null)
 
   $effect(() => {
@@ -91,9 +97,18 @@
     }
   })
 
+  const schemaColumn = $derived(table?.columns.find((c) => c.id === selected) ?? null)
+
   $effect(() => {
     const column = info.columns.find((c) => c.name === selectedColumn) ?? null
-    const next: TableInfo = { totalRows: info.totalRows, filtered: appliedFilter !== '', column, distinct: column ? distinct : null }
+    const next: TableInfo = {
+      totalRows: info.totalRows,
+      filtered: appliedFilter !== '',
+      column,
+      distinct: column ? distinct : null,
+      hasCellSelection: selectedCell !== null,
+      hasSchemaSelection: schemaColumn !== null,
+    }
     untrack(() => oninfo(next))
   })
 
@@ -111,6 +126,7 @@
       filterInput = ''
       appliedFilter = ''
       selectedColumn = null
+      selectedCell = null
       distinct = null
       menu = null
     })
@@ -121,7 +137,10 @@
     const id = selected
     untrack(() => {
       const column = table?.columns.find((c) => c.id === id)
-      if (column) selectedColumn = column.name
+      if (column) {
+        if (selectedColumn !== column.name) selectedCell = null
+        selectedColumn = column.name
+      }
     })
   })
 
@@ -173,11 +192,31 @@
     ondatachanged()
   }
 
+  /** Copies the selected cell (or column when selected by header/Data pane, or schema row). */
+  export async function copySelection(): Promise<{ text: string; label: string } | null> {
+    if (mode === 'grid') return (await grid?.copySelection()) ?? null
+    const c = schemaColumn
+    if (!c) return null
+    const text = [c.name, c.dataType, KIND[c.kind] ?? c.kind, c.sourceColumn ?? '', c.formatString ?? '', c.summarizeBy ?? '', c.hidden ? 'Yes' : 'No'].join('\t')
+    return { text, label: `column '${c.name}'` }
+  }
+
+  async function copyFromMenu(kind: 'cell' | 'column', colName: string) {
+    if (!grid) return
+    const res = kind === 'cell' ? await grid.copySelection() : await grid.copyColumn(colName)
+    if (res) oncopytext?.(res.text, res.label)
+  }
+
   const menuItems = $derived.by<MenuEntry[]>(() => {
     if (!menu || !table) return []
     const c = menu.column
     const entries: MenuEntry[] = [
       { label: c.name, header: true },
+      ...(menu.row != null
+        ? [{ label: 'Copy cell', icon: 'copy' as const, onclick: () => menuAction(() => void copyFromMenu('cell', c.name)) }]
+        : []),
+      { label: 'Copy column', icon: 'copy', onclick: () => menuAction(() => void copyFromMenu('column', c.name)) },
+      { label: '', separator: true },
       { label: 'Sort ascending', icon: 'sortAsc', onclick: () => menuAction(() => (sort = { column: c.name, ascending: true })) },
       { label: 'Sort descending', icon: 'sortDesc', onclick: () => menuAction(() => (sort = { column: c.name, ascending: false })) },
       { label: 'Clear sort', icon: 'close', enabled: sort?.column === c.name, onclick: () => menuAction(() => (sort = null)) },
@@ -292,14 +331,21 @@
       <div class="grid-area">
         <div class="grid-wrap">
           <DataGrid
+            bind:this={grid}
             table={table.name}
             {sort}
             filter={appliedFilter}
             {version}
             {selectedColumn}
+            bind:selectedCell
             onsort={cycleSort}
             onselectcolumn={selectColumn}
-            oncolumnmenu={(column, x, y) => (menu = { column, x, y })}
+            oncolumnmenu={(column, x, y) => {
+              selectedCell = null
+              selectedColumn = column.name
+              menu = { column, x, y }
+            }}
+            oncellmenu={(row, column, x, y) => (menu = { column, row, x, y })}
             oninfo={(i) => (info = i)}
           />
         </div>

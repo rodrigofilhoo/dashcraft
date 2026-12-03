@@ -49,11 +49,12 @@ pub mod source;
 pub mod theme;
 pub mod writer;
 
-pub use convert::to_report_ast;
+pub use convert::{to_report_ast, visual_to_pbir};
 pub use error::{PbirError, codes};
 pub use json::{JsonStyle, KeyOrder, json_identical};
 pub use legacy::{
     LegacyReport, TextEncoding, legacy_to_report_ast, read_legacy_layout, read_legacy_layout_at,
+    visual_to_legacy,
 };
 pub use pbir::{
     DefinitionPbir, FilterJson, PageJson, PagesJson, Platform, ReportExtensionsJson, ReportJson,

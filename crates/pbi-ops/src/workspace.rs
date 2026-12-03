@@ -12,6 +12,7 @@ use pbi_session::{
 };
 
 use crate::canvas::CanvasStore;
+use crate::clipboard::ClipboardPayload;
 use crate::ctx::Ctx;
 use crate::error::OpError;
 use crate::path_policy::PathPolicy;
@@ -80,6 +81,9 @@ pub struct DocEntry {
     pub(crate) canvas: CanvasStore,
     /// The recovery journal of its unsaved edits ([`crate::recovery`]).
     journal: Mutex<JournalState>,
+    /// Optional parameter override recorded in the recovery journal for the
+    /// currently running mutating command (e.g. deterministic paste replay).
+    journal_params: Mutex<Option<serde_json::Value>>,
 }
 
 /// Where a document's edits are journaled.
@@ -180,6 +184,14 @@ impl DocEntry {
             JournalState::Active { id, .. } => Some(id.clone()),
             JournalState::None | JournalState::Replaying | JournalState::Untracked => None,
         }
+    }
+
+    pub(crate) fn set_journal_params(&self, params: serde_json::Value) {
+        *lock(&self.journal_params) = Some(params);
+    }
+
+    pub(crate) fn take_journal_params(&self) -> Option<serde_json::Value> {
+        lock(&self.journal_params).take()
     }
 
     /// The `doc.open` parameters that reopen the document (absolute paths).
@@ -454,6 +466,7 @@ pub struct Workspace {
     max_documents: usize,
     open_hook: RwLock<Option<OpenHook>>,
     recovery: RwLock<Option<RecoveryStore>>,
+    clipboard: Mutex<Option<ClipboardPayload>>,
 }
 
 impl fmt::Debug for Workspace {
@@ -489,7 +502,27 @@ impl Workspace {
             max_documents: DEFAULT_MAX_DOCUMENTS,
             open_hook: RwLock::new(None),
             recovery: RwLock::new(None),
+            clipboard: Mutex::new(None),
         }
+    }
+
+    /// Current structured visual clipboard payload, if any.
+    #[must_use]
+    pub fn clipboard(&self) -> Option<ClipboardPayload> {
+        lock(&self.clipboard).clone()
+    }
+
+    /// Replaces the structured visual clipboard payload.
+    pub fn set_clipboard(&self, payload: Option<ClipboardPayload>) {
+        *lock(&self.clipboard) = payload;
+    }
+
+    /// Mutates the structured visual clipboard payload under its lock.
+    pub(crate) fn with_clipboard_mut<R>(
+        &self,
+        f: impl FnOnce(&mut Option<ClipboardPayload>) -> R,
+    ) -> R {
+        f(&mut lock(&self.clipboard))
     }
 
     /// Caps the number of open documents.
@@ -609,6 +642,7 @@ impl Workspace {
             op_lock: Arc::new(tokio::sync::Mutex::new(())),
             canvas: CanvasStore::default(),
             journal: Mutex::new(JournalState::None),
+            journal_params: Mutex::new(None),
         });
         docs.insert(n, Arc::clone(&entry));
         Ok(entry)

@@ -37,6 +37,8 @@ export interface RibbonButton {
   title?: string
   /** Toggle buttons (Show panes, Page view) show their state. */
   pressed?: boolean
+  /** Prevent pointerdown from moving focus away from an active editor or input. */
+  preserveFocus?: boolean
   onclick?: () => void
   /** Dropdown items: the button opens a menu (`split`: only the arrow does). */
   menu?: MenuItem[]
@@ -101,6 +103,7 @@ export function button(
     enabled,
     title: options.title ?? (enabled ? undefined : NOT_AVAILABLE),
     pressed: options.pressed,
+    preserveFocus: options.preserveFocus,
     onclick: options.onclick,
     menu: options.menu,
     split: options.split,

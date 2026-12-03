@@ -196,10 +196,15 @@ pub(crate) fn pbip_output(doc: &OpenedDocument) -> Result<PbipOutput, CoreError>
                 report: legacy,
                 ..
             } => {
-                let layout = serde_json::to_vec(&legacy.layout)
+                let original = |rel: &str| doc.container.read(&join(src_folder, rel)).ok();
+                let style = original("report.json")
+                    .map_or_else(pbi_pbir::JsonStyle::compact, |bytes| {
+                        pbi_pbir::JsonStyle::detect(&bytes)
+                    });
+                let layout = style
+                    .to_vec(&legacy.layout)
                     .map_err(|e| CoreError::Save(format!("report `{name}`: {e}")))?;
                 out.put(join(&folder, "report.json"), layout);
-                let original = |rel: &str| doc.container.read(&join(src_folder, rel)).ok();
                 let definition = match original("definition.pbir") {
                     Some(bytes) => bytes,
                     None => binding()?,

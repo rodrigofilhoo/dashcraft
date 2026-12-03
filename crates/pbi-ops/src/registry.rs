@@ -243,15 +243,15 @@ impl Registry {
         spec.validate(&params)?;
         let ctx = ctx.for_command(meta.id, self);
         ctx.check_cancelled()?;
-        let lock = if meta.mutates_document {
+        let mutating_entry = if meta.mutates_document {
             params
                 .get("docId")
                 .and_then(Value::as_str)
                 .and_then(|d| ws.find(d))
-                .map(|entry| entry.op_lock())
         } else {
             None
         };
+        let lock = mutating_entry.as_ref().map(|entry| entry.op_lock());
         let _guard = match lock {
             Some(lock) => Some(tokio::select! {
                 biased;
@@ -260,18 +260,17 @@ impl Registry {
             }),
             None => None,
         };
+        if let Some(entry) = &mutating_entry {
+            let _ = entry.take_journal_params();
+        }
         // Recovery journals (crate::recovery): the document and its revision
         // before the command, while it holds the document's lock.
         let journal = match ws.recovery() {
-            Some(store) if meta.mutates_document => params
-                .get("docId")
-                .and_then(Value::as_str)
-                .and_then(|d| ws.find(d))
-                .map(|entry| {
-                    let history = entry.session().document_history();
-                    (store, entry, history, params.clone())
-                }),
-            _ => None,
+            Some(store) => mutating_entry.as_ref().map(|entry| {
+                let history = entry.session().document_history();
+                (store, Arc::clone(entry), history, params.clone())
+            }),
+            None => None,
         };
         tracing::debug!(command = meta.id, caller = ?ctx.caller(), "running");
         let run = CatchUnwind::new(spec.call(ws, params, &ctx), meta.id);
@@ -280,11 +279,19 @@ impl Registry {
             () = ctx.cancel_token().cancelled() => Err(OpError::cancelled()),
             result = run => result,
         };
+        let journal_params = mutating_entry
+            .as_ref()
+            .and_then(|entry| entry.take_journal_params());
         if let (Ok(_), Some((store, entry, before, params))) = (&result, journal) {
             match meta.id {
                 "doc.save" | "doc.saveAs" | "doc.reload" | "doc.close" => entry.end_journal(&store),
                 _ if entry.session().document_history().revision != before.revision => {
-                    entry.journal_edit(&store, meta.id, params, before.dirty);
+                    entry.journal_edit(
+                        &store,
+                        meta.id,
+                        journal_params.unwrap_or(params),
+                        before.dirty,
+                    );
                 }
                 _ => {}
             }

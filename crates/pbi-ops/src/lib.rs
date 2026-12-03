@@ -48,6 +48,7 @@
 
 pub mod batch;
 pub mod canvas;
+pub mod clipboard;
 mod command;
 pub mod commands;
 mod ctx;
@@ -66,6 +67,7 @@ pub mod rpc;
 pub mod watch;
 mod workspace;
 
+pub use clipboard::ClipboardPayload;
 pub use command::{
     BoxFuture, CallFn, Category, Command, CommandMeta, CommandSpec, output_schema, params_schema,
     parse_params,

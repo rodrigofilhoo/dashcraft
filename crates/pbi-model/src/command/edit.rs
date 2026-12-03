@@ -371,6 +371,51 @@ impl Command for SetVisualObjects {
     }
 }
 
+/// Replaces a visual's `objects` and `container_objects` atomically.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetVisualFormatting {
+    pub visual: ObjectId,
+    pub objects: serde_json::Value,
+    pub container_objects: serde_json::Value,
+}
+
+impl Command for SetVisualFormatting {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .and_then(|p| p.visuals.get_mut(visual))
+            .ok_or(CommandError::NotFound(self.visual))?;
+        let old_objects = mem::replace(&mut slot.objects, self.objects.clone());
+        let old_container_objects =
+            mem::replace(&mut slot.container_objects, self.container_objects.clone());
+        let differs =
+            old_objects != self.objects || old_container_objects != self.container_objects;
+        let events = changed(self.visual, differs);
+        Ok(Applied::new(
+            SetVisualFormatting {
+                visual: self.visual,
+                objects: old_objects,
+                container_objects: old_container_objects,
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Edit visual formatting".to_owned()
+    }
+}
+
 /// Replaces a report, page or visual filter's condition and source JSON
 /// (`raw`, which holds its `filter` definition) together.
 #[derive(Debug, Clone, PartialEq)]

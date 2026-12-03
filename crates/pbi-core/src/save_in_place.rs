@@ -47,7 +47,10 @@ use pbi_model::{
     Document, FieldExpr, Filter, Model, ObjectId, Position, Rename, Report, SourceFormat, Visual,
     names_eq,
 };
-use pbi_pbir::{JsonStyle, PbirReport, ReportExtensionsJson};
+use pbi_pbir::pbir::VisualInteractionJson;
+use pbi_pbir::{
+    JsonStyle, PbirFile, PbirFileKind, PbirReport, PbirVisual, ReportExtensionsJson, visual_to_pbir,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Number, Value};
@@ -325,16 +328,18 @@ pub fn save_in_place(
 
 /// `baseline` (a document as opened or last saved) with the model and
 /// reports of `current` (an edited state of `baseline.document`), its PBIR
-/// report sources updated to match: net table, column and measure renames
-/// applied to the report JSON and moved or resized visuals patched. This
-/// is what [`save_in_place`] and [`save_as_project`] write, and what
-/// [`pbip_files`](crate::pbip_files) and [`pbit_bytes`](crate::pbit_bytes)
-/// need to export a document with unsaved edits.
+/// and legacy report sources updated to match: net table, column and measure
+/// renames applied, moved or resized visuals patched, formatting (`objects`,
+/// `container_objects`), filter definitions, visual additions/deletions and
+/// `visualInteractions` synced. This is what [`save_in_place`] and
+/// [`save_as_project`] write, and what [`pbip_files`](crate::pbip_files)
+/// and [`pbit_bytes`](crate::pbit_bytes) need to export a document with
+/// unsaved edits.
 ///
 /// # Errors
 /// [`CoreError::Save`] when the reports have changes that cannot be
-/// written yet: report changes other than renames and visual positions,
-/// or any change to a legacy layout (`report.json`, PBIX `Layout`).
+/// written yet (such as page additions/deletions/renames, report-level
+/// measure edits other than renames, or structural edits to existing visuals).
 pub fn edited_document(
     baseline: &OpenedDocument,
     current: &Document,
@@ -594,13 +599,30 @@ impl Project {
         safe_path(&self.root, rel)
     }
 
-    /// Deletes `rel` if it exists. Returns whether it did.
+    /// Deletes `rel` if it exists, then prunes empty parent directories up to
+    /// (not including) the item scope folder. Returns whether the file existed.
     fn delete(&self, rel: &str) -> Result<bool, (String, String)> {
         let abs = self.path(rel)?;
         match fs::remove_file(&abs) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                self.prune_empty_parents(&abs);
+                Ok(true)
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err((rel.to_owned(), e.to_string())),
+        }
+    }
+
+    fn prune_empty_parents(&self, file: &Path) {
+        let mut dir = file.parent();
+        while let Some(d) = dir {
+            if d == self.root
+                || self.scopes.iter().any(|s| self.root.join(s) == d)
+                || fs::remove_dir(d).is_err()
+            {
+                break;
+            }
+            dir = d.parent();
         }
     }
 }
@@ -796,11 +818,26 @@ fn refresh_sources(synced: &mut OpenedDocument, after: &PbipOutput) {
             continue;
         };
         let prefix = format!("{folder}/");
+        report.files.retain(|rel, _| {
+            !matches!(PbirFileKind::of(rel), PbirFileKind::Visual { .. })
+                || after
+                    .files
+                    .iter()
+                    .any(|(p, _)| p.strip_prefix(&prefix) == Some(rel.as_str()))
+        });
         for (path, bytes) in &after.files {
-            if let Some(rel) = path.strip_prefix(&prefix)
-                && let Some(file) = report.files.get_mut(rel)
-            {
-                bytes.clone_into(&mut file.bytes);
+            if let Some(rel) = path.strip_prefix(&prefix) {
+                if let Some(file) = report.files.get_mut(rel) {
+                    bytes.clone_into(&mut file.bytes);
+                } else if matches!(PbirFileKind::of(rel), PbirFileKind::Visual { .. }) {
+                    report.files.insert(
+                        rel.to_owned(),
+                        PbirFile {
+                            bytes: bytes.clone(),
+                            parsed: true,
+                        },
+                    );
+                }
             }
         }
     }
@@ -1048,18 +1085,25 @@ fn renamed_reports(baseline: &Document, renames: &[Rename]) -> Vec<Report> {
     reports
 }
 
-/// The renamed baseline reports with the current visual positions, visual
-/// `objects` (persisted slicer state) and filter definitions: what the
-/// current reports must be for the save to write all of their changes.
+#[derive(Hash, PartialEq, Eq)]
+enum VisualKey {
+    Id(ObjectId),
+    Name(String),
+}
+
+fn visual_key(v: &Visual) -> VisualKey {
+    if v.id.is_assigned() {
+        VisualKey::Id(v.id)
+    } else {
+        VisualKey::Name(v.name.clone())
+    }
+}
+
+/// The renamed baseline reports with the current visual positions,
+/// formatting (`objects`, `container_objects`), filter definitions,
+/// visual additions/deletions and `visualInteractions`: what the current
+/// reports must be for the save to write all of their changes.
 fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
-    let visuals: HashMap<ObjectId, &Visual> = current
-        .reports
-        .iter()
-        .flat_map(|r| &r.pages)
-        .flat_map(|p| &p.visuals)
-        .filter(|v| v.id.is_assigned())
-        .map(|v| (v.id, v))
-        .collect();
     let filters: HashMap<ObjectId, &Filter> = current
         .reports
         .iter()
@@ -1069,10 +1113,27 @@ fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
         .collect();
     let mut reports = renamed.to_vec();
     for (i, report) in reports.iter_mut().enumerate() {
-        for visual in report.pages.iter_mut().flat_map(|p| &mut p.visuals) {
-            if let Some(now) = visuals.get(&visual.id) {
-                now.position.clone_into(&mut visual.position);
-                now.objects.clone_into(&mut visual.objects);
+        let Some(now_report) = current.reports.get(i) else {
+            continue;
+        };
+        if report.pages.len() == now_report.pages.len() {
+            for (page, cp) in report.pages.iter_mut().zip(&now_report.pages) {
+                let mut old_visuals: HashMap<VisualKey, Visual> = std::mem::take(&mut page.visuals)
+                    .into_iter()
+                    .map(|v| (visual_key(&v), v))
+                    .collect();
+                for cv in &cp.visuals {
+                    if let Some(mut rv) = old_visuals.remove(&visual_key(cv)) {
+                        cv.position.clone_into(&mut rv.position);
+                        cv.objects.clone_into(&mut rv.objects);
+                        cv.container_objects.clone_into(&mut rv.container_objects);
+                        page.visuals.push(rv);
+                    } else {
+                        page.visuals.push(cv.clone());
+                    }
+                }
+                cp.visual_interactions
+                    .clone_into(&mut page.visual_interactions);
             }
         }
         for filter in all_filters_mut(report) {
@@ -1083,10 +1144,8 @@ fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
         }
         // The DAX of report-level measures is rewritten by renames (and
         // only by them): take it as it is now.
-        if let Some(now) = current.reports.get(i)
-            && now.measures.len() == report.measures.len()
-        {
-            for (m, now) in report.measures.iter_mut().zip(&now.measures) {
+        if now_report.measures.len() == report.measures.len() {
+            for (m, now) in report.measures.iter_mut().zip(&now_report.measures) {
                 now.expression.clone_into(&mut m.expression);
             }
         }
@@ -1193,10 +1252,23 @@ fn sync_reports(
                     patch_report_measures(extensions, after, renames)?;
                 }
             }
-            ReportSource::Legacy { .. } => {
-                if before != after {
+            ReportSource::Legacy { report: legacy, .. } => {
+                if !renames.is_empty() {
+                    legacy
+                        .apply_renames(renames)
+                        .map_err(|e| CoreError::Save(e.to_string()))?;
+                }
+                for (page, visual, old, new) in moved_visuals(before, after) {
+                    legacy
+                        .patch_visual_position(page, visual, old, new)
+                        .map_err(|e| CoreError::Save(e.to_string()))?;
+                }
+                if let Some(renamed) = renamed.get(i) {
+                    sync_legacy_state(legacy, renamed, after)?;
+                }
+                if before.measures != after.measures {
                     return Err(CoreError::Save(format!(
-                        "report `{}` uses the legacy layout (report.json or a PBIX Layout), which DashCraft cannot update yet: undo the renames that reach its visuals, the visual moves and the saved slicer and filter state before saving",
+                        "report `{}` uses the legacy layout and cannot store report-level measures",
                         after.name
                     )));
                 }
@@ -1482,9 +1554,9 @@ fn patch_position(
     Ok(())
 }
 
-/// Writes the visual `objects` and filter definitions that differ between
-/// `before` (renamed baseline) and `after` into the PBIR files: only the
-/// `visual.objects` and `filterConfig.filters[].filter` values.
+/// Writes the visual `objects`, `visualContainerObjects`, filter definitions,
+/// visual additions/deletions and `visualInteractions` that differ between
+/// `before` (renamed baseline) and `after` into the PBIR files.
 fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Result<(), CoreError> {
     let name = after.name.clone();
     let missing = |what: String| {
@@ -1514,8 +1586,56 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
             patch_filters(&mut pbir_page.page.filter_config, &bp.filters, &ap.filters)
                 .map_err(|f| missing(format!("filter `{f}` of page `{page_name}`")))?;
         }
-        for (bv, av) in bp.visuals.iter().zip(&ap.visuals) {
-            if bv.objects == av.objects && bv.filters == av.filters {
+        if bp.visual_interactions != ap.visual_interactions {
+            pbir_page.page.visual_interactions = (!ap.visual_interactions.is_empty()).then(|| {
+                ap.visual_interactions
+                    .iter()
+                    .map(|vi| VisualInteractionJson {
+                        source: Some(vi.source.clone()),
+                        target: Some(vi.target.clone()),
+                        interaction_type: Some(vi.kind.as_str().to_owned()),
+                        ..VisualInteractionJson::default()
+                    })
+                    .collect()
+            });
+        }
+
+        let old_visuals: HashMap<VisualKey, &Visual> =
+            bp.visuals.iter().map(|v| (visual_key(v), v)).collect();
+        let after_keys: HashSet<VisualKey> = ap.visuals.iter().map(visual_key).collect();
+
+        // Remove deleted visuals and drop their files from `report.files`.
+        let mut removed_paths = Vec::new();
+        for bv in &bp.visuals {
+            if after_keys.contains(&visual_key(bv)) {
+                continue;
+            }
+            if let Some(pos) = pbir_page
+                .visuals
+                .iter()
+                .position(|v| v.visual.name.as_deref().unwrap_or(&v.dir) == bv.name)
+            {
+                let removed = pbir_page.visuals.remove(pos);
+                removed_paths.push(pbir_page.visual_path(&removed));
+            }
+        }
+        for path in removed_paths {
+            report.files.shift_remove(&path);
+        }
+
+        for av in &ap.visuals {
+            let Some(bv) = old_visuals.get(&visual_key(av)) else {
+                let vc = visual_to_pbir(av).map_err(|e| CoreError::Save(e.to_string()))?;
+                pbir_page.visuals.push(PbirVisual {
+                    dir: av.name.clone(),
+                    visual: vc,
+                });
+                continue;
+            };
+            if bv.objects == av.objects
+                && bv.container_objects == av.container_objects
+                && bv.filters == av.filters
+            {
                 continue;
             }
             let visual_name = av.name.as_str();
@@ -1525,10 +1645,24 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
                 .find(|v| v.visual.name.as_deref().unwrap_or(&v.dir) == visual_name)
                 .ok_or_else(|| missing(format!("visual `{visual_name}`")))?;
             if bv.objects != av.objects {
+                if av.is_group() {
+                    let group = pbir_visual.visual.visual_group.as_mut().ok_or_else(|| {
+                        missing(format!("the group configuration of visual `{visual_name}`"))
+                    })?;
+                    group.objects = (!av.objects.is_null()).then(|| av.objects.clone());
+                } else {
+                    let json = pbir_visual.visual.visual.as_mut().ok_or_else(|| {
+                        missing(format!("the configuration of visual `{visual_name}`"))
+                    })?;
+                    json.objects = (!av.objects.is_null()).then(|| av.objects.clone());
+                }
+            }
+            if bv.container_objects != av.container_objects && !av.is_group() {
                 let json = pbir_visual.visual.visual.as_mut().ok_or_else(|| {
                     missing(format!("the configuration of visual `{visual_name}`"))
                 })?;
-                json.objects = (!av.objects.is_null()).then(|| av.objects.clone());
+                json.visual_container_objects =
+                    (!av.container_objects.is_null()).then(|| av.container_objects.clone());
             }
             if bv.filters != av.filters {
                 patch_filters(
@@ -1538,6 +1672,62 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
                 )
                 .map_err(|f| missing(format!("filter `{f}` of visual `{visual_name}`")))?;
             }
+        }
+    }
+    Ok(())
+}
+
+fn sync_legacy_state(
+    legacy: &mut pbi_pbir::LegacyReport,
+    before: &Report,
+    after: &Report,
+) -> Result<(), CoreError> {
+    let err = |e: pbi_pbir::PbirError| CoreError::Save(e.to_string());
+    if before.filters != after.filters {
+        legacy.set_report_filters(&after.filters).map_err(err)?;
+    }
+    for (bp, ap) in before.pages.iter().zip(&after.pages) {
+        if bp == ap {
+            continue;
+        }
+        if bp.filters != ap.filters {
+            legacy
+                .set_page_filters(&ap.name, &ap.filters)
+                .map_err(err)?;
+        }
+        let old_visuals: HashMap<VisualKey, &Visual> =
+            bp.visuals.iter().map(|v| (visual_key(v), v)).collect();
+        let after_keys: HashSet<VisualKey> = ap.visuals.iter().map(visual_key).collect();
+
+        for bv in &bp.visuals {
+            if !after_keys.contains(&visual_key(bv)) {
+                legacy.remove_visual(&ap.name, &bv.name).map_err(err)?;
+            }
+        }
+        for av in &ap.visuals {
+            let Some(bv) = old_visuals.get(&visual_key(av)) else {
+                legacy.add_visual(&ap.name, av).map_err(err)?;
+                continue;
+            };
+            let objects_changed = bv.objects != av.objects;
+            let container_objects_changed = bv.container_objects != av.container_objects;
+            let filters_changed = bv.filters != av.filters;
+            if objects_changed || container_objects_changed || filters_changed {
+                legacy
+                    .sync_visual_state(
+                        &ap.name,
+                        av,
+                        objects_changed,
+                        container_objects_changed,
+                        filters_changed,
+                    )
+                    .map_err(err)?;
+            }
+        }
+        if bp.visual_interactions != ap.visual_interactions {
+            legacy
+                .set_page_interactions(&ap.name, &ap.visual_interactions)
+                .map_err(err)?;
         }
     }
     Ok(())

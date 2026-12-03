@@ -437,6 +437,13 @@ impl Session {
         name
     }
 
+    /// A new visual container name (20 lowercase hex characters) from the
+    /// session's [`IdentifierGenerator`].
+    #[must_use]
+    pub fn new_visual_name(&self) -> String {
+        self.inner.identifiers.visual_name()
+    }
+
     /// `true` if the document has a semantic model.
     #[must_use]
     pub fn has_model(&self) -> bool {

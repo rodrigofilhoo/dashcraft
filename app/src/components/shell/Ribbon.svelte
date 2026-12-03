@@ -187,6 +187,7 @@
       hasMenu={!!b.menu}
       split={!!b.split}
       menuOpen={menu?.label === b.label}
+      preserveFocus={!!b.preserveFocus}
       onclick={(e) => press(b, e.currentTarget as HTMLElement)}
       onmenu={(anchor) => openMenu(b, anchor)}
     />

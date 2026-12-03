@@ -2282,3 +2282,426 @@ fn renames_follow_report_level_measures_whose_names_are_taken() {
         )
         .unwrap();
 }
+
+#[test]
+fn set_visual_formatting_round_trips_atomically() {
+    let mut doc = sample_document();
+    let slicer = doc.reports[0].pages[0].visuals[0].id;
+    let objects = serde_json::json!({"general": [{"properties": {"orientation": {"expr": {"Literal": {"Value": "'Horizontal'"}}}}}]});
+    let container_objects = serde_json::json!({
+        "title": [{"properties": {"show": {"expr": {"Literal": {"Value": "true"}}}}}],
+        "border": [{"properties": {"show": {"expr": {"Literal": {"Value": "false"}}}}}]
+    });
+    assert_round_trip(
+        &mut doc,
+        SetVisualFormatting {
+            visual: slicer,
+            objects: objects.clone(),
+            container_objects: container_objects.clone(),
+        },
+        |doc, events| {
+            let v = &doc.reports[0].pages[0].visuals[0];
+            assert_eq!(v.objects, objects);
+            assert_eq!(v.container_objects, container_objects);
+            assert_eq!(events, [ChangeEvent::ObjectChanged { id: slicer }]);
+        },
+    );
+
+    // No-op formatting edit emits no events and does not mark history dirty.
+    let (objects, container_objects) = {
+        let current = &doc.reports[0].pages[0].visuals[0];
+        (current.objects.clone(), current.container_objects.clone())
+    };
+    let mut history = History::new();
+    let events = history
+        .execute(
+            &mut doc,
+            SetVisualFormatting {
+                visual: slicer,
+                objects,
+                container_objects,
+            },
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert!(!history.is_dirty());
+
+    let page_id = doc.reports[0].pages[0].id;
+    let err = SetVisualFormatting {
+        visual: page_id,
+        objects: serde_json::Value::Null,
+        container_objects: serde_json::Value::Null,
+    }
+    .apply(&mut doc)
+    .unwrap_err();
+    assert!(matches!(err, CommandError::WrongKind { .. }), "{err:?}");
+}
+
+#[test]
+fn add_visuals_assigns_fresh_ids_round_trips_and_validates() {
+    use crate::query::Filter;
+    use crate::report::{InteractionKind, Visual, VisualInteraction, VisualKind};
+
+    let mut doc = sample_document();
+    let original = doc.clone();
+    let page_id = doc.reports[0].pages[0].id;
+    let existing_name = doc.reports[0].pages[0].visuals[0].name.clone();
+
+    let grp = Visual {
+        id: ObjectId(99_001), // ignored
+        name: "copied_grp".into(),
+        kind: VisualKind::Group,
+        position: Position {
+            x: 20.0,
+            y: 20.0,
+            z: 20000.0,
+            width: 300.0,
+            height: 200.0,
+            ..Position::default()
+        },
+        ..Visual::default()
+    };
+    let child = Visual {
+        id: ObjectId(99_002), // ignored
+        name: "copied_child".into(),
+        visual_type: "cardVisual".into(),
+        parent_group_name: Some("copied_grp".into()),
+        position: Position {
+            x: 10.0,
+            y: 10.0,
+            z: 21000.0,
+            width: 150.0,
+            height: 80.0,
+            ..Position::default()
+        },
+        filters: vec![Filter {
+            id: ObjectId(99_003), // ignored
+            name: "f-copied".into(),
+            ..Filter::default()
+        }],
+        ..Visual::default()
+    };
+    let interactions = vec![VisualInteraction {
+        source: "copied_child".into(),
+        target: existing_name.clone(),
+        kind: InteractionKind::NoFilter,
+    }];
+
+    let first_id = doc.ids.peek();
+    let mut history = History::new();
+    let events = history
+        .execute(
+            &mut doc,
+            AddVisuals {
+                page: page_id,
+                visuals: vec![grp, child],
+                interactions: interactions.clone(),
+            },
+        )
+        .unwrap();
+
+    let page = &doc.reports[0].pages[0];
+    let added_grp = page.visual("copied_grp").unwrap();
+    let added_child = page.visual("copied_child").unwrap();
+    assert_eq!(added_grp.id, first_id);
+    assert_ne!(added_grp.id, ObjectId(99_001));
+    assert_eq!(added_child.id, ObjectId(first_id.get() + 1));
+    assert_eq!(added_child.filters[0].id, ObjectId(first_id.get() + 2));
+    assert!(matches!(
+        doc.locate(added_child.filters[0].id),
+        Some(ObjectPath::VisualFilter { .. })
+    ));
+    assert_eq!(
+        events,
+        [
+            ChangeEvent::ObjectAdded { id: added_grp.id },
+            ChangeEvent::ObjectAdded { id: added_child.id },
+        ]
+    );
+    assert_eq!(
+        page.interaction("copied_child", &existing_name),
+        Some(&InteractionKind::NoFilter)
+    );
+
+    let after = doc.clone();
+    let (grp_id, child_id, filter_id) = (added_grp.id, added_child.id, added_child.filters[0].id);
+
+    // Undo removes added visuals and interactions without rewinding ID generator.
+    let undo_events = history.undo(&mut doc).unwrap();
+    assert_eq!(
+        undo_events,
+        [
+            ChangeEvent::ObjectRemoved { id: grp_id },
+            ChangeEvent::ObjectRemoved { id: child_id },
+        ]
+    );
+    assert_same_content(&doc, &original);
+    assert!(doc.locate(grp_id).is_none());
+    assert!(doc.locate(child_id).is_none());
+    assert!(doc.locate(filter_id).is_none());
+    assert!(!history.is_dirty());
+
+    // Redo restores the exact same ObjectIds and state.
+    let redo_events = history.redo(&mut doc).unwrap();
+    assert_eq!(
+        redo_events,
+        [
+            ChangeEvent::ObjectAdded { id: grp_id },
+            ChangeEvent::ObjectAdded { id: child_id },
+        ]
+    );
+    assert_eq!(doc, after);
+
+    // Undoing and adding another visual never reuses prior IDs.
+    history.undo(&mut doc).unwrap();
+    let next_id = doc.ids.peek();
+    assert!(next_id > filter_id);
+    history
+        .execute(
+            &mut doc,
+            AddVisuals {
+                page: page_id,
+                visuals: vec![Visual {
+                    name: "fresh_visual".into(),
+                    visual_type: "shape".into(),
+                    ..Visual::default()
+                }],
+                interactions: Vec::new(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        doc.reports[0].pages[0].visual("fresh_visual").unwrap().id,
+        next_id
+    );
+
+    // Validation failures leave the document untouched.
+    let before_err = doc.clone();
+    let check_err = |doc: &mut Document, cmd: AddVisuals| {
+        let err = cmd.apply(doc).unwrap_err();
+        assert_eq!(*doc, before_err);
+        err
+    };
+    assert!(matches!(
+        check_err(
+            &mut doc,
+            AddVisuals {
+                page: page_id,
+                visuals: vec![Visual {
+                    name: "   ".into(),
+                    ..Visual::default()
+                }],
+                interactions: Vec::new(),
+            }
+        ),
+        CommandError::InvalidName(_)
+    ));
+    assert!(matches!(
+        check_err(
+            &mut doc,
+            AddVisuals {
+                page: page_id,
+                visuals: vec![Visual {
+                    name: existing_name.to_uppercase(),
+                    ..Visual::default()
+                }],
+                interactions: Vec::new(),
+            }
+        ),
+        CommandError::NameConflict { .. }
+    ));
+    assert!(matches!(
+        check_err(
+            &mut doc,
+            AddVisuals {
+                page: page_id,
+                visuals: vec![
+                    Visual {
+                        name: "dup".into(),
+                        ..Visual::default()
+                    },
+                    Visual {
+                        name: "DUP".into(),
+                        ..Visual::default()
+                    },
+                ],
+                interactions: Vec::new(),
+            }
+        ),
+        CommandError::NameConflict { .. }
+    ));
+    assert!(matches!(
+        check_err(
+            &mut doc,
+            AddVisuals {
+                page: page_id,
+                visuals: vec![Visual {
+                    name: "v_ok".into(),
+                    ..Visual::default()
+                }],
+                interactions: vec![VisualInteraction {
+                    source: "v_ok".into(),
+                    target: "missing".into(),
+                    kind: InteractionKind::DataFilter,
+                }],
+            }
+        ),
+        CommandError::Rejected(_)
+    ));
+    assert!(matches!(
+        check_err(
+            &mut doc,
+            AddVisuals {
+                page: page_id,
+                visuals: vec![Visual {
+                    name: "v_ok".into(),
+                    ..Visual::default()
+                }],
+                interactions: vec![VisualInteraction {
+                    source: existing_name,
+                    target: "bar1".into(),
+                    kind: InteractionKind::NoFilter,
+                }],
+            }
+        ),
+        CommandError::Rejected(_)
+    ));
+}
+
+#[test]
+fn delete_visuals_expands_nested_groups_and_restores_exact_positions_and_interactions() {
+    use crate::query::Filter;
+    use crate::report::{InteractionKind, Visual, VisualInteraction, VisualKind};
+
+    let mut doc = sample_document();
+    // Build a page with an outer group, nested group, children, and interactions.
+    let page = &mut doc.reports[0].pages[0];
+    page.visuals.push(Visual {
+        name: "outer_grp".into(),
+        kind: VisualKind::Group,
+        position: Position {
+            x: 100.0,
+            y: 50.0,
+            z: 3000.0,
+            width: 400.0,
+            height: 250.0,
+            ..Position::default()
+        },
+        ..Visual::default()
+    });
+    page.visuals.push(Visual {
+        name: "child_a".into(),
+        visual_type: "cardVisual".into(),
+        parent_group_name: Some("outer_grp".into()),
+        filters: vec![Filter {
+            name: "f-child-a".into(),
+            ..Filter::default()
+        }],
+        ..Visual::default()
+    });
+    page.visuals.push(Visual {
+        name: "inner_grp".into(),
+        kind: VisualKind::Group,
+        parent_group_name: Some("outer_grp".into()),
+        ..Visual::default()
+    });
+    page.visuals.push(Visual {
+        name: "grandchild_b".into(),
+        visual_type: "shape".into(),
+        parent_group_name: Some("inner_grp".into()),
+        ..Visual::default()
+    });
+    page.visual_interactions.push(VisualInteraction {
+        source: "child_a".into(),
+        target: "grandchild_b".into(),
+        kind: InteractionKind::NoFilter,
+    });
+    page.visual_interactions.push(VisualInteraction {
+        source: "card1".into(),
+        target: "bar1".into(),
+        kind: InteractionKind::HighlightFilter,
+    });
+    doc.assign_ids();
+
+    let original = doc.clone();
+    let page_id = doc.reports[0].pages[0].id;
+    let slicer_id = doc.reports[0].pages[0]
+        .visual("5a1c3e7b9d2f4a6c8e0b")
+        .unwrap()
+        .id;
+    let outer_id = doc.reports[0].pages[0].visual("outer_grp").unwrap().id;
+    let child_a_id = doc.reports[0].pages[0].visual("child_a").unwrap().id;
+    let inner_id = doc.reports[0].pages[0].visual("inner_grp").unwrap().id;
+    let grandchild_id = doc.reports[0].pages[0].visual("grandchild_b").unwrap().id;
+
+    // Delete the slicer (index 0, referenced in visual_interactions) and outer_grp
+    // (which must expand to outer_grp, child_a, inner_grp, grandchild_b even when
+    // grandchild_b is also listed explicitly).
+    let mut history = History::new();
+    let events = history
+        .execute(
+            &mut doc,
+            DeleteVisuals {
+                page: page_id,
+                visuals: vec![grandchild_id, outer_id, slicer_id],
+            },
+        )
+        .unwrap();
+
+    assert_eq!(
+        events,
+        [
+            ChangeEvent::ObjectRemoved { id: slicer_id },
+            ChangeEvent::ObjectRemoved { id: outer_id },
+            ChangeEvent::ObjectRemoved { id: child_a_id },
+            ChangeEvent::ObjectRemoved { id: inner_id },
+            ChangeEvent::ObjectRemoved { id: grandchild_id },
+        ]
+    );
+
+    let remaining_names: Vec<_> = doc.reports[0].pages[0]
+        .visuals
+        .iter()
+        .map(|v| v.name.as_str())
+        .collect();
+    assert_eq!(remaining_names, ["card1", "bar1"]);
+    assert_eq!(
+        doc.reports[0].pages[0].visual_interactions,
+        [VisualInteraction {
+            source: "card1".into(),
+            target: "bar1".into(),
+            kind: InteractionKind::HighlightFilter,
+        }]
+    );
+
+    let after = doc.clone();
+    let undo_events = history.undo(&mut doc).unwrap();
+    assert_eq!(
+        undo_events,
+        [
+            ChangeEvent::ObjectAdded { id: slicer_id },
+            ChangeEvent::ObjectAdded { id: outer_id },
+            ChangeEvent::ObjectAdded { id: child_a_id },
+            ChangeEvent::ObjectAdded { id: inner_id },
+            ChangeEvent::ObjectAdded { id: grandchild_id },
+        ]
+    );
+    assert_eq!(doc, original);
+
+    history.redo(&mut doc).unwrap();
+    assert_eq!(doc, after);
+
+    history.undo(&mut doc).unwrap();
+    assert_eq!(doc, original);
+
+    // Rejects a visual belonging to another page without mutating the document.
+    let page2_visual = doc.reports[0].pages[1].visuals[0].id;
+    let err = DeleteVisuals {
+        page: page_id,
+        visuals: vec![page2_visual],
+    }
+    .apply(&mut doc)
+    .unwrap_err();
+    assert!(matches!(err, CommandError::Rejected(_)), "{err:?}");
+    assert_eq!(doc, original);
+}

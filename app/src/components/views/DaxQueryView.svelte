@@ -33,6 +33,7 @@
     Tooltip,
   } from '../../lib/craft'
   import * as backend from '../../lib/backend'
+  import { copyFromTextControl, cutFromTextControl, pasteIntoTextControl } from '../../lib/clipboardDom'
 
   // DAX query view: a query editor (line numbers, Ctrl/⌘ + / to comment), the command bar
   // (Run = F5 or Ctrl/⌘ + Enter, Cancel), the results grid ("Result n of m", copy as TSV) and
@@ -106,6 +107,25 @@
     tabs = [...tabs, t]
     active = t.id
     if (runNow) queueMicrotask(() => void run())
+  }
+
+  /** Copies the selected DAX query text (or current line) for the Home → Clipboard ribbon. */
+  export function copy(): string | null {
+    if (!tab) return null
+    if (editor) return copyFromTextControl(editor)
+    return tab.text.length > 0 ? tab.text : null
+  }
+
+  /** Cuts the selected DAX query text (or current line) for the Home → Clipboard ribbon. */
+  export function cut(): string | null {
+    if (!tab || !editor) return null
+    return cutFromTextControl(editor)
+  }
+
+  /** Pastes plain text at the DAX query editor cursor / selection. */
+  export function paste(text: string): boolean {
+    if (!tab || !editor) return false
+    return pasteIntoTextControl(editor, text)
   }
 
   function closeTab(id: number) {

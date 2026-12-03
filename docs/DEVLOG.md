@@ -5,6 +5,42 @@ every wave or merged change ([AGENTS.md §9](../AGENTS.md#9-dev-log)); details l
 the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by short hash
 (`git show <hash>`) once it is known; the entries below predate the current history and carry none.
 
+## 2026-12-02
+
+### Home → Clipboard (Paste, Cut, Copy, Format Painter) and report persistence
+
+- **What**: implemented the Home → Clipboard ribbon group (**Paste**, **Cut**, **Copy**,
+  **Format painter**) end-to-end across all layers:
+  - `pbi-model`: undoable `AddVisuals`, `DeleteVisuals` (expanding groups and preserving
+    `visualInteractions` on inverse restore), and `SetVisualFormatting`.
+  - `pbi-session`: `IdentifierGenerator::visual_name` (20 lowercase hex chars, random or
+    sequential per ADR-0014).
+  - `pbi-pbir` and `pbi-core`: `visual_to_pbir`, legacy layout mutation sync
+    (`LegacyVisualContainerJson`, `LegacySectionConfigJson`), and `save_in_place` /
+    `save_as_project` / `export_pbit` support for added/deleted visuals, empty `visuals/<v>/`
+    directory cleanup, `visualInteractions`, and `visualContainerObjects` while keeping untouched
+    files byte-identical.
+  - `pbi-ops`: `clipboard.rs` (`ClipboardPayload` v1 `dashcraft.visuals` and Power BI Desktop
+    `merge_formatting` rules for same-type, cross-type, and group cascade targets), `CanvasStore`
+    invalidation on delete, recovery journal replay for paste/cut/delete/format-painter, and 5
+    registry commands (`report.visual.delete`, `report.clipboard.copy`, `report.clipboard.cut`,
+    `report.clipboard.paste`, `report.formatPainter.apply`), regenerating `docs/COMMANDS.md` and
+    `app/src/lib/ops.gen.ts`.
+  - `app/`: `lib/clipboard.ts`, `lib/clipboardDom.ts`, Ribbon wiring with `preserveFocus`,
+    `ReportCanvas` one-shot Format Painter and visual/page right-click menus, `DataGrid`/`TableView`
+    cell & column selection copy, `DaxQueryView`/`TmdlView` clipboard hooks, `App.svelte`
+    shortcuts (`Ctrl/⌘+C/X/V`, `Delete`/`Backspace`, `Esc`), and `app/docs/desktop-ui-reference.md`.
+- **Why**: bring Power BI Desktop-parity Clipboard and Format Painter workflows to Report, Table,
+  DAX query, TMDL, and Model views with real PBIR and PBIR-Legacy disk persistence.
+- **Numbers**: core registry commands 112 → 117; `pbi-model` 93 unit tests, `pbi-pbir` 46 tests
+  (19 unit + 11 `ast` + 6 `legacy` + 5 `robustness` + 5 `roundtrip`), `pbi-core --test save_in_place`
+  16 tests, `pbi-ops --test clipboard` 7 tests; `dashcraft-app` 32 tests; frontend 63 unit tests
+  (4 in `tests/clipboard.test.ts`), `svelte-check` 0 errors/warnings, `vite build`, `check:tokens`
+  (279 tokens), `check:icons` (121 icons), `lint` (168 files), and `check:ops` pass; `cargo fmt`,
+  `cargo xtask layers`, and workspace `cargo clippy` pass. Note: in the sandboxed `cargo test
+  --locked --no-fail-fast` run, 1,709 tests passed and `pbi-ai --test http_adapters` failed (8
+  localhost-socket tests blocked by sandbox `os error 1`).
+
 ## 2026-12-01
 
 ### Restricted output overwrite safety

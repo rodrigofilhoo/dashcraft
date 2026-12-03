@@ -2,7 +2,7 @@
   import { EmptyState, Icon, Link, Tooltip } from '../../lib/craft'
   import MeasuresPanel from './MeasuresPanel.svelte'
   import ReportCanvas from './ReportCanvas.svelte'
-  import type { CanvasAction, FilterDto, FilterSpec, MeasureValue, PageDto, RenderedPage, ReportDto } from '../../lib/backend'
+  import type { CanvasAction, FilterDto, FilterSpec, MeasureValue, PageDto, RenderedPage, ReportDto, VisualDto } from '../../lib/backend'
   import { fieldTooltip } from '../../lib/model'
   import type { ZoomMode } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
@@ -29,9 +29,16 @@
     onmeasures,
     canvasIncoming = null,
     canvasFilters = null,
+    formatPainterActive = false,
+    formatPainterSourceVisual = null,
+    canPasteVisual = false,
+    canEditReport = false,
     oncanvasrendered,
     oncanvasaction,
     oncanvaserror,
+    onformatpainterapply,
+    onformatpaintercancel,
+    onvisualcontextaction,
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -56,9 +63,16 @@
     canvasIncoming?: RenderedPage | null
     /** The canvas's effective filters (report + page filters, slicers, cross-filter). */
     canvasFilters?: FilterSpec | null
+    formatPainterActive?: boolean
+    formatPainterSourceVisual?: string | null
+    canPasteVisual?: boolean
+    canEditReport?: boolean
     oncanvasrendered?: (page: RenderedPage) => void
     oncanvasaction?: (action: CanvasAction) => void
     oncanvaserror?: (message: string) => void
+    onformatpainterapply?: (visual: VisualDto) => void
+    onformatpaintercancel?: () => void
+    onvisualcontextaction?: (action: 'cut' | 'copy' | 'paste' | 'formatPainter' | 'delete', visual: VisualDto | null) => void
   } = $props()
 
   const PAD = 24
@@ -129,9 +143,16 @@
           {selectedVisualId}
           {onselectvisual}
           incoming={canvasIncoming}
+          {formatPainterActive}
+          {formatPainterSourceVisual}
+          {canPasteVisual}
+          {canEditReport}
           onrendered={oncanvasrendered}
           onaction={oncanvasaction}
           onerror={oncanvaserror}
+          {onformatpainterapply}
+          {onformatpaintercancel}
+          {onvisualcontextaction}
         />
       </div>
     </div>
@@ -148,7 +169,11 @@
                 <div class="visual-title-row">
                   <Tooltip text={label(v)}>
                     <span class="visual-link">
-                      <Link size="sm" icon={visualKind(v.visualType).icon} onclick={() => onselectvisual(v.id)}>
+                      <Link
+                        size="sm"
+                        icon={visualKind(v.visualType).icon}
+                        onclick={() => (formatPainterActive ? onformatpainterapply?.(v) : onselectvisual(v.id))}
+                      >
                         <span class="visual-name">{label(v)}</span>
                       </Link>
                     </span>

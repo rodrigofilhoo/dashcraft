@@ -680,6 +680,8 @@ struct LastRender {
     state_version: u64,
     snapshot: Arc<EngineSnapshot>,
     model: Arc<Model>,
+    /// The source page as queried (without focus-mode visibility rewrites).
+    raw_page: Arc<Page>,
     /// The page as rendered (clicks read its fields).
     page: Arc<Page>,
     data: Arc<PageData>,
@@ -869,6 +871,7 @@ impl CanvasStore {
                     l.state_version == entry.state_version
                         && Arc::ptr_eq(&l.snapshot, &env.snapshot)
                         && Arc::ptr_eq(&l.model, &env.model)
+                        && l.raw_page.as_ref() == page
                 })
                 .map(|l| Arc::clone(&l.data));
             Job {
@@ -1069,6 +1072,117 @@ impl CanvasStore {
         lock(&self.themes).clear();
         lock(&self.active_bookmarks).clear();
     }
+
+    /// Drops interaction, scroll, spotlight, focus and cached render state for
+    /// `removed` visuals on `key` (after a delete or cut).
+    pub(crate) fn invalidate_removed_visuals(&self, key: PageKey, removed: &[String]) {
+        if removed.is_empty() {
+            return;
+        }
+        let mut pages = lock(&self.pages);
+        let Some(entry) = pages.get_mut(&key) else {
+            return;
+        };
+        let names: HashSet<&str> = removed.iter().map(String::as_str).collect();
+        entry.prune_visuals(|name| names.contains(name));
+        entry.invalidate_render();
+    }
+
+    /// Invalidates cached render results for `key` (after pasting visuals or
+    /// applying Format Painter).
+    pub(crate) fn invalidate_page_render(&self, key: PageKey) {
+        let mut pages = lock(&self.pages);
+        if let Some(entry) = pages.get_mut(&key) {
+            entry.invalidate_render();
+        }
+    }
+
+    /// Prunes canvas state for any visuals/pages removed by an undo or redo and
+    /// drops stale cached renders whose page changed.
+    pub(crate) fn sync_with_document(&self, document: &Document) {
+        let mut pages = lock(&self.pages);
+        for (&(ri, pi), entry) in pages.iter_mut() {
+            let Some(page) = document.reports.get(ri).and_then(|r| r.pages.get(pi)) else {
+                entry.invalidate_render();
+                continue;
+            };
+            let live: HashSet<&str> = page.visuals.iter().map(|v| v.name.as_str()).collect();
+            entry.prune_visuals(|name| !live.contains(name));
+            if entry
+                .last
+                .as_ref()
+                .is_some_and(|l| l.raw_page.as_ref() != page)
+            {
+                entry.invalidate_render();
+            }
+        }
+    }
+}
+
+impl PageEntry {
+    fn invalidate_render(&mut self) {
+        self.last = None;
+        for r in self.running.drain(..) {
+            r.cancel.cancel();
+        }
+    }
+
+    fn prune_visuals(&mut self, remove: impl Fn(&str) -> bool) {
+        let mut state = self.state.clone();
+        if prune_interaction_state(&mut state, &remove) {
+            self.set_state(state);
+        }
+        prune_interaction_state(&mut self.initial, &remove);
+        self.view.visuals.retain(|name, _| !remove(name));
+    }
+}
+
+fn prune_interaction_state(state: &mut InteractionState, remove: &impl Fn(&str) -> bool) -> bool {
+    let mut changed = false;
+    let before = state.slicer_selections.len();
+    state.slicer_selections.retain(|name, _| !remove(name));
+    changed |= state.slicer_selections.len() != before;
+
+    let before = state.pending_slicers.len();
+    state.pending_slicers.retain(|name, _| !remove(name));
+    changed |= state.pending_slicers.len() != before;
+
+    if state
+        .selected_points
+        .as_ref()
+        .is_some_and(|p| remove(&p.source))
+    {
+        state.selected_points = None;
+        changed = true;
+    }
+
+    let before = state.visibility.len();
+    state.visibility.retain(|name, _| !remove(name));
+    changed |= state.visibility.len() != before;
+
+    let before = state.sort.len();
+    state.sort.retain(|name, _| !remove(name));
+    changed |= state.sort.len() != before;
+
+    let before = state.filters.visuals.len();
+    state.filters.visuals.retain(|name, _| !remove(name));
+    changed |= state.filters.visuals.len() != before;
+
+    let before = state.drill.len();
+    state.drill.retain(|name, _| !remove(name));
+    changed |= state.drill.len() != before;
+
+    if state.spotlight.as_deref().is_some_and(remove) {
+        state.spotlight = None;
+        changed = true;
+    }
+
+    if state.focus.as_ref().is_some_and(|f| remove(&f.visual)) {
+        state.focus = None;
+        changed = true;
+    }
+
+    changed
 }
 
 /// What `report.state.persist` writes (see [`CanvasStore::persist_plan`]).
@@ -1462,6 +1576,7 @@ fn run_job(
         state_version: job.state_version,
         snapshot: env.snapshot,
         model: env.model,
+        raw_page: Arc::clone(page),
         page: shown,
         data,
         interactions: rendered.interactions,
@@ -4136,6 +4251,7 @@ mod tests {
             state_version: job.state_version,
             snapshot: Arc::clone(&env.snapshot),
             model: Arc::clone(&env.model),
+            raw_page: Arc::new(Page::default()),
             page: Arc::new(Page::default()),
             data: Arc::new(PageData::default()),
             interactions: Vec::new(),

@@ -129,6 +129,11 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`model.dependencies`](#modeldependencies) | Lists what refers to a table, column, measure or relationship: DAX, relationships, hierarchies, sort-by columns, roles and report fields. | A |
 | [`report.visual.move`](#reportvisualmove) | Moves a visual or a visual group (with the visuals in it) on its page as one undoable edit. | M A |
 | [`report.visual.resize`](#reportvisualresize) | Resizes a visual or a visual group (top-left corner fixed; the visuals in a group scale with it unless it scrolls) as one undoable edit. | M A |
+| [`report.visual.delete`](#reportvisualdelete) | Deletes one or more visuals or visual groups (and their internal interactions) as one undoable edit. | M A |
+| [`report.clipboard.copy`](#reportclipboardcopy) | Copies one or more visuals or visual groups to the workspace clipboard and returns the structured payload. | A |
+| [`report.clipboard.cut`](#reportclipboardcut) | Copies one or more visuals or visual groups to the clipboard and deletes them as one undoable edit. | M A |
+| [`report.clipboard.paste`](#reportclipboardpaste) | Pastes visuals from the workspace clipboard or a payload onto a report page as one undoable edit. | M A |
+| [`report.formatPainter.apply`](#reportformatpainterapply) | Copies formatting from a source visual onto a target visual or visual group (cascading to group members) in one undoable edit. | M A |
 | [`report.state.persist`](#reportstatepersist) | Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. | M A |
 | [`doc.applyEdits`](#docapplyedits) | Applies a group of document edits atomically as one undoable history step. | M A |
 | [`doc.undo`](#docundo) | Undoes the latest document edit. | M A |
@@ -3687,6 +3692,155 @@ Result:
 Examples:
 
 - Resize a visual: `{"docId":"d1","page":"1","visual":"f7a9c9413fef68532313","width":320,"height":180}`
+
+### `report.visual.delete`
+
+**Delete visuals.** Deletes one or more visuals or visual groups (and their internal interactions) as one undoable edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string | The document id from `doc.open` (`d1`, …). |
+| `report` (optional) | string \| null | Report: name (exact, case-insensitive, or a unique part) or 1-based index. Default: the first report. |
+| `page` (optional) | string \| null | Page: internal name, display name, 1-based index or a unique part of the display name. Default: the active page. |
+| `visuals` | string[] | Names of the visuals (or visual groups) to delete. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `deleted` | string[] | Names of all deleted visuals (groups expand to include their members). |
+
+Examples:
+
+- Delete a visual: `{"docId":"d1","page":"1","visuals":["f7a9c9413fef68532313"]}`
+
+### `report.clipboard.copy`
+
+**Copy visuals.** Copies one or more visuals or visual groups to the workspace clipboard and returns the structured payload.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string | The document id from `doc.open` (`d1`, …). |
+| `report` (optional) | string \| null | Report: name (exact, case-insensitive, or a unique part) or 1-based index. Default: the first report. |
+| `page` (optional) | string \| null | Page: internal name, display name, 1-based index or a unique part of the display name. Default: the active page. |
+| `visuals` | string[] | Names of the visuals (or visual groups) to copy. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `visuals` | string[] | Names of all copied visuals (groups expand to include their members). |
+| `payload` | ClipboardPayload | Structured clipboard payload (`dashcraft.visuals` v1). |
+
+Examples:
+
+- Copy a visual: `{"docId":"d1","page":"1","visuals":["f7a9c9413fef68532313"]}`
+
+### `report.clipboard.cut`
+
+**Cut visuals.** Copies one or more visuals or visual groups to the clipboard and deletes them as one undoable edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string | The document id from `doc.open` (`d1`, …). |
+| `report` (optional) | string \| null | Report: name (exact, case-insensitive, or a unique part) or 1-based index. Default: the first report. |
+| `page` (optional) | string \| null | Page: internal name, display name, 1-based index or a unique part of the display name. Default: the active page. |
+| `visuals` | string[] | Names of the visuals (or visual groups) to copy. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `visuals` | string[] | Names of all cut visuals (groups expand to include their members). |
+| `payload` | ClipboardPayload | Structured clipboard payload (`dashcraft.visuals` v1). |
+
+Examples:
+
+- Cut a visual: `{"docId":"d1","page":"1","visuals":["f7a9c9413fef68532313"]}`
+
+### `report.clipboard.paste`
+
+**Paste visuals.** Pastes visuals from the workspace clipboard or a payload onto a report page as one undoable edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string | The document id from `doc.open` (`d1`, …). |
+| `report` (optional) | string \| null | Target report: name (exact, case-insensitive, or a unique part) or 1-based index. Default: the first report. |
+| `page` (optional) | string \| null | Target page: internal name, display name, 1-based index or a unique part of the display name. Default: the active page. |
+| `payload` (optional) | ClipboardPayload \| null | Optional structured clipboard payload; defaults to the workspace clipboard. |
+| `offset` (optional) | PasteOffset \| null | Explicit position delta (page units). Default: `+16, +16` cascade on the same source page, `0, 0` elsewhere. |
+| `names` (optional) | string[] \| null | Explicit names to assign to the pasted visuals (must match `payload.visuals.len()`). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `visuals` | string[] | Names assigned to the newly pasted visuals, in order. |
+| `warnings`? | string[] | Field reference warnings against the target semantic model, if any. |
+
+Examples:
+
+- Paste from workspace clipboard: `{"docId":"d1","page":"1"}`
+
+### `report.formatPainter.apply`
+
+**Apply Format Painter.** Copies formatting from a source visual onto a target visual or visual group (cascading to group members) in one undoable edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string | The document id from `doc.open` (`d1`, …). |
+| `sourceReport` (optional) | string \| null | Source report: name or 1-based index. Default: the first report. |
+| `sourcePage` (optional) | string \| null | Source page: internal name, display name or 1-based index. Default: the active page. |
+| `sourceVisual` | string | Source visual name (must be a single visual, not a visual group). |
+| `targetReport` (optional) | string \| null | Target report: name or 1-based index. Default: `sourceReport` (or the first report). |
+| `targetPage` (optional) | string \| null | Target page: internal name, display name or 1-based index. Default: the active page. |
+| `targetVisual` | string | Target visual or visual group name (a group formats all member visuals in one undo step). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `appliedTo` | string[] | Names of the visuals whose formatting was updated. |
+
+Examples:
+
+- Copy formatting between visuals: `{"docId":"d1","sourcePage":"1","sourceVisual":"f7a9c9413fef68532313","targetPage":"1","targetVisual":"569b9ae1b4cfad5aa48d"}`
 
 ### `report.state.persist`
 

@@ -53,14 +53,33 @@
     TmdlViewDto,
     ViewAsResult,
     ViewAsState,
+    VisualDto,
   } from './lib/backend'
+  import {
+    clipboardShortcut,
+    computeClipboardStates,
+    parseVisualClipboard,
+    serializeVisualClipboard,
+    type FocusedTextTarget,
+    type FormatPainterSource,
+  } from './lib/clipboard'
+  import {
+    activeTextControl,
+    copyFromTextControl,
+    cutFromTextControl,
+    pasteIntoTextControl,
+    probeFocusedTextTarget,
+    readSystemClipboard,
+    writeSystemClipboard,
+  } from './lib/clipboardDom'
   import { applyProgress, applyReport, newRun, runProgress, stopRun, type RefreshRun } from './lib/data'
   import * as editing from './lib/editing'
   import { baseName, formatTimestamp, plural } from './lib/format'
   import { daxColumnRef, daxTableRef, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
-  import type { AiPreviewParams, AiStatusOut } from './lib/ops'
+  import { ops, type AiPreviewParams, type AiStatusOut } from './lib/ops'
   import { buildRibbon, type RibbonSelection } from './lib/ribbon'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
+  import { visualKind } from './lib/visuals'
 
   // ---------------------------------------------------------------------------------------------
   // State
@@ -134,6 +153,7 @@
   let tableMode = $state<'grid' | 'schema'>('grid')
   let tableInfo = $state.raw<TableInfo | null>(null)
   let parsePeopleRequest = $state<string | null>(null)
+  let tableView = $state<ReturnType<typeof TableView>>()
 
   // Model view.
   let diagram = $state.raw<ModelDiagramDto | null>(null)
@@ -151,6 +171,17 @@
   let tmdlError = $state<string | null>(null)
   let tmdlLoading = $state(false)
   let tmdlPath = $state<string | null>(null)
+  let tmdlView = $state<ReturnType<typeof TmdlView>>()
+
+  // Clipboard & Format Painter.
+  let hasWorkspaceVisualClipboard = $state(false)
+  let lastWrittenVisualJson: string | null = null
+  let osClipboardNeedsGesture = $state(false)
+  let osHasVisualClipboard = $state(false)
+  let lastTextClipboard: string | null = null
+  let formatPainterSource = $state.raw<FormatPainterSource | null>(null)
+  let textFocus = $state.raw<FocusedTextTarget | null>(null)
+  let domSelectionText = $state('')
 
   // Dialogs.
   let powerQuery = $state<{ initial: number | null } | null>(null)
@@ -269,6 +300,10 @@
 
   /** Edits go through the registry's `model.*` / `doc.*` commands: they need a local model. */
   const canEdit = $derived(backend.hasBackend && localModel && doc !== null)
+  /** Document-level editing (report clipboard, Format Painter, undo/redo, save). */
+  const canEditDoc = $derived(backend.hasBackend && doc !== null && (localModel || (doc.summary.counts.reports ?? 0) > 0))
+  const canEditReport = $derived(backend.hasBackend && doc !== null && report !== null && page !== null)
+  const visualLabel = (v: VisualDto) => v.title ?? v.fields[0]?.displayName ?? visualKind(v.visualType).label
 
   /** The Properties pane's editable fields of the selected measure, column or table. */
   const propertyEdit = $derived.by((): PropertyEdit | null => {
@@ -296,9 +331,9 @@
   const qat = $derived.by((): { save: QatAction; undo: QatAction; redo: QatAction } => {
     const titles = editing.historyTitles(history, isMac)
     return {
-      save: { enabled: canEdit && !saving, title: `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, run: () => void saveDocument() },
-      undo: { enabled: canEdit && !saving && (history?.canUndo ?? false), title: titles.undo, run: () => void stepHistory('undo') },
-      redo: { enabled: canEdit && !saving && (history?.canRedo ?? false), title: titles.redo, run: () => void stepHistory('redo') },
+      save: { enabled: canEditDoc && !saving, title: `Save (${isMac ? '⌘S' : 'Ctrl+S'})`, run: () => void saveDocument() },
+      undo: { enabled: canEditDoc && !saving && (history?.canUndo ?? false), title: titles.undo, run: () => void stepHistory('undo') },
+      redo: { enabled: canEditDoc && !saving && (history?.canRedo ?? false), title: titles.redo, run: () => void stepHistory('redo') },
     }
   })
 
@@ -324,6 +359,39 @@
 
   const csvTables = $derived(statuses.filter((s) => s.canLoadCsv).map((s) => s.name))
   const tableStatus = $derived(dataTable ? (statuses.find((s) => s.name === dataTable.name) ?? null) : null)
+  const activeDaxTab = $derived(daxTabs.find((t) => t.id === daxActive) ?? daxTabs[0] ?? null)
+  const clipboardStates = $derived(
+    computeClipboardStates({
+      view: activeView,
+      hasDoc: doc !== null,
+      hasBackend: backend.hasBackend,
+      isMac,
+      textFocus,
+      report: {
+        hasPage: report !== null && page !== null,
+        selectedVisual: selectedVisual
+          ? { name: selectedVisual.name, isGroup: selectedVisual.isGroup, label: visualLabel(selectedVisual) }
+          : null,
+        hasVisualClipboard: hasWorkspaceVisualClipboard || osHasVisualClipboard,
+        osClipboardNeedsGesture,
+        formatPainterSource,
+      },
+      dax: {
+        hasTab: activeDaxTab !== null,
+        hasText: (activeDaxTab?.text.length ?? 0) > 0,
+      },
+      tmdl: {
+        hasScript: tmdl !== null && tmdl.files.length > 0,
+        hasSelection: activeView === 'tmdl' && domSelectionText.length > 0,
+      },
+      table: {
+        mode: tableMode,
+        hasCellSelection: tableInfo?.hasCellSelection ?? false,
+        hasColumnSelection: tableInfo?.column != null,
+        hasSchemaSelection: tableInfo?.hasSchemaSelection ?? false,
+      },
+    }),
+  )
 
   const ribbonTabs = $derived(
     buildRibbon({
@@ -351,7 +419,12 @@
         : null,
       ai: aiAvailability,
       security: { roles: security ? security.roles.length : null, active: viewing !== null, label: viewing ? viewAsLabel(viewing) : '' },
+      clipboard: clipboardStates,
       act: {
+        paste: () => void handlePaste(),
+        cut: () => void handleCut(),
+        copy: () => void handleCopy(),
+        toggleFormatPainter: () => toggleFormatPainter(),
         refresh: () => void startRefresh(null),
         transformData: () => (powerQuery = { initial: null }),
         editParameters: () => (powerQuery = { initial: doc?.tree.expressions.find((e) => e.isParameter)?.id ?? null }),
@@ -415,8 +488,8 @@
     const items: SearchItem[] = [
       { kind: 'command', label: 'Open…', detail: 'File', icon: 'open', enabled: backend.hasBackend, run: () => void pickAndOpen('file') },
       { kind: 'command', label: 'Open folder…', detail: 'File', icon: 'folder', enabled: backend.hasBackend, run: () => void pickAndOpen('folder') },
-      { kind: 'command', label: 'Save', detail: 'File', icon: 'save', enabled: canEdit && !saving, run: () => void saveDocument() },
-      { kind: 'command', label: 'Save as…', detail: 'File', icon: 'save', enabled: canEdit && !saving, run: () => void saveAsProject() },
+      { kind: 'command', label: 'Save', detail: 'File', icon: 'save', enabled: canEditDoc && !saving, run: () => void saveDocument() },
+      { kind: 'command', label: 'Save as…', detail: 'File', icon: 'save', enabled: canEditDoc && !saving, run: () => void saveAsProject() },
       { kind: 'command', label: 'Report view', detail: 'Views', icon: 'report', enabled: true, run: () => setView('report') },
       { kind: 'command', label: 'Table view', detail: 'Views', icon: 'data', enabled: doc !== null, run: () => setView('table') },
       { kind: 'command', label: 'Model view', detail: 'Views', icon: 'model', enabled: doc !== null, run: () => setView('model') },
@@ -558,6 +631,7 @@
     viewAsOpen = false
     explainTarget = null
     suggestOpen = false
+    formatPainterSource = null
   }
 
   /** Shows an opened document; the previously shown one is closed in the backend. */
@@ -722,12 +796,29 @@
     }
     backend.setCurrent(views.value)
     doc = views.value
+    const activeReport = views.value.reports.find((r) => r.id === reportId) ?? views.value.reports[0] ?? null
+    const activePage =
+      activeReport?.pages.find((p) => p.id === pageId) ??
+      activeReport?.pages.find((p) => p.name === activeReport.startPage) ??
+      activeReport?.pages[0] ??
+      null
+    if (selectedVisualId != null && !activePage?.visuals.some((v) => v.id === selectedVisualId)) {
+      selectedVisualId = null
+    }
     tmdl = null
     tmdlError = null
     if (activeView === 'tmdl') void loadTmdl()
     void loadDiagram(docId)
     void loadSecurity(docId)
-    if (selected != null) void select(selected)
+    if (selected != null) {
+      const stillInReport = views.value.reports.some((r) => r.pages.some((p) => p.visuals.some((v) => v.id === selected)))
+      if (owners.has(selected) || stillInReport) void select(selected)
+      else {
+        selected = null
+        details = null
+        detailsError = null
+      }
+    }
     await Promise.all([refreshHistory(), dataChanged()])
   }
 
@@ -770,7 +861,7 @@
   /** Undo / Redo (Quick Access Toolbar, Ctrl+Z, Ctrl+Y) of the newest step. */
   async function stepHistory(direction: 'undo' | 'redo') {
     const h = history
-    if (!canEdit || saving || stepping || !(direction === 'undo' ? h?.canUndo : h?.canRedo)) return
+    if (!canEditDoc || saving || stepping || !(direction === 'undo' ? h?.canUndo : h?.canRedo)) return
     stepping = true
     const label = (direction === 'undo' ? h?.undoLabel : h?.redoLabel) ?? 'the last edit'
     const result = direction === 'undo' ? await backend.undo() : await backend.redo()
@@ -829,7 +920,7 @@
    * as a new project (Save as) after saying so. Resolves `true` once saved.
    */
   async function saveDocument(): Promise<boolean> {
-    if (!doc || !canEdit || saving) return false
+    if (!doc || !canEditDoc || saving) return false
     if (!editing.canSaveInPlace(doc.summary.format)) return saveAsProject(true)
     const fileName = doc.summary.fileName
     saving = true
@@ -876,7 +967,7 @@
    * then is. With `explain`, says first why (File → Save of a PBIX, PBIT, BIM, …).
    */
   async function saveAsProject(explain = false): Promise<boolean> {
-    if (!doc || !canEdit || saving) return false
+    if (!doc || !canEditDoc || saving) return false
     const summary = doc.summary
     if (explain) {
       const choice = await ask(
@@ -1069,9 +1160,331 @@
   // ---------------------------------------------------------------------------------------------
 
   function setView(view: ViewId) {
+    if (view !== 'report' && formatPainterSource) formatPainterSource = null
     activeView = view
     backstage = null
     if (view === 'tmdl') void loadTmdl()
+    if (view === 'report') void probeOsClipboard()
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Clipboard (Paste, Cut, Copy, Format Painter)
+  // ---------------------------------------------------------------------------------------------
+
+  function refreshFocusContext() {
+    textFocus = probeFocusedTextTarget()
+    domSelectionText = typeof window !== 'undefined' ? (window.getSelection()?.toString() ?? '') : ''
+  }
+
+  async function probeOsClipboard() {
+    if (activeView !== 'report' || !doc) return
+    const read = await readSystemClipboard()
+    if (!read.ok) {
+      osClipboardNeedsGesture = read.denied
+      return
+    }
+    osClipboardNeedsGesture = false
+    osHasVisualClipboard = parseVisualClipboard(read.text) !== null
+  }
+
+  async function copyVisual(target: VisualDto | null = selectedVisual) {
+    if (!doc || !report || !page || !target || !backend.hasBackend) return
+    const res = await ops.reportClipboardCopy({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visuals: [target.name],
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    hasWorkspaceVisualClipboard = true
+    osHasVisualClipboard = true
+    const json = serializeVisualClipboard(res.value.payload)
+    lastWrittenVisualJson = json
+    void writeSystemClipboard(json)
+    const count = res.value.visuals.length
+    status = { message: `Copied ${count === 1 ? visualLabel(target) : `${count} visuals`}`, isError: false }
+  }
+
+  async function cutVisual(target: VisualDto | null = selectedVisual) {
+    if (!doc || !report || !page || !target || !backend.hasBackend) return
+    const label = visualLabel(target)
+    const res = await ops.reportClipboardCut({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visuals: [target.name],
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    hasWorkspaceVisualClipboard = true
+    osHasVisualClipboard = true
+    const json = serializeVisualClipboard(res.value.payload)
+    lastWrittenVisualJson = json
+    void writeSystemClipboard(json)
+    if (selectedVisualId === target.id || res.value.visuals.includes(selectedVisual?.name ?? '')) {
+      selectedVisualId = null
+      if (selected === target.id) {
+        selected = null
+        details = null
+        detailsError = null
+      }
+    }
+    await afterEdit()
+    const count = res.value.visuals.length
+    status = { message: `Cut ${count === 1 ? label : `${count} visuals`}`, isError: false }
+  }
+
+  async function pasteVisual() {
+    if (!doc || !report || !page || !backend.hasBackend) return
+    const read = await readSystemClipboard()
+    const osText = read.ok ? read.text : null
+    const osPayload = osText ? parseVisualClipboard(osText) : null
+
+    let useWorkspace = false
+    if (osPayload) {
+      useWorkspace = hasWorkspaceVisualClipboard && osText === lastWrittenVisualJson
+    } else if (hasWorkspaceVisualClipboard) {
+      useWorkspace = true
+    } else {
+      if (osText && osText.trim().length > 0) {
+        toast('info', 'Clipboard contains text, not DashCraft visuals.')
+        status = { message: 'Clipboard does not contain DashCraft visuals', isError: false }
+      } else {
+        toast('info', 'Nothing to paste: copy or cut a visual first.')
+        status = { message: 'Clipboard is empty', isError: false }
+      }
+      return
+    }
+
+    const res = await ops.reportClipboardPaste({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      ...(useWorkspace || !osPayload ? {} : { payload: osPayload }),
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    const pastedNames = res.value.visuals
+    const warnings = res.value.warnings ?? []
+    await afterEdit()
+    const firstPasted = pastedNames[0] ? page?.visuals.find((v) => v.name === pastedNames[0]) : undefined
+    if (firstPasted) selectVisual(firstPasted.id)
+    const message = `Pasted ${plural(pastedNames.length, 'visual')}`
+    status = { message, isError: false }
+    if (warnings.length > 0) toast('warning', `${message}. ${warnings.join('; ')}`)
+  }
+
+  async function deleteVisual(target: VisualDto | null = selectedVisual) {
+    if (!doc || !report || !page || !target || !backend.hasBackend) return
+    const label = visualLabel(target)
+    const res = await ops.reportVisualDelete({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visuals: [target.name],
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    if (selectedVisualId === target.id || res.value.deleted.includes(selectedVisual?.name ?? '')) {
+      selectedVisualId = null
+      if (selected === target.id) {
+        selected = null
+        details = null
+        detailsError = null
+      }
+    }
+    await afterEdit()
+    const count = res.value.deleted.length
+    status = { message: `Deleted ${count === 1 ? label : `${count} visuals`}`, isError: false }
+  }
+
+  function armFormatPainter(source: VisualDto | null = selectedVisual) {
+    if (!report || !page || !source || source.isGroup) return
+    const label = visualLabel(source)
+    formatPainterSource = {
+      report: report.name,
+      page: page.name,
+      visual: source.name,
+      visualId: source.id,
+      label,
+    }
+    status = {
+      message: `Format painter active from '${label}': click a visual or group to apply formatting, or press Esc to cancel`,
+      isError: false,
+    }
+  }
+
+  function cancelFormatPainter() {
+    if (!formatPainterSource) return
+    formatPainterSource = null
+    status = { message: 'Format painter cancelled', isError: false }
+  }
+
+  function toggleFormatPainter() {
+    if (formatPainterSource) cancelFormatPainter()
+    else armFormatPainter(selectedVisual)
+  }
+
+  async function applyFormatPainter(target: VisualDto) {
+    const src = formatPainterSource
+    formatPainterSource = null
+    if (!src || !doc || !report || !page || !backend.hasBackend) return
+    const res = await ops.reportFormatPainterApply({
+      docId: doc.summary.docId,
+      sourceReport: src.report,
+      sourcePage: src.page,
+      sourceVisual: src.visual,
+      targetReport: report.name,
+      targetPage: page.name,
+      targetVisual: target.name,
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    selectVisual(target.id)
+    if (res.value.changed) {
+      await afterEdit()
+      const count = res.value.appliedTo.length
+      status = {
+        message: `Applied formatting to ${count === 1 ? visualLabel(target) : `${count} visuals`}`,
+        isError: false,
+      }
+    } else {
+      status = { message: 'Formatting already matches source visual', isError: false }
+    }
+  }
+
+  function visualContextAction(action: 'cut' | 'copy' | 'paste' | 'formatPainter' | 'delete', visual: VisualDto | null) {
+    switch (action) {
+      case 'cut':
+        if (visual) void cutVisual(visual)
+        break
+      case 'copy':
+        if (visual) void copyVisual(visual)
+        break
+      case 'paste':
+        void pasteVisual()
+        break
+      case 'formatPainter':
+        if (visual && !visual.isGroup) armFormatPainter(visual)
+        break
+      case 'delete':
+        if (visual) void deleteVisual(visual)
+        break
+    }
+  }
+
+  async function handleCopy() {
+    const input = activeTextControl()
+    if (input) {
+      const text = copyFromTextControl(input)
+      if (text != null) {
+        lastTextClipboard = text
+        void writeSystemClipboard(text)
+        status = { message: 'Copied text', isError: false }
+      }
+      return
+    }
+    switch (activeView) {
+      case 'report':
+        await copyVisual(selectedVisual)
+        break
+      case 'dax': {
+        const text = daxView?.copy() ?? null
+        if (text != null) {
+          lastTextClipboard = text
+          void writeSystemClipboard(text)
+          status = { message: 'Copied DAX query text', isError: false }
+        }
+        break
+      }
+      case 'tmdl': {
+        const payload = tmdlView?.getCopyPayload() ?? null
+        if (payload) {
+          lastTextClipboard = payload.text
+          void writeSystemClipboard(payload.text)
+          status = { message: `Copied ${payload.label}`, isError: false }
+        }
+        break
+      }
+      case 'table': {
+        const payload = (await tableView?.copySelection()) ?? null
+        if (payload) {
+          lastTextClipboard = payload.text
+          void writeSystemClipboard(payload.text)
+          status = { message: `Copied ${payload.label}`, isError: false }
+        }
+        break
+      }
+    }
+  }
+
+  async function handleCut() {
+    const input = activeTextControl()
+    if (input) {
+      const text = cutFromTextControl(input)
+      if (text != null) {
+        lastTextClipboard = text
+        void writeSystemClipboard(text)
+        refreshFocusContext()
+        status = { message: 'Cut text', isError: false }
+      }
+      return
+    }
+    if (activeView === 'report') {
+      await cutVisual(selectedVisual)
+    } else if (activeView === 'dax') {
+      const text = daxView?.cut() ?? null
+      if (text != null) {
+        lastTextClipboard = text
+        void writeSystemClipboard(text)
+        status = { message: 'Cut DAX query text', isError: false }
+      }
+    }
+  }
+
+  async function handlePaste() {
+    const input = activeTextControl()
+    if (input) {
+      const read = await readSystemClipboard()
+      const text = read.ok ? read.text : lastTextClipboard
+      if (text != null && text.length > 0) {
+        pasteIntoTextControl(input, text)
+        refreshFocusContext()
+        status = { message: 'Pasted text', isError: false }
+      } else if (!read.ok) {
+        toast('info', 'Clipboard access is blocked here; use Ctrl+V / ⌘V inside the field.')
+      }
+      return
+    }
+    if (activeView === 'report') {
+      await pasteVisual()
+    } else if (activeView === 'dax') {
+      const read = await readSystemClipboard()
+      const text = read.ok ? read.text : lastTextClipboard
+      if (text != null && text.length > 0) {
+        daxView?.paste(text)
+        status = { message: 'Pasted text into DAX query', isError: false }
+      } else if (!read.ok) {
+        toast('info', 'Clipboard access is blocked here; use Ctrl+V / ⌘V in the editor.')
+      }
+    }
+  }
+
+  function copyGridText(text: string, label: string) {
+    lastTextClipboard = text
+    void writeSystemClipboard(text)
+    status = { message: `Copied ${label}`, isError: false }
   }
 
   function showTable(name: string) {
@@ -1707,13 +2120,37 @@
   function handleKeydown(event: KeyboardEvent) {
     const mod = event.metaKey || event.ctrlKey
     const shortcut = editing.editShortcut(event)
+    const modalOpen = Boolean(backstage || question || document.querySelector('[aria-modal="true"]'))
+    const editable = editing.isEditableTarget(event.target)
+    const clip = modalOpen ? null : clipboardShortcut(event, editable, domSelectionText)
     if (shortcut) {
       // Ctrl+S never reaches the webview; Ctrl+Z / Ctrl+Y stay with a text field (`editShortcut`).
-      if (shortcut === 'save' || shortcut === 'saveAs' || canEdit) event.preventDefault()
-      if (!canEdit || question) return
+      if (shortcut === 'save' || shortcut === 'saveAs' || canEditDoc) event.preventDefault()
+      if (!canEditDoc || question) return
       if (shortcut === 'save') void saveDocument()
       else if (shortcut === 'saveAs') void saveAsProject()
       else void stepHistory(shortcut)
+    } else if (clip) {
+      if (clip === 'copy' && ((activeView === 'report' && selectedVisual && backend.hasBackend) || (activeView === 'table' && clipboardStates.copy.enabled) || (activeView === 'tmdl' && clipboardStates.copy.enabled))) {
+        event.preventDefault()
+        void handleCopy()
+      } else if (clip === 'cut' && activeView === 'report' && selectedVisual && backend.hasBackend) {
+        event.preventDefault()
+        void handleCut()
+      } else if (clip === 'paste' && activeView === 'report' && canEditReport) {
+        event.preventDefault()
+        void handlePaste()
+      }
+    } else if (
+      !modalOpen &&
+      !editable &&
+      activeView === 'report' &&
+      selectedVisual &&
+      backend.hasBackend &&
+      (event.key === 'Delete' || event.key === 'Backspace')
+    ) {
+      event.preventDefault()
+      void deleteVisual(selectedVisual)
     } else if (mod && !event.altKey && event.key.toLowerCase() === 'o') {
       event.preventDefault()
       if (backend.hasBackend) void pickAndOpen(event.shiftKey ? 'folder' : 'file')
@@ -1730,6 +2167,10 @@
     } else if (event.key === 'Escape') {
       if (backstage) backstage = null
       else if (diagnosticsOpen) diagnosticsOpen = false
+      else if (formatPainterSource && !event.defaultPrevented && !document.querySelector('[aria-modal="true"]')) {
+        event.preventDefault()
+        cancelFormatPainter()
+      }
     }
   }
 
@@ -1795,7 +2236,15 @@
   })
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
+<svelte:window
+  onkeydown={handleKeydown}
+  onfocusin={refreshFocusContext}
+  onfocusout={() => queueMicrotask(refreshFocusContext)}
+  onpointerup={() => queueMicrotask(refreshFocusContext)}
+  onkeyup={() => queueMicrotask(refreshFocusContext)}
+  onfocus={() => void probeOsClipboard()}
+/>
+<svelte:document onselectionchange={refreshFocusContext} oninput={refreshFocusContext} />
 
 {#snippet propertiesPane(closable: boolean)}
   <Pane
@@ -2002,12 +2451,20 @@
               onmeasures={onMeasures}
               {canvasIncoming}
               {canvasFilters}
+              formatPainterActive={formatPainterSource !== null}
+              formatPainterSourceVisual={formatPainterSource?.visual ?? null}
+              canPasteVisual={hasWorkspaceVisualClipboard || osHasVisualClipboard || osClipboardNeedsGesture}
+              {canEditReport}
               oncanvasrendered={canvasRendered}
               oncanvasaction={canvasAction}
               oncanvaserror={fail}
+              onformatpainterapply={(v) => void applyFormatPainter(v)}
+              onformatpaintercancel={cancelFormatPainter}
+              onvisualcontextaction={visualContextAction}
             />
           {:else if activeView === 'table'}
             <TableView
+              bind:this={tableView}
               tables={doc.tree.tables}
               table={dataTable}
               {statuses}
@@ -2020,6 +2477,7 @@
               ondatachanged={dataChanged}
               onerror={fail}
               oninfo={(i) => (tableInfo = i)}
+              oncopytext={copyGridText}
               bind:parsePeople={parsePeopleRequest}
             />
           {:else if activeView === 'model'}
@@ -2027,7 +2485,7 @@
           {:else if activeView === 'dax'}
             <DaxQueryView bind:this={daxView} bind:tabs={daxTabs} bind:active={daxActive} hasData={dataLoaded} nextId={() => ++daxSeq} />
           {:else}
-            <TmdlView {tmdl} error={tmdlError} loading={tmdlLoading} bind:path={tmdlPath} />
+            <TmdlView bind:this={tmdlView} {tmdl} error={tmdlError} loading={tmdlLoading} bind:path={tmdlPath} />
           {/if}
         {/key}
       {/if}
@@ -2090,7 +2548,15 @@
         {/if}
         {#if panes.selection}
           <Pane title="Selection" icon="selection" collapsed={collapsed.selection} ontogglecollapse={() => (collapsed = { ...collapsed, selection: !collapsed.selection })} onclose={() => (panes = { ...panes, selection: false })}>
-            <SelectionPane {page} selectedId={selectedVisualId} onselect={(id) => selectVisual(id)} />
+            <SelectionPane
+              {page}
+              selectedId={selectedVisualId}
+              onselect={(id) => {
+                const v = page?.visuals.find((x) => x.id === id)
+                if (formatPainterSource && v) void applyFormatPainter(v)
+                else selectVisual(id)
+              }}
+            />
           </Pane>
         {/if}
         {#if panes.filters}
@@ -2281,8 +2747,8 @@
     onchooseblobmap={() => void chooseBlobMap()}
     onclearblobmap={() => void clearBlobMap()}
     onclosedoc={() => void closeDocument()}
-    onsave={canEdit && !saving ? () => void saveDocument() : null}
-    onsaveas={canEdit && !saving ? () => void saveAsProject() : null}
+    onsave={canEditDoc && !saving ? () => void saveDocument() : null}
+    onsaveas={canEditDoc && !saving ? () => void saveAsProject() : null}
     canExport={localModel}
     onexport={(kind) => void exportDocument(kind)}
     oncompare={doc ? (kind) => void (kind === 'disk' ? compareWithDisk() : compareWithPath(kind)) : null}

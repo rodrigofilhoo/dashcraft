@@ -4,6 +4,7 @@
 // available in DashCraft (yet)" tooltip.
 
 import type { BlobMapDto, ColumnDto, MeasureDto, ReportThemeDto, TableDto } from './bindings'
+import type { ClipboardStates } from './clipboard'
 import { dataTypeLabel } from './data'
 import { button, field, group, small, stack, type MenuItem, type RibbonGroup, type RibbonTab, type ViewId, type ZoomMode } from './shell'
 
@@ -14,6 +15,10 @@ export type RibbonSelection =
   | { kind: 'table'; table: TableDto }
 
 export interface RibbonActions {
+  paste: () => void
+  cut: () => void
+  copy: () => void
+  toggleFormatPainter: () => void
   refresh: () => void
   transformData: () => void
   editParameters: () => void
@@ -72,18 +77,47 @@ export interface RibbonContext {
   ai: { ready: boolean; reason: string | null }
   /** Row-level security: the model's role count (`null` until known) and whether "View as" is active. */
   security: { roles: number | null; active: boolean; label: string }
+  /** Home → Clipboard button states. */
+  clipboard: ClipboardStates
   act: RibbonActions
 }
 
 const off = (id: string, label: string, icon: Parameters<typeof button>[2]) => button(id, label, icon)
 const offSmall = (id: string, label: string, icon: Parameters<typeof button>[2]) => small(id, label, icon)
 
-function clipboard(): RibbonGroup {
+function clipboard(ctx: RibbonContext): RibbonGroup {
+  const { clipboard: cb, act } = ctx
   return group(
     'clipboard',
     'Clipboard',
-    button('paste', 'Paste', 'paste'),
-    stack('clip-stack', offSmall('cut', 'Cut', 'cut'), offSmall('copy', 'Copy', 'copy'), offSmall('format-painter', 'Format painter', 'formatPainter')),
+    button('paste', 'Paste', 'paste', {
+      enabled: cb.paste.enabled,
+      title: cb.paste.title,
+      preserveFocus: true,
+      onclick: act.paste,
+    }),
+    stack(
+      'clip-stack',
+      small('cut', 'Cut', 'cut', {
+        enabled: cb.cut.enabled,
+        title: cb.cut.title,
+        preserveFocus: true,
+        onclick: act.cut,
+      }),
+      small('copy', 'Copy', 'copy', {
+        enabled: cb.copy.enabled,
+        title: cb.copy.title,
+        preserveFocus: true,
+        onclick: act.copy,
+      }),
+      small('format-painter', 'Format painter', 'formatPainter', {
+        enabled: cb.formatPainter.enabled,
+        pressed: cb.formatPainter.pressed,
+        title: cb.formatPainter.title,
+        preserveFocus: true,
+        onclick: act.toggleFormatPainter,
+      }),
+    ),
   )
 }
 
@@ -217,7 +251,7 @@ function share(): RibbonGroup[] {
 }
 
 function homeTab(ctx: RibbonContext): RibbonTab {
-  const groups: RibbonGroup[] = [clipboard()]
+  const groups: RibbonGroup[] = [clipboard(ctx)]
   switch (ctx.view) {
     case 'report':
       groups.push(

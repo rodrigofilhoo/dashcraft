@@ -7,10 +7,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use pbi_core::{
-    ChangeKind, CoreError, FileChange, OpenOptions, OpenedDocument, ProjectFingerprint, open_path,
-    save_as_project, save_in_place,
+    ChangeKind, CoreError, FileChange, OpenOptions, OpenedDocument, ProjectFingerprint,
+    ReportSource, open_path, pbit_bytes, save_as_project, save_in_place,
 };
-use pbi_model::{Condition, Document, FieldExpr, Literal, Rename, SourceFormat};
+use pbi_model::{
+    AddVisuals, Command, Condition, DeleteVisuals, Document, FieldExpr, InteractionKind, Literal,
+    Rename, SetVisualFormatting, SourceFormat, Visual, VisualInteraction,
+};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -495,10 +498,19 @@ fn renames_follow_into_report_level_measures() {
         String::from_utf8(saved[&ext_path].clone()).unwrap(),
         String::from_utf8(serde_json::to_vec_pretty(&expected).unwrap()).unwrap()
     );
+    let sort_visuals = |reports: &[pbi_model::Report]| {
+        let mut r = reports.to_vec();
+        for rep in &mut r {
+            for p in &mut rep.pages {
+                p.visuals.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+        }
+        r
+    };
     let reopened = open(&root);
     assert_eq!(
-        normalized(&reopened.document.reports),
-        normalized(&edited.reports)
+        normalized(&sort_visuals(&reopened.document.reports)),
+        normalized(&sort_visuals(&edited.reports))
     );
 
     // Undo: the original bytes.
@@ -570,10 +582,19 @@ fn moving_a_visual_patches_only_its_position() {
         new_lines(&original[SESSIONS_CARD], &saved[SESSIONS_CARD]),
         ["    \"x\": 300.5,", "    \"width\": 260,"]
     );
+    let sort_visuals = |reports: &[pbi_model::Report]| {
+        let mut r = reports.to_vec();
+        for rep in &mut r {
+            for p in &mut rep.pages {
+                p.visuals.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+        }
+        r
+    };
     let reopened = open(&root);
     assert_eq!(
-        normalized(&reopened.document.reports),
-        normalized(&edited.reports)
+        normalized(&sort_visuals(&reopened.document.reports)),
+        normalized(&sort_visuals(&edited.reports))
     );
 }
 
@@ -637,10 +658,19 @@ fn slicer_state_and_filter_definitions_are_written() {
         "{written:?}"
     );
     assert_eq!(changed(&original, &files(&root)), written);
+    let sort_visuals = |reports: &[pbi_model::Report]| {
+        let mut r = reports.to_vec();
+        for rep in &mut r {
+            for p in &mut rep.pages {
+                p.visuals.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+        }
+        r
+    };
     let reopened = open(&root);
     assert_eq!(
-        normalized(&reopened.document.reports),
-        normalized(&edited.reports)
+        normalized(&sort_visuals(&reopened.document.reports)),
+        normalized(&sort_visuals(&edited.reports))
     );
 }
 
@@ -877,32 +907,370 @@ fn samples_save_as_pbip_with_an_equal_structure() {
 }
 
 #[test]
-fn legacy_layout_report_changes_are_refused() {
-    let Some(pbix) = microsoft_samples()
-        .into_iter()
-        .find(|p| p.to_string_lossy().contains("Regional Sales"))
-    else {
-        return;
-    };
-    let opened = open(&pbix);
+fn pbir_cut_paste_format_painter_and_undo_save_in_place() {
+    let (_dir, root) = project();
+    let original = files(&root);
+    let opened = open(&root);
+    let mut fingerprint = ProjectFingerprint::scan(&opened).unwrap();
     let mut edited = opened.document.clone();
-    let visual = edited
+
+    let stores_idx = edited
         .reports
-        .iter_mut()
-        .flat_map(|r| &mut r.pages)
-        .flat_map(|p| &mut p.visuals)
-        .next()
+        .iter()
+        .position(|r| r.name.contains("Stores"))
         .unwrap();
-    visual.position.x += 10.0;
+    let source_page_id = edited.reports[stores_idx].pages[0].id;
+    let target_page_id = edited.reports[stores_idx].pages[1].id;
+    let source_page_name = edited.reports[stores_idx].pages[0].name.clone();
+    let target_page_name = edited.reports[stores_idx].pages[1].name.clone();
+
+    // Pick a visual that participates in `visualInteractions` (`05ac8028fb6e14374ec7`),
+    // a visual to paste onto both pages, and a visual to format with SetVisualFormatting.
+    let cut_visual_id = edited.reports[stores_idx].pages[0]
+        .visual("05ac8028fb6e14374ec7")
+        .unwrap()
+        .id;
+    let template_visual = edited.reports[stores_idx].pages[0]
+        .visual("d4431298c2010cc0f494")
+        .unwrap()
+        .clone();
+    let formatted_visual_id = edited.reports[stores_idx].pages[0]
+        .visual("8ee1ff74df542ac157fc")
+        .unwrap()
+        .id;
+    let formatted_visual_name = edited.reports[stores_idx].pages[0]
+        .visual("8ee1ff74df542ac157fc")
+        .unwrap()
+        .name
+        .clone();
+
+    // Cut (`DeleteVisuals`).
+    let undo_cut = DeleteVisuals {
+        page: source_page_id,
+        visuals: vec![cut_visual_id],
+    }
+    .apply(&mut edited)
+    .unwrap();
+    assert!(
+        edited.reports[stores_idx].pages[0]
+            .visual_interactions
+            .iter()
+            .all(|vi| vi.source != "05ac8028fb6e14374ec7" && vi.target != "05ac8028fb6e14374ec7")
+    );
+
+    // Paste on same page + another page (`AddVisuals`).
+    let mut pasted_same = Visual {
+        name: "11112222333344445555".into(),
+        ..template_visual.clone()
+    };
+    pasted_same.position.x += 16.0;
+    pasted_same.position.y += 16.0;
+    let undo_paste_same = AddVisuals {
+        page: source_page_id,
+        visuals: vec![pasted_same],
+        interactions: vec![VisualInteraction {
+            source: "11112222333344445555".into(),
+            target: formatted_visual_name.clone(),
+            kind: InteractionKind::NoFilter,
+        }],
+    }
+    .apply(&mut edited)
+    .unwrap();
+
+    let pasted_other = Visual {
+        name: "6666777788889999aaaa".into(),
+        ..template_visual
+    };
+    let undo_paste_other = AddVisuals {
+        page: target_page_id,
+        visuals: vec![pasted_other],
+        interactions: Vec::new(),
+    }
+    .apply(&mut edited)
+    .unwrap();
+
+    // Format Painter (`SetVisualFormatting`).
+    let new_objects = json!({"dataPoint": [{"properties": {"fill": {"solid": {"color": {"expr": {"Literal": {"Value": "'#2F6B4F'"}}}}}}}]});
+    let new_container =
+        json!({"border": [{"properties": {"show": {"expr": {"Literal": {"Value": "true"}}}}}]});
+    let undo_format = SetVisualFormatting {
+        visual: formatted_visual_id,
+        objects: new_objects.clone(),
+        container_objects: new_container.clone(),
+    }
+    .apply(&mut edited)
+    .unwrap();
+
+    let outcome = save_in_place(&opened, &mut fingerprint, &edited, false).unwrap();
+    let stores_dir = "Acme Outfitters - Stores.Report";
+    let cut_json = format!(
+        "{stores_dir}/definition/pages/{source_page_name}/visuals/05ac8028fb6e14374ec7/visual.json"
+    );
+    let cut_folder = root.join(format!(
+        "{stores_dir}/definition/pages/{source_page_name}/visuals/05ac8028fb6e14374ec7"
+    ));
+    let pasted_same_json = format!(
+        "{stores_dir}/definition/pages/{source_page_name}/visuals/11112222333344445555/visual.json"
+    );
+    let pasted_other_json = format!(
+        "{stores_dir}/definition/pages/{target_page_name}/visuals/6666777788889999aaaa/visual.json"
+    );
+    let formatted_json = format!(
+        "{stores_dir}/definition/pages/{source_page_name}/visuals/{formatted_visual_name}/visual.json"
+    );
+    let page_json = format!("{stores_dir}/definition/pages/{source_page_name}/page.json");
+
+    assert_eq!(outcome.deleted, std::slice::from_ref(&cut_json));
+    assert!(
+        !cut_folder.exists(),
+        "empty visual folder should be removed"
+    );
+    for path in [
+        &pasted_same_json,
+        &pasted_other_json,
+        &formatted_json,
+        &page_json,
+    ] {
+        assert!(
+            outcome.written.contains(path),
+            "missing {path} in {:?}",
+            outcome.written
+        );
+    }
+
+    // Reopen and verify exact report AST equality and untouched files byte-identical.
+    let saved_files = files(&root);
+    let expected_changed: Vec<String> = {
+        let mut v = vec![
+            cut_json.clone(),
+            pasted_same_json,
+            pasted_other_json,
+            formatted_json.clone(),
+            page_json,
+        ];
+        v.sort();
+        v
+    };
+    assert_eq!(changed(&original, &saved_files), expected_changed);
+
+    let formatted_val: Value = serde_json::from_slice(&saved_files[&formatted_json]).unwrap();
+    assert_eq!(formatted_val["visual"]["objects"], new_objects);
+    assert_eq!(
+        formatted_val["visual"]["visualContainerObjects"],
+        new_container
+    );
+
+    let sort_visuals = |reports: &[pbi_model::Report]| {
+        let mut r = reports.to_vec();
+        for rep in &mut r {
+            for p in &mut rep.pages {
+                p.visuals.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+        }
+        r
+    };
+    let reopened = open(&root);
+    assert_eq!(
+        normalized(&sort_visuals(&reopened.document.reports)),
+        normalized(&sort_visuals(&edited.reports))
+    );
+
+    // Undo everything and save again: pasted visuals are removed, edited
+    // files return to their original bytes, and the restored visual parses
+    // back to the exact original JSON value.
+    undo_format.inverse.apply(&mut edited).unwrap();
+    undo_paste_other.inverse.apply(&mut edited).unwrap();
+    undo_paste_same.inverse.apply(&mut edited).unwrap();
+    undo_cut.inverse.apply(&mut edited).unwrap();
+    let restored = save_in_place(&outcome.saved, &mut fingerprint, &edited, false).unwrap();
+    assert_eq!(restored.deleted.len(), 2);
+    let restored_files = files(&root);
+    let diffs = changed(&original, &restored_files);
+    assert!(
+        diffs.iter().all(|p| p == &cut_json),
+        "unexpected file diffs after undo: {diffs:?}"
+    );
+    if let Some(bytes) = restored_files.get(&cut_json) {
+        let orig_val: Value = serde_json::from_slice(&original[&cut_json]).unwrap();
+        let rest_val: Value = serde_json::from_slice(bytes).unwrap();
+        assert_eq!(rest_val, orig_val);
+    }
+    let reopened_after_undo = open(&root);
+    assert_eq!(
+        normalized(&sort_visuals(&reopened_after_undo.document.reports)),
+        normalized(&sort_visuals(&opened.document.reports))
+    );
+}
+
+#[test]
+fn legacy_pbix_and_pbit_edit_save_as_project_save_in_place_and_export_pbit() {
     let dir = tempfile::Builder::new()
-        .prefix("pbi-core-save-as-")
+        .prefix("pbi-core-legacy-save-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
         .unwrap();
-    let out = dir.path().join("legacy");
-    let err = save_as_project(&opened, &edited, &out, false, &OpenOptions::default()).unwrap_err();
-    assert!(
-        matches!(&err, CoreError::Save(m) if m.contains("legacy layout")),
-        "{err}"
-    );
-    assert!(!out.exists());
+    let samples: Vec<PathBuf> = microsoft_samples()
+        .into_iter()
+        .filter(|p| {
+            let s = p.to_string_lossy();
+            s.contains("Regional Sales") || s.contains("COVID-19")
+        })
+        .collect();
+    for (idx, sample) in samples.iter().enumerate() {
+        let opened = open(sample);
+        let mut edited = opened.document.clone();
+        let page = &mut edited.reports[0].pages[0];
+        let page_id = page.id;
+        // Pick a non-group visual with no children to move, format, clone, and delete.
+        let non_group = page.visuals.iter().find(|v| !v.is_group()).unwrap().clone();
+        let another = page
+            .visuals
+            .iter()
+            .find(|v| !v.is_group() && v.id != non_group.id)
+            .unwrap()
+            .clone();
+
+        page.visuals
+            .iter_mut()
+            .find(|v| v.id == non_group.id)
+            .unwrap()
+            .position
+            .x += 12.5;
+        SetVisualFormatting {
+            visual: non_group.id,
+            objects: json!({"general": [{"properties": {}}]}),
+            container_objects: json!({"border": [{"properties": {"show": {"expr": {"Literal": {"Value": "true"}}}}}]}),
+        }
+        .apply(&mut edited)
+        .unwrap();
+        DeleteVisuals {
+            page: page_id,
+            visuals: vec![another.id],
+        }
+        .apply(&mut edited)
+        .unwrap();
+        let mut pasted = Visual {
+            name: "abcd1234abcd1234abcd".into(),
+            ..non_group.clone()
+        };
+        pasted.position.y += 20.0;
+        AddVisuals {
+            page: page_id,
+            visuals: vec![pasted],
+            interactions: Vec::new(),
+        }
+        .apply(&mut edited)
+        .unwrap();
+
+        let out = dir.path().join(format!("legacy-{idx}"));
+        let outcome = save_as_project(&opened, &edited, &out, false, &OpenOptions::default())
+            .unwrap_or_else(|e| panic!("{}: {e}", sample.display()));
+        let reopened = open(&out.join(&outcome.pbip_file));
+        for (a, b) in reopened.document.reports.iter().zip(&edited.reports) {
+            assert_eq!(
+                normalized(&a.pages),
+                normalized(&b.pages),
+                "{}",
+                sample.display()
+            );
+            assert_eq!(
+                normalized(&a.filters),
+                normalized(&b.filters),
+                "{}",
+                sample.display()
+            );
+            assert_eq!(
+                normalized(&a.theme),
+                normalized(&b.theme),
+                "{}",
+                sample.display()
+            );
+        }
+
+        // Save-in-place on the legacy PBIP updates only `report.json`.
+        let mut fp = outcome.fingerprint;
+        let mut edited2 = outcome.saved.document.clone();
+        edited2.reports[0].pages[0]
+            .visual("abcd1234abcd1234abcd")
+            .unwrap();
+        edited2.reports[0].pages[0].visuals[0].position.y += 5.0;
+        let in_place = save_in_place(&outcome.saved, &mut fp, &edited2, false).unwrap();
+        assert_eq!(in_place.written.len(), 1);
+        assert!(in_place.written[0].ends_with("/report.json"));
+        let reopened2 = open(&out.join(&outcome.pbip_file));
+        for (a, b) in reopened2.document.reports.iter().zip(&edited2.reports) {
+            assert_eq!(normalized(&a.pages), normalized(&b.pages));
+        }
+
+        // Export PBIT from the edited legacy document carries the edits in `Report/Layout`.
+        let edited_opened = pbi_core::edited_document(&opened, &edited).unwrap();
+        let bytes = pbit_bytes(&edited_opened).unwrap();
+        let pbit_path = dir.path().join(format!("out-{idx}.pbit"));
+        std::fs::write(&pbit_path, &bytes).unwrap();
+        let reopened_pbit = open(&pbit_path);
+        for (a, b) in reopened_pbit.document.reports.iter().zip(&edited.reports) {
+            assert_eq!(
+                normalized(&a.pages),
+                normalized(&b.pages),
+                "pbit {}",
+                sample.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn microsoft_pbir_samples_visual_to_pbir_round_trip() {
+    fn json_value_eq_f64(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::Number(na), Value::Number(nb)) => {
+                na == nb
+                    || na
+                        .as_f64()
+                        .zip(nb.as_f64())
+                        .is_some_and(|(fa, fb)| fa == fb)
+            }
+            (Value::Array(xa), Value::Array(xb)) => {
+                xa.len() == xb.len() && xa.iter().zip(xb).all(|(x, y)| json_value_eq_f64(x, y))
+            }
+            (Value::Object(oa), Value::Object(ob)) => {
+                oa.len() == ob.len()
+                    && oa
+                        .iter()
+                        .all(|(k, va)| ob.get(k).is_some_and(|vb| json_value_eq_f64(va, vb)))
+            }
+            _ => a == b,
+        }
+    }
+
+    for sample in microsoft_samples() {
+        let name = sample.display().to_string();
+        if !name.contains("Corporate Spend") && !name.contains("Revenue Opportunities") {
+            continue;
+        }
+        let opened = open(&sample);
+        for (report, source) in opened.document.reports.iter().zip(&opened.report_sources) {
+            let ReportSource::Pbir { report: pbir, .. } = source else {
+                panic!("{name}: expected PBIR");
+            };
+            for page in &report.pages {
+                let pbir_page = pbir.page(&page.name).unwrap();
+                for visual in &page.visuals {
+                    let pbir_visual = pbir_page
+                        .visuals
+                        .iter()
+                        .find(|v| v.visual.name.as_deref() == Some(visual.name.as_str()))
+                        .unwrap();
+                    let original = serde_json::to_value(&pbir_visual.visual).unwrap();
+                    let rebuilt = pbi_pbir::visual_to_pbir(visual).unwrap();
+                    let round_tripped = serde_json::to_value(&rebuilt).unwrap();
+                    assert!(
+                        json_value_eq_f64(&round_tripped, &original),
+                        "{name}/{}/{}: {round_tripped:#?} != {original:#?}",
+                        page.name,
+                        visual.name
+                    );
+                }
+            }
+        }
+    }
 }

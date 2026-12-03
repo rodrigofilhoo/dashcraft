@@ -20,6 +20,9 @@ pub enum PbirError {
     /// A legacy layout without the expected structure.
     #[error("invalid legacy layout: {0}")]
     Legacy(String),
+    /// A report model value cannot be serialized to PBIR JSON.
+    #[error("cannot serialize {path}: {message}")]
+    Serialize { path: String, message: String },
 }
 
 /// Stable diagnostic codes emitted by this crate.

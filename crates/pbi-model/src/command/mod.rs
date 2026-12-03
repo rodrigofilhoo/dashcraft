@@ -29,15 +29,15 @@ use crate::semantic::Model;
 
 pub use edit::{
     MoveVisual, SetColumnProperties, SetDescription, SetFilterDefinition, SetMeasureExpression,
-    SetMeasureProperties, SetVisualObjects, SetVisualPosition,
+    SetMeasureProperties, SetVisualFormatting, SetVisualObjects, SetVisualPosition,
 };
 pub use history::{History, HistoryResult};
 pub use rename::{RenameColumn, RenameExpression, RenameMeasure, RenameTable};
 pub use snapshot::{ReplaceObjects, Snapshot};
 pub use structure::{
-    CreateColumn, CreateHierarchy, CreateMeasure, CreateRelationship, CreateTable, DeleteColumn,
-    DeleteHierarchy, DeleteMeasure, DeleteRelationship, DeleteTable, SetRelationshipProperties,
-    SetTableDefinition,
+    AddVisuals, CreateColumn, CreateHierarchy, CreateMeasure, CreateRelationship, CreateTable,
+    DeleteColumn, DeleteHierarchy, DeleteMeasure, DeleteRelationship, DeleteTable, DeleteVisuals,
+    SetRelationshipProperties, SetTableDefinition,
 };
 
 /// A reversible edit.

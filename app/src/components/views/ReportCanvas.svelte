@@ -60,9 +60,16 @@
     selectedVisualId,
     onselectvisual,
     incoming = null,
+    formatPainterActive = false,
+    formatPainterSourceVisual = null,
+    canPasteVisual = false,
+    canEditReport = false,
     onrendered,
     onaction,
     onerror,
+    onformatpainterapply,
+    onformatpaintercancel,
+    onvisualcontextaction,
   }: {
     report: ReportDto
     page: PageDto
@@ -73,9 +80,16 @@
     onselectvisual: (id: number | null) => void
     /** A render produced outside the canvas (reset, Filters pane): shown if it is newer. */
     incoming?: RenderedPage | null
+    formatPainterActive?: boolean
+    formatPainterSourceVisual?: string | null
+    canPasteVisual?: boolean
+    canEditReport?: boolean
     onrendered?: (page: RenderedPage) => void
     onaction?: (action: CanvasAction) => void
     onerror?: (message: string) => void
+    onformatpainterapply?: (visual: VisualDto) => void
+    onformatpaintercancel?: () => void
+    onvisualcontextaction?: (action: 'cut' | 'copy' | 'paste' | 'formatPainter' | 'delete', visual: VisualDto | null) => void
   } = $props()
 
   const wireframe = !backend.hasBackend
@@ -254,6 +268,15 @@
 
   function onclick(event: MouseEvent) {
     if (!rendered || wireframe) return
+    if (formatPainterActive) {
+      const hit = hitOf(event)
+      if (!hit && inOverlay(event)) return
+      tip = null
+      const target = hit ? byName.get(hit.visual) : undefined
+      if (target) onformatpainterapply?.(target)
+      else onformatpaintercancel?.()
+      return
+    }
     const point = toPage(event)
     const search = rendered.interactions.find((i) => contains(i.search, point.x, point.y))
     if (search) {
@@ -285,11 +308,40 @@
   async function oncontextmenu(event: MouseEvent) {
     if (!rendered || wireframe) return
     const hit = hitOf(event)
-    if (!hit) return
+    if (!hit) {
+      if (inOverlay(event) || !canEditReport) return
+      event.preventDefault()
+      tip = null
+      menu = {
+        x: event.clientX,
+        y: event.clientY,
+        label: 'Page',
+        items: [{ label: 'Paste', icon: 'paste', enabled: canPasteVisual, onclick: () => onvisualcontextaction?.('paste', null) }],
+      }
+      return
+    }
+    const visualDto = byName.get(hit.visual) ?? null
+    if (visualDto) selectVisual(visualDto.name)
     const onPoint = hit.kind === 'dataPoint'
     const levels = visualInfo.get(hit.visual)?.drill
     const options = visualOptions(hit.visual)
-    if (!onPoint && !levels && options.length === 0) return
+    const clipboardItems: MenuItem[] =
+      visualDto && canEditReport
+        ? [
+            { label: 'Cut', icon: 'cut', onclick: () => onvisualcontextaction?.('cut', visualDto) },
+            { label: 'Copy', icon: 'copy', onclick: () => onvisualcontextaction?.('copy', visualDto) },
+            { label: 'Paste', icon: 'paste', enabled: canPasteVisual, onclick: () => onvisualcontextaction?.('paste', visualDto) },
+            {
+              label: 'Format painter',
+              icon: 'formatPainter',
+              enabled: !visualDto.isGroup,
+              title: visualDto.isGroup ? 'Select a single visual (not a group) as the Format Painter source' : undefined,
+              onclick: () => onvisualcontextaction?.('formatPainter', visualDto),
+            },
+            { label: 'Delete', icon: 'close', onclick: () => onvisualcontextaction?.('delete', visualDto) },
+          ]
+        : []
+    if (!onPoint && !levels && options.length === 0 && clipboardItems.length === 0) return
     event.preventDefault()
     tip = null
     const { id: reportId } = report
@@ -297,7 +349,7 @@
     const at = { x: event.clientX, y: event.clientY }
     const drillItems: MenuItem[] = drillMenu(levels, onPoint, (a) => void drillAct(reportId, pageId, hit.visual, a, onPoint ? hit.id : null))
     if (!onPoint) {
-      menu = { ...at, label: 'Visual', items: sections(drillItems, options) }
+      menu = { ...at, label: 'Visual', items: sections(clipboardItems, drillItems, options) }
       return
     }
     const [targets, copy] = await Promise.all([
@@ -314,6 +366,7 @@
       label: 'Data point',
       items: sections(
         copyItems,
+        clipboardItems,
         drillItems,
         drillthroughMenu(targets, (t) => void drill(reportId, pageId, hit.id, t.page, t.report ?? null)),
         options,
@@ -831,6 +884,9 @@
     const { id: pageId } = page
     if (rendered.interactions.some((i) => i.dropdownOpen)) {
       accept(await run(() => backend.closePopups(reportId, pageId)))
+    } else if (formatPainterActive) {
+      event.preventDefault()
+      onformatpaintercancel?.()
     } else if (rendered.selections.some((s) => s.kind === 'crossFilter')) {
       accept(await run(() => backend.clearSelections(reportId, pageId, null)))
     }
@@ -839,7 +895,8 @@
   function focusKey(event: KeyboardEvent, v: VisualDto) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
-      onselectvisual(v.id)
+      if (formatPainterActive) onformatpainterapply?.(v)
+      else onselectvisual(v.id)
     }
   }
 
@@ -851,6 +908,11 @@
       .filter((v): v is { info: (typeof v)['info']; dto: VisualDto } => !!v.dto),
   )
   const selectedRect = $derived(selectedName ? (visualInfo.get(selectedName)?.rect ?? null) : null)
+  const painterTargetRect = $derived(
+    formatPainterActive && hoverVisual && hoverVisual !== formatPainterSourceVisual
+      ? (visualInfo.get(hoverVisual)?.rect ?? null)
+      : null,
+  )
 
   // Wireframe (browser preview without the Rust backend).
   const label = (v: VisualDto) => v.title ?? v.fields[0]?.displayName ?? visualKind(v.visualType).label
@@ -863,6 +925,7 @@
 <div
   class="page"
   class:busy={slow}
+  class:format-painter={formatPainterActive}
   bind:this={pageEl}
   style:width={px(width)}
   style:height={px(height)}
@@ -894,7 +957,8 @@
             size="sm"
             onclick={(e) => {
               e.stopPropagation()
-              onselectvisual(v.id)
+              if (formatPainterActive) onformatpainterapply?.(v)
+              else onselectvisual(v.id)
             }}
           >
             <Icon name={visualKind(v.visualType).icon} size="sm" />
@@ -912,6 +976,16 @@
         <div class="selected-outline" style:left={px(selectedRect.x)} style:top={px(selectedRect.y)} style:width={px(selectedRect.width)} style:height={px(selectedRect.height)}>
           <span class="handle tl"></span><span class="handle tr"></span><span class="handle bl"></span><span class="handle br"></span>
         </div>
+      {/if}
+      {#if painterTargetRect}
+        <div
+          class="painter-target"
+          aria-hidden="true"
+          style:left={px(painterTargetRect.x)}
+          style:top={px(painterTargetRect.y)}
+          style:width={px(painterTargetRect.width)}
+          style:height={px(painterTargetRect.height)}
+        ></div>
       {/if}
       {#each focusables as { info, dto } (info.name)}
         {#if info.rect}
@@ -1256,6 +1330,20 @@
     position: absolute;
     border: var(--dc-stroke-thin) solid var(--dc-line-outline);
     pointer-events: none;
+  }
+
+  .page.format-painter,
+  .page.format-painter :global([data-hit]) {
+    cursor: crosshair;
+  }
+
+  .painter-target {
+    position: absolute;
+    box-sizing: border-box;
+    border: var(--dc-stroke-thick) dashed var(--dc-accent-border);
+    background: var(--dc-overlay-trail);
+    pointer-events: none;
+    transition: border-color var(--dc-motion-outline) var(--dc-motion-outline-ease);
   }
 
   .handle {

@@ -1,6 +1,7 @@
 //! Conversion of PBIR (and, via shared helpers, legacy layouts) into the
 //! format-agnostic report AST of `pbi-model`.
 
+use indexmap::IndexMap;
 use pbi_model::{
     AggregationFunction, Annotation, ComparisonKind, Condition, DatasetReference, Diagnostic,
     DisplayOption, FieldExpr, Filter, FilterKind, InteractionKind, Literal, MeasureReference,
@@ -9,15 +10,21 @@ use pbi_model::{
     Visual, VisualInteraction, VisualKind,
 };
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Number, Value};
 
-use crate::error::codes;
+use crate::error::{PbirError, codes};
 use crate::json::{JsonMap, num_f64, num_i64};
 use crate::pbir::{
-    AnnotationJson, DefinitionPbir, FilterJson, ReportExtensionsJson, ResourcePackageJson,
-    ThemeCollectionJson, ThemeMetadataJson, schema_kind_version,
+    AnnotationJson, DefinitionPbir, FilterConfigJson, FilterJson, PositionJson, ProjectionJson,
+    ProjectionStateJson, ReportExtensionsJson, ResourcePackageJson, SortDefinitionJson, SortJson,
+    ThemeCollectionJson, ThemeMetadataJson, VisualContainerJson, VisualGroupJson, VisualJson,
+    VisualQueryJson, schema_kind_version,
 };
-use crate::query::{ExprKind, QueryExpr, SourceAliases};
+use crate::query::{
+    AggregationExpr, BetweenExpr, BinaryExpr, ComparisonExpr, ExprKind, HierarchyExpr,
+    HierarchyLevelExpr, InExpr, PropertyExpr, PropertyVariationSourceExpr, QueryExpr,
+    SourceAliases, SourceRefExpr, UnaryExpr,
+};
 use crate::reader::{DEFINITION_PBIR, PbirPage, PbirReport, PbirVisual, REPORT_JSON, VERSION_JSON};
 
 /// Collects conversion diagnostics.
@@ -741,6 +748,589 @@ fn visual(page: &PbirPage, v: &PbirVisual, ctx: &mut Ctx) -> Visual {
     }
     put_extra(&mut out.extra, "", &vc.extra);
     out
+}
+
+pub(crate) fn json_number(v: f64, path: &str) -> Result<Number, PbirError> {
+    if !v.is_finite() {
+        return Err(PbirError::Serialize {
+            path: path.to_owned(),
+            message: format!("non-finite number {v}"),
+        });
+    }
+    let normalized = if v == 0.0 { 0.0 } else { v };
+    serde_json::from_str::<Number>(&normalized.to_string()).map_err(|e| PbirError::Serialize {
+        path: path.to_owned(),
+        message: e.to_string(),
+    })
+}
+
+pub(crate) fn position_to_json(
+    pos: &Position,
+    extra: JsonMap,
+    path: &str,
+) -> Result<PositionJson, PbirError> {
+    Ok(PositionJson {
+        x: Some(json_number(pos.x, &format!("{path}.x"))?),
+        y: Some(json_number(pos.y, &format!("{path}.y"))?),
+        z: Some(json_number(pos.z, &format!("{path}.z"))?),
+        height: Some(json_number(pos.height, &format!("{path}.height"))?),
+        width: Some(json_number(pos.width, &format!("{path}.width"))?),
+        tab_order: pos.tab_order.map(Number::from),
+        angle: pos
+            .angle
+            .map(|a| json_number(a, &format!("{path}.angle")))
+            .transpose()?,
+        extra,
+        key_order: Default::default(),
+    })
+}
+
+/// Converts a [`FieldExpr`] back to a PBIR semantic-query expression.
+pub(crate) fn field_expr_to_json(expr: &FieldExpr) -> QueryExpr {
+    field_expr_to_json_with(expr, &mut |entity| QueryExpr::entity_ref(entity))
+}
+
+/// Converts a [`FieldExpr`] to a semantic-query expression, letting the caller
+/// build each `SourceRef` (entity name in PBIR, query alias in legacy).
+pub(crate) fn field_expr_to_json_with(
+    expr: &FieldExpr,
+    source_ref: &mut dyn FnMut(&str) -> QueryExpr,
+) -> QueryExpr {
+    match expr {
+        FieldExpr::Column { entity, property } => QueryExpr {
+            column: Some(PropertyExpr::new(source_ref(entity), property)),
+            ..QueryExpr::default()
+        },
+        FieldExpr::Measure { entity, property } => QueryExpr {
+            measure: Some(PropertyExpr::new(source_ref(entity), property)),
+            ..QueryExpr::default()
+        },
+        FieldExpr::Aggregation { expr, function } => QueryExpr {
+            aggregation: Some(AggregationExpr {
+                expression: Some(Box::new(field_expr_to_json_with(expr, source_ref))),
+                function: Some(Number::from(function.code())),
+                ..AggregationExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        FieldExpr::HierarchyLevel {
+            entity,
+            hierarchy,
+            level,
+            variation,
+        } => {
+            let source = match variation {
+                Some(v) => QueryExpr {
+                    property_variation_source: Some(PropertyVariationSourceExpr {
+                        expression: Some(Box::new(source_ref(entity))),
+                        name: Some(v.name.clone()),
+                        property: Some(v.property.clone()),
+                        ..PropertyVariationSourceExpr::default()
+                    }),
+                    ..QueryExpr::default()
+                },
+                None => source_ref(entity),
+            };
+            let hierarchy_expr = QueryExpr {
+                hierarchy: Some(HierarchyExpr {
+                    expression: Some(Box::new(source)),
+                    hierarchy: Some(hierarchy.clone()),
+                    ..HierarchyExpr::default()
+                }),
+                ..QueryExpr::default()
+            };
+            QueryExpr {
+                hierarchy_level: Some(HierarchyLevelExpr {
+                    expression: Some(Box::new(hierarchy_expr)),
+                    level: Some(level.clone()),
+                    ..HierarchyLevelExpr::default()
+                }),
+                ..QueryExpr::default()
+            }
+        }
+        FieldExpr::Literal(lit) => QueryExpr::literal(&lit.raw),
+        FieldExpr::Unknown(value) => {
+            if value.is_null() {
+                QueryExpr::default()
+            } else {
+                serde_json::from_value(value.clone()).unwrap_or_default()
+            }
+        }
+    }
+}
+
+pub(crate) fn condition_to_json_with(
+    cond: &Condition,
+    source_ref: &mut dyn FnMut(&str) -> QueryExpr,
+) -> QueryExpr {
+    match cond {
+        Condition::In { exprs, values } => QueryExpr {
+            in_: Some(InExpr {
+                expressions: Some(
+                    exprs
+                        .iter()
+                        .map(|e| field_expr_to_json_with(e, source_ref))
+                        .collect(),
+                ),
+                values: Some(
+                    values
+                        .iter()
+                        .map(|row| row.iter().map(|l| QueryExpr::literal(&l.raw)).collect())
+                        .collect(),
+                ),
+                ..InExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        Condition::Comparison { kind, left, right } => QueryExpr {
+            comparison: Some(ComparisonExpr {
+                comparison_kind: Some(Number::from(kind.code())),
+                left: Some(Box::new(field_expr_to_json_with(left, source_ref))),
+                right: Some(Box::new(field_expr_to_json_with(right, source_ref))),
+                ..ComparisonExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        Condition::And(l, r) => QueryExpr {
+            and: Some(BinaryExpr {
+                left: Some(Box::new(condition_to_json_with(l, source_ref))),
+                right: Some(Box::new(condition_to_json_with(r, source_ref))),
+                ..BinaryExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        Condition::Or(l, r) => QueryExpr {
+            or: Some(BinaryExpr {
+                left: Some(Box::new(condition_to_json_with(l, source_ref))),
+                right: Some(Box::new(condition_to_json_with(r, source_ref))),
+                ..BinaryExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        Condition::Not(inner) => QueryExpr {
+            not: Some(UnaryExpr {
+                expression: Some(Box::new(condition_to_json_with(inner, source_ref))),
+                ..UnaryExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        Condition::Contains { left, right } => QueryExpr {
+            contains: Some(BinaryExpr {
+                left: Some(Box::new(field_expr_to_json_with(left, source_ref))),
+                right: Some(Box::new(field_expr_to_json_with(right, source_ref))),
+                ..BinaryExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        Condition::StartsWith { left, right } => QueryExpr {
+            starts_with: Some(BinaryExpr {
+                left: Some(Box::new(field_expr_to_json_with(left, source_ref))),
+                right: Some(Box::new(field_expr_to_json_with(right, source_ref))),
+                ..BinaryExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        Condition::Between { expr, lower, upper } => QueryExpr {
+            between: Some(BetweenExpr {
+                expression: Some(Box::new(field_expr_to_json_with(expr, source_ref))),
+                lower_bound: Some(Box::new(field_expr_to_json_with(lower, source_ref))),
+                upper_bound: Some(Box::new(field_expr_to_json_with(upper, source_ref))),
+                ..BetweenExpr::default()
+            }),
+            ..QueryExpr::default()
+        },
+        Condition::Unknown(value) => {
+            if value.is_null() {
+                QueryExpr::default()
+            } else {
+                serde_json::from_value(value.clone()).unwrap_or_default()
+            }
+        }
+    }
+}
+
+pub(crate) fn filter_to_json(
+    filter: &Filter,
+    legacy_mode: bool,
+    path: &str,
+) -> Result<FilterJson, PbirError> {
+    if !filter.raw.is_null() {
+        let mut fj: FilterJson =
+            serde_json::from_value(filter.raw.clone()).map_err(|e| PbirError::Serialize {
+                path: path.to_owned(),
+                message: e.to_string(),
+            })?;
+        if !legacy_mode && fj.field.is_none() && fj.expression.is_some() {
+            fj.field = fj.expression.take();
+        } else if legacy_mode && fj.expression.is_none() && fj.field.is_some() {
+            fj.expression = fj.field.take();
+        }
+        return Ok(fj);
+    }
+    let field_expr = filter.field.as_ref().map(field_expr_to_json);
+    let filter_def = filter.condition.as_ref().map(|cond| {
+        let mut from = Vec::new();
+        let mut aliases: IndexMap<String, String> = IndexMap::new();
+        let mut alias_for = |entity: &str| {
+            if let Some(existing) = aliases.get(entity) {
+                return QueryExpr {
+                    source_ref: Some(SourceRefExpr {
+                        source: Some(existing.clone()),
+                        ..SourceRefExpr::default()
+                    }),
+                    ..QueryExpr::default()
+                };
+            }
+            let alias = format!("t{}", aliases.len());
+            aliases.insert(entity.to_owned(), alias.clone());
+            from.push(crate::query::EntitySourceJson {
+                name: Some(alias.clone()),
+                entity: Some(entity.to_owned()),
+                source_type: Some(Number::from(0)),
+                ..crate::query::EntitySourceJson::default()
+            });
+            QueryExpr {
+                source_ref: Some(SourceRefExpr {
+                    source: Some(alias),
+                    ..SourceRefExpr::default()
+                }),
+                ..QueryExpr::default()
+            }
+        };
+        let condition = condition_to_json_with(cond, &mut alias_for);
+        crate::query::FilterDefinitionJson {
+            version: Some(Number::from(2)),
+            from: (!from.is_empty()).then_some(from),
+            where_: Some(vec![crate::query::QueryFilterJson {
+                condition: Some(condition),
+                ..crate::query::QueryFilterJson::default()
+            }]),
+            ..crate::query::FilterDefinitionJson::default()
+        }
+    });
+    let how_created = filter.how_created.as_deref().map(|h| {
+        if legacy_mode {
+            HOW_CREATED
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(h))
+                .map_or_else(
+                    || Value::String(h.to_owned()),
+                    |idx| Value::Number(Number::from(idx)),
+                )
+        } else {
+            Value::String(h.to_owned())
+        }
+    });
+    Ok(FilterJson {
+        name: (!filter.name.is_empty()).then(|| filter.name.clone()),
+        display_name: filter.display_name.clone(),
+        field: if legacy_mode {
+            None
+        } else {
+            field_expr.clone()
+        },
+        expression: if legacy_mode { field_expr } else { None },
+        filter_type: Some(filter.kind.as_str().to_owned()),
+        filter: filter_def,
+        how_created,
+        is_hidden_in_view_mode: filter.is_hidden_in_view_mode.then_some(true),
+        is_locked_in_view_mode: filter.is_locked_in_view_mode.then_some(true),
+        ..FilterJson::default()
+    })
+}
+
+/// Converts a format-agnostic [`Visual`] back into a PBIR [`VisualContainerJson`].
+///
+/// # Errors
+/// [`PbirError::Serialize`] if the visual's position contains a non-finite
+/// number or a filter's raw JSON cannot be represented as [`FilterJson`].
+pub fn visual_to_pbir(visual: &Visual) -> Result<VisualContainerJson, PbirError> {
+    let path = format!("visual `{}`", visual.name);
+    let mut pos_extra = JsonMap::new();
+    let mut group_mode: Option<String> = None;
+    let mut vg_extra = JsonMap::new();
+    let mut auto_select_visual_type: Option<bool> = None;
+    let mut expansion_states: Option<Value> = None;
+    let mut sync_group: Option<Value> = None;
+    let mut drill_filter_other_visuals: Option<bool> = None;
+    let mut visual_extra = JsonMap::new();
+    let mut role_extras: IndexMap<String, ProjectionStateJson> = IndexMap::new();
+    let mut is_default_sort: Option<bool> = None;
+    let mut sd_extra = JsonMap::new();
+    let mut query_options: Option<Value> = None;
+    let mut is_drill_disabled: Option<bool> = None;
+    let mut query_extra = JsonMap::new();
+    let mut how_created: Option<String> = None;
+    let mut filter_sort_order: Option<String> = None;
+    let mut vc_extra = JsonMap::new();
+
+    for (k, prop) in &visual.extra {
+        let json = prop.to_json();
+        if let Some(rest) = k.strip_prefix("position.") {
+            pos_extra.insert(rest.to_owned(), json);
+        } else if k == "groupMode" {
+            if let Value::String(s) = json {
+                group_mode = Some(s);
+            } else {
+                vg_extra.insert("groupMode".to_owned(), json);
+            }
+        } else if let Some(rest) = k.strip_prefix("visualGroup.") {
+            vg_extra.insert(rest.to_owned(), json);
+        } else if k == "autoSelectVisualType" {
+            if let Value::Bool(b) = json {
+                auto_select_visual_type = Some(b);
+            } else {
+                visual_extra.insert("autoSelectVisualType".to_owned(), json);
+            }
+        } else if k == "expansionStates" {
+            if json.is_null() {
+                visual_extra.insert("expansionStates".to_owned(), json);
+            } else {
+                expansion_states = Some(json);
+            }
+        } else if k == "syncGroup" {
+            if json.is_null() {
+                visual_extra.insert("syncGroup".to_owned(), json);
+            } else {
+                sync_group = Some(json);
+            }
+        } else if k == "drillFilterOtherVisuals" {
+            if let Value::Bool(b) = json {
+                drill_filter_other_visuals = Some(b);
+            } else {
+                visual_extra.insert("drillFilterOtherVisuals".to_owned(), json);
+            }
+        } else if let Some(rest) = k.strip_prefix("visual.") {
+            visual_extra.insert(rest.to_owned(), json);
+        } else if let Some(rest) = k.strip_prefix("queryState.") {
+            if let Some((role, prop_name)) = rest.split_once('.') {
+                let state = role_extras.entry(role.to_owned()).or_default();
+                match prop_name {
+                    "showAll" => {
+                        if let Value::Bool(b) = json {
+                            state.show_all = Some(b);
+                        } else {
+                            state.extra.insert(prop_name.to_owned(), json);
+                        }
+                    }
+                    "fieldParameters" => {
+                        if json.is_null() {
+                            state.extra.insert(prop_name.to_owned(), json);
+                        } else {
+                            state.field_parameters = Some(json);
+                        }
+                    }
+                    _ => {
+                        state.extra.insert(prop_name.to_owned(), json);
+                    }
+                }
+            }
+        } else if k == "isDefaultSort" {
+            if let Value::Bool(b) = json {
+                is_default_sort = Some(b);
+            } else {
+                sd_extra.insert("isDefaultSort".to_owned(), json);
+            }
+        } else if let Some(rest) = k.strip_prefix("sortDefinition.") {
+            sd_extra.insert(rest.to_owned(), json);
+        } else if k == "query.options" {
+            if json.is_null() {
+                query_extra.insert("options".to_owned(), json);
+            } else {
+                query_options = Some(json);
+            }
+        } else if k == "query.isDrillDisabled" {
+            if let Value::Bool(b) = json {
+                is_drill_disabled = Some(b);
+            } else {
+                query_extra.insert("isDrillDisabled".to_owned(), json);
+            }
+        } else if let Some(rest) = k.strip_prefix("query.") {
+            query_extra.insert(rest.to_owned(), json);
+        } else if k == "howCreated" {
+            if let Value::String(s) = json {
+                how_created = Some(s);
+            } else {
+                vc_extra.insert("howCreated".to_owned(), json);
+            }
+        } else if k == "filterSortOrder" {
+            filter_sort_order = json.as_str().map(str::to_owned);
+        } else if matches!(k.as_str(), "id" | "query" | "dataTransforms")
+            || k.starts_with("config.")
+            || k.starts_with("singleVisual.")
+        {
+            // Legacy-only metadata from `legacy_visual`: do not emit at top-level PBIR.
+        } else {
+            vc_extra.insert(k.clone(), json);
+        }
+    }
+
+    let position = Some(position_to_json(&visual.position, pos_extra, &path)?);
+
+    let (pbir_visual, visual_group) = if visual.is_group() {
+        let group = VisualGroupJson {
+            display_name: visual.display_name.clone(),
+            group_mode,
+            objects: (!visual.objects.is_null()).then(|| visual.objects.clone()),
+            extra: vg_extra,
+            ..VisualGroupJson::default()
+        };
+        (None, Some(group))
+    } else {
+        let mut query_state: IndexMap<String, ProjectionStateJson> = IndexMap::new();
+        for p in &visual.projections {
+            let state = query_state
+                .entry(p.role.clone())
+                .or_insert_with(|| role_extras.shift_remove(&p.role).unwrap_or_default());
+            let mut p_format = None;
+            let mut p_hidden = None;
+            let mut p_extra = JsonMap::new();
+            for (pk, pv) in &p.extra {
+                let json = pv.to_json();
+                match pk.as_str() {
+                    "format" => {
+                        if let Value::String(s) = json {
+                            p_format = Some(s);
+                        } else {
+                            p_extra.insert(pk.clone(), json);
+                        }
+                    }
+                    "hidden" => {
+                        if let Value::Bool(b) = json {
+                            p_hidden = Some(b);
+                        } else {
+                            p_extra.insert(pk.clone(), json);
+                        }
+                    }
+                    _ => {
+                        p_extra.insert(pk.clone(), json);
+                    }
+                }
+            }
+            state
+                .projections
+                .get_or_insert_with(Vec::new)
+                .push(ProjectionJson {
+                    field: Some(field_expr_to_json(&p.field)),
+                    query_ref: (!p.query_ref.is_empty()).then(|| p.query_ref.clone()),
+                    native_query_ref: p.native_query_ref.clone(),
+                    display_name: p.display_name.clone(),
+                    format: p_format,
+                    active: p.active,
+                    hidden: p_hidden,
+                    extra: p_extra,
+                    ..ProjectionJson::default()
+                });
+        }
+        for (role, state) in role_extras {
+            query_state.insert(role, state);
+        }
+
+        let sort_definition =
+            if !visual.sort.is_empty() || is_default_sort.is_some() || !sd_extra.is_empty() {
+                let sort: Vec<SortJson> = visual
+                    .sort
+                    .iter()
+                    .map(|s| SortJson {
+                        field: Some(field_expr_to_json(&s.field)),
+                        direction: Some(
+                            match s.direction {
+                                SortDirection::Descending => "Descending",
+                                SortDirection::Ascending => "Ascending",
+                            }
+                            .to_owned(),
+                        ),
+                        ..SortJson::default()
+                    })
+                    .collect();
+                Some(SortDefinitionJson {
+                    sort: (!sort.is_empty()).then_some(sort),
+                    is_default_sort,
+                    extra: sd_extra,
+                    ..SortDefinitionJson::default()
+                })
+            } else {
+                None
+            };
+
+        let query = if !query_state.is_empty()
+            || sort_definition.is_some()
+            || query_options.is_some()
+            || is_drill_disabled.is_some()
+            || !query_extra.is_empty()
+        {
+            Some(VisualQueryJson {
+                query_state: (!query_state.is_empty()).then_some(query_state),
+                sort_definition,
+                options: query_options,
+                is_drill_disabled,
+                extra: query_extra,
+                ..VisualQueryJson::default()
+            })
+        } else {
+            None
+        };
+
+        let vj = VisualJson {
+            visual_type: (!visual.visual_type.is_empty()).then(|| visual.visual_type.clone()),
+            auto_select_visual_type,
+            query,
+            expansion_states,
+            objects: (!visual.objects.is_null()).then(|| visual.objects.clone()),
+            visual_container_objects: (!visual.container_objects.is_null())
+                .then(|| visual.container_objects.clone()),
+            sync_group,
+            drill_filter_other_visuals,
+            extra: visual_extra,
+            ..VisualJson::default()
+        };
+        (Some(vj), None)
+    };
+
+    let filter_config = if !visual.filters.is_empty() || filter_sort_order.is_some() {
+        let mut filters = Vec::with_capacity(visual.filters.len());
+        for (i, f) in visual.filters.iter().enumerate() {
+            filters.push(filter_to_json(f, false, &format!("{path} filter #{i}"))?);
+        }
+        Some(FilterConfigJson {
+            filters: (!filters.is_empty()).then_some(filters),
+            filter_sort_order,
+            ..FilterConfigJson::default()
+        })
+    } else {
+        None
+    };
+
+    let annotations = if visual.annotations.is_empty() {
+        None
+    } else {
+        Some(
+            visual
+                .annotations
+                .iter()
+                .map(|a| AnnotationJson {
+                    name: Some(a.name.clone()),
+                    value: Some(a.value.clone()),
+                    ..AnnotationJson::default()
+                })
+                .collect(),
+        )
+    };
+
+    Ok(VisualContainerJson {
+        schema: visual.schema.clone(),
+        name: (!visual.name.is_empty()).then(|| visual.name.clone()),
+        position,
+        visual: pbir_visual,
+        visual_group,
+        parent_group_name: visual.parent_group_name.clone(),
+        filter_config,
+        is_hidden: visual.is_hidden.then_some(true),
+        annotations,
+        how_created,
+        extra: vc_extra,
+        ..VisualContainerJson::default()
+    })
 }
 
 #[cfg(test)]

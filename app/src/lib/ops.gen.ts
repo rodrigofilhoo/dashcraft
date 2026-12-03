@@ -772,6 +772,63 @@ export interface ChatMessage {
   content: string
 }
 
+export interface ClipboardCopyOut {
+  /** Names of all copied visuals (groups expand to include their members). */
+  visuals: string[]
+  /** Structured clipboard payload (`dashcraft.visuals` v1). */
+  payload: ClipboardPayload
+}
+
+export interface ClipboardCutOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /** Names of all cut visuals (groups expand to include their members). */
+  visuals: string[]
+  /** Structured clipboard payload (`dashcraft.visuals` v1). */
+  payload: ClipboardPayload
+}
+
+export interface ClipboardPasteOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /** Names assigned to the newly pasted visuals, in order. */
+  visuals: string[]
+  /** Field reference warnings against the target semantic model, if any. */
+  warnings?: string[]
+}
+
+/** Structured clipboard payload for copied or cut report visuals. */
+export interface ClipboardPayload {
+  /** Always [`CLIPBOARD_FORMAT`] (`"dashcraft.visuals"`). */
+  format: string
+  /** Schema version ([`CLIPBOARD_VERSION`], currently `1`). */
+  version: number
+  /** Document id (`d1`, …) the visuals were copied from. */
+  sourceDocId: string
+  /** Report display name the visuals were copied from. */
+  sourceReport: string
+  /** Internal page name the visuals were copied from. */
+  sourcePage: string
+  /** Number of consecutive pastes performed on the same source page. */
+  pasteCount: number
+  /** Copied visuals (in page order; groups include all nested members). */
+  visuals: JsonValue[]
+  /**
+   * Internal `visualInteractions` whose `source` and `target` are both in
+   * `visuals`.
+   */
+  interactions: VisualInteractionSchema[]
+  /**
+   * Optional raw `LegacyVisualContainerJson` entries when copied from a
+   * PBIR-Legacy / PBIX / PBIT layout, for legacy-to-legacy fidelity.
+   */
+  legacyContainers?: JsonValue[] | null
+}
+
 /** Result of `model.column.create`. */
 export interface ColumnCreateOut {
   changed: boolean
@@ -1124,6 +1181,17 @@ export interface ConvertPbitParams {
   report?: string | null
   /** Replace an existing file. */
   overwrite?: boolean
+}
+
+export interface CopyVisualsParams {
+  /** The document id from `doc.open` (`d1`, …). */
+  docId: string
+  /** Report: name (exact, case-insensitive, or a unique part) or 1-based index. Default: the first report. */
+  report?: string | null
+  /** Page: internal name, display name, 1-based index or a unique part of the display name. Default: the active page. */
+  page?: string | null
+  /** Names of the visuals (or visual groups) to copy. */
+  visuals: string[]
 }
 
 /** Totals over `model`, `extraModels` and `reports`. */
@@ -1915,6 +1983,26 @@ export interface DeleteTableParams {
    * document is unchanged.
    */
   dryRun?: boolean
+}
+
+export interface DeleteVisualsOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /** Names of all deleted visuals (groups expand to include their members). */
+  deleted: string[]
+}
+
+export interface DeleteVisualsParams {
+  /** The document id from `doc.open` (`d1`, …). */
+  docId: string
+  /** Report: name (exact, case-insensitive, or a unique part) or 1-based index. Default: the first report. */
+  report?: string | null
+  /** Page: internal name, display name, 1-based index or a unique part of the display name. Default: the active page. */
+  page?: string | null
+  /** Names of the visuals (or visual groups) to delete. */
+  visuals: string[]
 }
 
 /** Result of `model.dependencies`. */
@@ -2885,6 +2973,32 @@ export interface FocusOut {
   showAsTable: boolean
 }
 
+export interface FormatPainterApplyOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /** Names of the visuals whose formatting was updated. */
+  appliedTo: string[]
+}
+
+export interface FormatPainterApplyParams {
+  /** The document id from `doc.open` (`d1`, …). */
+  docId: string
+  /** Source report: name or 1-based index. Default: the first report. */
+  sourceReport?: string | null
+  /** Source page: internal name, display name or 1-based index. Default: the active page. */
+  sourcePage?: string | null
+  /** Source visual name (must be a single visual, not a visual group). */
+  sourceVisual: string
+  /** Target report: name or 1-based index. Default: `sourceReport` (or the first report). */
+  targetReport?: string | null
+  /** Target page: internal name, display name or 1-based index. Default: the active page. */
+  targetPage?: string | null
+  /** Target visual or visual group name (a group formats all member visuals in one undo step). */
+  targetVisual: string
+}
+
 export interface GenerateMeasureOut {
   /** Suggested measure name. */
   name: string
@@ -3788,6 +3902,28 @@ export interface PartitionOut {
   entityName?: string | null
   /** Entity partitions: the named expression holding the source. */
   expressionSource?: string | null
+}
+
+export interface PasteOffset {
+  /** Horizontal offset in page units. */
+  x: number
+  /** Vertical offset in page units. */
+  y: number
+}
+
+export interface PasteVisualsParams {
+  /** The document id from `doc.open` (`d1`, …). */
+  docId: string
+  /** Target report: name (exact, case-insensitive, or a unique part) or 1-based index. Default: the first report. */
+  report?: string | null
+  /** Target page: internal name, display name, 1-based index or a unique part of the display name. Default: the active page. */
+  page?: string | null
+  /** Optional structured clipboard payload; defaults to the workspace clipboard. */
+  payload?: ClipboardPayload | null
+  /** Explicit position delta (page units). Default: `+16, +16` cascade on the same source page, `0, 0` elsewhere. */
+  offset?: PasteOffset | null
+  /** Explicit names to assign to the pasted visuals (must match `payload.visuals.len()`). */
+  names?: string[] | null
 }
 
 export interface PathParams {
@@ -5303,6 +5439,16 @@ export interface VisualDataRoleOut {
   kind?: string | null
 }
 
+/**
+ * Schema stand-in for [`VisualInteraction`] (`pbi-model` has no `schemars`
+ * dependency).
+ */
+export interface VisualInteractionSchema {
+  source: string
+  target: string
+  kind: string
+}
+
 export interface VisualOut {
   /** Internal name (PBIR folder name / ID). */
   name: string
@@ -5504,6 +5650,16 @@ export interface OpsCommands {
   'report.visual.move': { params: MoveVisualParams; output: VisualPositionOut }
   /** Resizes a visual or a visual group (top-left corner fixed; the visuals in a group scale with it unless it scrolls) as one undoable edit. */
   'report.visual.resize': { params: ResizeVisualParams; output: VisualPositionOut }
+  /** Deletes one or more visuals or visual groups (and their internal interactions) as one undoable edit. */
+  'report.visual.delete': { params: DeleteVisualsParams; output: DeleteVisualsOut }
+  /** Copies one or more visuals or visual groups to the workspace clipboard and returns the structured payload. */
+  'report.clipboard.copy': { params: CopyVisualsParams; output: ClipboardCopyOut }
+  /** Copies one or more visuals or visual groups to the clipboard and deletes them as one undoable edit. */
+  'report.clipboard.cut': { params: CopyVisualsParams; output: ClipboardCutOut }
+  /** Pastes visuals from the workspace clipboard or a payload onto a report page as one undoable edit. */
+  'report.clipboard.paste': { params: PasteVisualsParams; output: ClipboardPasteOut }
+  /** Copies formatting from a source visual onto a target visual or visual group (cascading to group members) in one undoable edit. */
+  'report.formatPainter.apply': { params: FormatPainterApplyParams; output: FormatPainterApplyOut }
   /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
   'report.state.persist': { params: PersistStateParams; output: PersistStateOut }
   /** Applies a group of document edits atomically as one undoable history step. */
@@ -5710,6 +5866,11 @@ export const OPS_META = {
   'model.dependencies': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.move': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.resize': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.clipboard.copy': { category: 'edit', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.clipboard.cut': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.clipboard.paste': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.formatPainter.apply': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.state.persist': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.applyEdits': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.undo': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -5886,6 +6047,16 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportVisualMove: (params: MoveVisualParams, options?: O) => run('report.visual.move', params, options),
     /** Resizes a visual or a visual group (top-left corner fixed; the visuals in a group scale with it unless it scrolls) as one undoable edit. */
     reportVisualResize: (params: ResizeVisualParams, options?: O) => run('report.visual.resize', params, options),
+    /** Deletes one or more visuals or visual groups (and their internal interactions) as one undoable edit. */
+    reportVisualDelete: (params: DeleteVisualsParams, options?: O) => run('report.visual.delete', params, options),
+    /** Copies one or more visuals or visual groups to the workspace clipboard and returns the structured payload. */
+    reportClipboardCopy: (params: CopyVisualsParams, options?: O) => run('report.clipboard.copy', params, options),
+    /** Copies one or more visuals or visual groups to the clipboard and deletes them as one undoable edit. */
+    reportClipboardCut: (params: CopyVisualsParams, options?: O) => run('report.clipboard.cut', params, options),
+    /** Pastes visuals from the workspace clipboard or a payload onto a report page as one undoable edit. */
+    reportClipboardPaste: (params: PasteVisualsParams, options?: O) => run('report.clipboard.paste', params, options),
+    /** Copies formatting from a source visual onto a target visual or visual group (cascading to group members) in one undoable edit. */
+    reportFormatPainterApply: (params: FormatPainterApplyParams, options?: O) => run('report.formatPainter.apply', params, options),
     /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
     reportStatePersist: (params: PersistStateParams, options?: O) => run('report.state.persist', params, options),
     /** Applies a group of document edits atomically as one undoable history step. */

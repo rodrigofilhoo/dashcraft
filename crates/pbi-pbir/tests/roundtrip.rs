@@ -11,7 +11,7 @@ use pbi_pbir::theme::ThemeJson;
 use pbi_pbir::{
     DefinitionPbir, MemoryFileSource, PageJson, PagesJson, PbirFileKind, Platform,
     ReportExtensionsJson, ReportJson, VersionJson, VisualContainerJson, read_pbir, to_report_ast,
-    write_pbir,
+    visual_to_pbir, write_pbir,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -233,4 +233,91 @@ fn report_extensions_are_report_measures() {
     let (_, bytes) = written.iter().find(|(p, _)| p == path).unwrap();
     let expected = ext.replace("[Total Sales], COUNTROWS", "[Revenue], COUNTROWS");
     assert_eq!(String::from_utf8_lossy(bytes), expected);
+}
+
+#[test]
+fn visual_to_pbir_round_trips_every_acme_visual_and_groups() {
+    let mut checked = 0usize;
+    for (label, folder) in report_folders() {
+        let pbir = read_pbir(&DirSource(folder)).unwrap();
+        let (ast, diags) = to_report_ast(&pbir);
+        assert!(diags.is_empty(), "{label}: {diags:?}");
+        for page in &ast.pages {
+            let pbir_page = pbir.page(&page.name).unwrap();
+            for visual in &page.visuals {
+                let pbir_visual = pbir_page
+                    .visuals
+                    .iter()
+                    .find(|v| v.visual.name.as_deref() == Some(visual.name.as_str()))
+                    .unwrap();
+                let original = serde_json::to_value(&pbir_visual.visual).unwrap();
+                let rebuilt = visual_to_pbir(visual).unwrap();
+                let round_tripped = serde_json::to_value(&rebuilt).unwrap();
+                pretty_assertions::assert_eq!(
+                    round_tripped,
+                    original,
+                    "{label}/{}/{}",
+                    page.name,
+                    visual.name
+                );
+                checked += 1;
+            }
+        }
+    }
+    if report_folders().len() == 3 {
+        assert!(checked >= 20, "only {checked} visuals checked");
+    }
+
+    // Synthetic group, child visual, hidden, annotations, howCreated, filters.
+    let group_json = serde_json::json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.13.0/schema.json",
+        "name": "grp1",
+        "position": {"x": 10, "y": 20, "z": 1000, "height": 200, "width": 300, "tabOrder": 0},
+        "visualGroup": {
+            "displayName": "KPI Group",
+            "groupMode": "ScaleMode",
+            "objects": {"background": [{"properties": {}}]}
+        },
+        "isHidden": true,
+        "annotations": [{"name": "note", "value": "test"}],
+        "howCreated": "User"
+    });
+    let child_json = serde_json::json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.13.0/schema.json",
+        "name": "child1",
+        "position": {"x": 5, "y": 5, "z": 2000, "height": 100, "width": 120, "angle": 45},
+        "visual": {
+            "visualType": "textbox",
+            "objects": {"general": [{"properties": {"paragraphs": [{"textRuns": [{"value": "Hello"}]}]}}]},
+            "visualContainerObjects": {"title": [{"properties": {"show": {"expr": {"Literal": {"Value": "true"}}}}}]},
+            "drillFilterOtherVisuals": true
+        },
+        "parentGroupName": "grp1"
+    });
+    let src: MemoryFileSource = [
+        ("definition/report.json", "{}"),
+        (
+            "definition/pages/p1/page.json",
+            r#"{"name":"p1","displayName":"P1"}"#,
+        ),
+        (
+            "definition/pages/p1/visuals/grp1/visual.json",
+            &group_json.to_string(),
+        ),
+        (
+            "definition/pages/p1/visuals/child1/visual.json",
+            &child_json.to_string(),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let pbir = read_pbir(&src).unwrap();
+    let (ast, _) = to_report_ast(&pbir);
+    let p1 = &ast.pages[0];
+    let rebuilt_group =
+        serde_json::to_value(visual_to_pbir(p1.visual("grp1").unwrap()).unwrap()).unwrap();
+    let rebuilt_child =
+        serde_json::to_value(visual_to_pbir(p1.visual("child1").unwrap()).unwrap()).unwrap();
+    pretty_assertions::assert_eq!(rebuilt_group, group_json);
+    pretty_assertions::assert_eq!(rebuilt_child, child_json);
 }

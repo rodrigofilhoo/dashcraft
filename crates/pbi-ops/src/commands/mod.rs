@@ -3,6 +3,7 @@
 //! them in catalog order.
 
 pub mod canvas;
+pub mod clipboard;
 pub mod data;
 pub mod dax;
 pub mod edit;
@@ -99,6 +100,11 @@ pub fn catalog() -> Registry {
         .with::<edit::ModelDependencies>()
         .with::<edit::ReportVisualMove>()
         .with::<edit::ReportVisualResize>()
+        .with::<clipboard::ReportVisualDelete>()
+        .with::<clipboard::ReportClipboardCopy>()
+        .with::<clipboard::ReportClipboardCut>()
+        .with::<clipboard::ReportClipboardPaste>()
+        .with::<clipboard::ReportFormatPainterApply>()
         .with::<edit::ReportStatePersist>()
         .with::<edit::DocumentApplyEdits>()
         .with::<edit::DocumentUndo>()
