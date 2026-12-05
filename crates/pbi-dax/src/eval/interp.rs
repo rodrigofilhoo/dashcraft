@@ -448,6 +448,11 @@ impl<'a> Interp<'a> {
     fn column_ref(&self, env: &Env, table: Option<&str>, column: &str) -> Result<Value> {
         match table {
             None => {
+                if let Some((grid, row_idx)) = &env.visual_calc
+                    && let Some(val) = grid.get(*row_idx, column)
+                {
+                    return Ok(val.clone());
+                }
                 if let Some(m) = self.find_measure(None, column)? {
                     return self.eval_measure(env, &m);
                 }
@@ -648,6 +653,7 @@ impl<'a> Interp<'a> {
             scope: Arc::clone(&env.scope),
             applied: env.applied.clone(),
             selected: None,
+            visual_calc: None,
         };
         self.stack.borrow_mut().push(m.name.clone());
         let result = self.scalar(&menv, &m.expr);

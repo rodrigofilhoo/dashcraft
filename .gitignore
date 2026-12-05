@@ -19,6 +19,7 @@
 /fuzz/artifacts/
 # external read-only reference
 /craft-libs/
+/Open BI/
 # test output
 **/*.snap.new
 /out/

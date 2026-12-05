@@ -557,3 +557,115 @@ fn icon_rule(v: &Json, props: &Json, inputs: &mut Vec<Input>) -> Result<IconRule
         align,
     })
 }
+
+pub(super) fn parse_extended(visual: &Visual) -> super::ExtendedCfSpec {
+    let mut spec = super::ExtendedCfSpec::default();
+    if let Some(container) = visual.container_objects.as_object() {
+        for (object, entries) in container {
+            if !matches!(
+                object.as_str(),
+                "title" | "subTitle" | "background" | "border" | "dropShadow" | "visualHeader"
+            ) {
+                continue;
+            }
+            let Some(entries) = entries.as_array() else {
+                continue;
+            };
+            for entry in entries {
+                let Some(props) = entry.get("properties").and_then(Json::as_object) else {
+                    continue;
+                };
+                for (prop, value) in props {
+                    let Some(expr) = cf_color_expr(value) else {
+                        continue;
+                    };
+                    let mut inputs = Vec::new();
+                    if let Ok(color) = color_rule(expr, &mut inputs) {
+                        spec.rules.push(super::ExtendedCfRule {
+                            target: super::ExtendedCfTarget::Container {
+                                object: object.clone(),
+                                property: prop.clone(),
+                            },
+                            inputs,
+                            color,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(objects) = visual.objects.as_object() {
+        let vtype = visual.visual_type.as_str();
+        for (object, entries) in objects {
+            let Some(entries) = entries.as_array() else {
+                continue;
+            };
+            for entry in entries {
+                let Some(props) = entry.get("properties").and_then(Json::as_object) else {
+                    continue;
+                };
+                let selector_metadata = entry
+                    .get("selector")
+                    .and_then(|s| s.get("metadata"))
+                    .and_then(Json::as_str)
+                    .map(str::to_owned);
+                for (prop, value) in props {
+                    let is_extended_target = match vtype {
+                        "tableEx" | "table" | "pivotTable" | "matrix" => {
+                            matches!(
+                                (object.as_str(), prop.as_str()),
+                                (
+                                    "columnHeaders" | "rowHeaders" | "total" | "subTotals",
+                                    "backColor" | "fontColor"
+                                )
+                            )
+                        }
+                        "cardVisual" | "card" | "multiRowCard" => {
+                            matches!(
+                                (object.as_str(), prop.as_str()),
+                                ("labels" | "categoryLabels", "color")
+                                    | ("fillCustom", "fillColor")
+                                    | ("card", "background")
+                                    | ("value", "fontColor")
+                            )
+                        }
+                        "gauge" => {
+                            matches!(
+                                (object.as_str(), prop.as_str()),
+                                ("dataPoint", "fill") | ("target" | "callouts", "color")
+                            )
+                        }
+                        "kpi" => {
+                            matches!(
+                                (object.as_str(), prop.as_str()),
+                                ("indicator" | "goals", "color")
+                                    | ("status", "goodColor" | "badColor" | "neutralColor")
+                            )
+                        }
+                        _ => object == "dataPoint" && prop == "fill" && has_series(visual),
+                    };
+                    if !is_extended_target {
+                        continue;
+                    }
+                    let Some(expr) = cf_color_expr(value) else {
+                        continue;
+                    };
+                    let mut inputs = Vec::new();
+                    if let Ok(color) = color_rule(expr, &mut inputs) {
+                        spec.rules.push(super::ExtendedCfRule {
+                            target: super::ExtendedCfTarget::Visual {
+                                object: object.clone(),
+                                property: prop.clone(),
+                                selector_metadata: selector_metadata.clone(),
+                            },
+                            inputs,
+                            color,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    spec
+}

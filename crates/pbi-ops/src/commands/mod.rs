@@ -2,18 +2,25 @@
 //! struct implementing [`Command`](crate::Command); [`catalog`] registers
 //! them in catalog order.
 
+pub mod ai_prep;
 pub mod canvas;
 pub mod clipboard;
 pub mod data;
 pub mod dax;
 pub mod edit;
 pub mod export;
+pub mod format;
+pub mod governance;
 pub mod inspect;
 pub mod lint;
 pub mod m;
 pub mod meta;
+pub mod modeling;
+pub mod modeling_adv;
+pub mod pq;
 pub mod recovery;
 pub mod render;
+pub mod report;
 pub mod security;
 pub mod tmdl;
 pub mod transform;
@@ -56,6 +63,13 @@ pub fn catalog() -> Registry {
         .with::<meta::CommandsList>()
         .with::<meta::CommandsDescribe>()
         .with::<meta::CommandsBatch>()
+        .with::<meta::HelpSamples>()
+        // AI preparation & verified answers (model annotations)
+        .with::<ai_prep::AiPrepGet>()
+        .with::<ai_prep::AiPrepSet>()
+        .with::<ai_prep::AiVerifiedAnswersList>()
+        .with::<ai_prep::AiVerifiedAnswersUpsert>()
+        .with::<ai_prep::AiVerifiedAnswersRemove>()
         // workspace
         .with::<workspace::DocDetect>()
         .with::<workspace::DocOpen>()
@@ -98,6 +112,36 @@ pub fn catalog() -> Registry {
         .with::<edit::ModelHierarchyCreate>()
         .with::<edit::ModelHierarchyDelete>()
         .with::<edit::ModelDependencies>()
+        .with::<modeling::ModelMeasureMove>()
+        .with::<modeling::ModelColumnSetDataType>()
+        .with::<modeling::ModelColumnSetSortByColumn>()
+        .with::<modeling::ModelObjectSetFormat>()
+        .with::<modeling::ModelObjectSetDataCategory>()
+        .with::<modeling::ModelColumnSetSummarizeBy>()
+        .with::<modeling::ModelTableMarkAsDateTable>()
+        .with::<modeling::ModelTableCreateDateTable>()
+        .with::<modeling::ModelTableUpdateDateTable>()
+        .with::<modeling::ModelDataGroupCreate>()
+        .with::<modeling::ModelDataGroupUpdate>()
+        .with::<modeling_adv::ModelRelationshipAutodetect>()
+        .with::<modeling_adv::ModelParameterCreateNumericRange>()
+        .with::<modeling_adv::ModelParameterCreateFields>()
+        .with::<modeling_adv::ModelCalcGroupCreate>()
+        .with::<modeling_adv::ModelCalcGroupUpdate>()
+        .with::<modeling_adv::ModelMeasureQuickTemplates>()
+        .with::<modeling_adv::ModelMeasureCreateQuick>()
+        .with::<modeling_adv::QnaSchemaGet>()
+        .with::<modeling_adv::QnaSchemaUpdate>()
+        .with::<modeling_adv::QnaSchemaImportYaml>()
+        .with::<modeling_adv::QnaSchemaExportYaml>()
+        .with::<security::SecurityRoleCreate>()
+        .with::<security::SecurityRoleUpdate>()
+        .with::<security::SecurityRoleDelete>()
+        .with::<governance::ModelSensitivityGet>()
+        .with::<governance::ModelSensitivitySet>()
+        .with::<governance::ModelChangeDetectionGet>()
+        .with::<governance::ModelChangeDetectionSet>()
+        .with::<governance::ModelEnableLocalModeling>()
         .with::<edit::ReportVisualMove>()
         .with::<edit::ReportVisualResize>()
         .with::<clipboard::ReportVisualDelete>()
@@ -105,6 +149,51 @@ pub fn catalog() -> Registry {
         .with::<clipboard::ReportClipboardCut>()
         .with::<clipboard::ReportClipboardPaste>()
         .with::<clipboard::ReportFormatPainterApply>()
+        .with::<report::ReportPageCreate>()
+        .with::<report::ReportPageDuplicate>()
+        .with::<report::ReportPageRename>()
+        .with::<report::ReportPageDelete>()
+        .with::<report::ReportPageReorder>()
+        .with::<report::ReportPageSetVisibility>()
+        .with::<report::ReportVisualCapabilities>()
+        .with::<report::ReportVisualCreate>()
+        .with::<report::ReportResourceAddImage>()
+        .with::<report::ReportVisualSetType>()
+        .with::<report::ReportVisualProjectionAdd>()
+        .with::<report::ReportVisualProjectionRemove>()
+        .with::<report::ReportVisualProjectionMove>()
+        .with::<report::ReportVisualProjectionSetAggregation>()
+        .with::<report::ReportVisualProjectionRename>()
+        .with::<report::ReportThemeListBuiltIn>()
+        .with::<report::ReportThemeSetBuiltIn>()
+        .with::<report::ReportThemeImport>()
+        .with::<report::ReportThemeExport>()
+        .with::<report::ReportThemeCustomize>()
+        .with::<report::ReportThemeExportSchema>()
+        .with::<report::ReportSettingsSetOptimizationPreset>()
+        .with::<report::ReportVisualCalcSet>()
+        .with::<report::ReportVisualSparklineSet>()
+        .with::<format::ReportVisualFormatCatalog>()
+        .with::<format::ReportVisualFormatSet>()
+        .with::<format::ReportVisualFormatReset>()
+        .with::<format::ReportVisualFormatSetConditional>()
+        .with::<format::ReportVisualFormatClearConditional>()
+        .with::<format::ReportPageFormatSet>()
+        .with::<format::ReportInteractionsSet>()
+        .with::<format::ReportVisualSetDrillFilterOtherVisuals>()
+        .with::<format::ReportVisualReorderZ>()
+        .with::<format::ReportVisualAlign>()
+        .with::<format::ReportVisualDistribute>()
+        .with::<format::ReportVisualGroup>()
+        .with::<format::ReportVisualUngroup>()
+        .with::<format::ReportVisualMergeGroups>()
+        .with::<format::ReportPageSetMobileLayout>()
+        .with::<format::ReportBookmarkCreate>()
+        .with::<format::ReportBookmarkUpdate>()
+        .with::<format::ReportBookmarkRename>()
+        .with::<format::ReportBookmarkDelete>()
+        .with::<format::ReportBookmarkGroup>()
+        .with::<format::ReportSlicerSetSyncGroup>()
         .with::<edit::ReportStatePersist>()
         .with::<edit::DocumentApplyEdits>()
         .with::<edit::DocumentUndo>()
@@ -140,10 +229,24 @@ pub fn catalog() -> Registry {
         .with::<m::MSignatureHelp>()
         .with::<m::MComplete>()
         .with::<m::MFormat>()
+        .with::<pq::QueryList>()
+        .with::<pq::QueryCreate>()
+        .with::<pq::QueryUpdate>()
+        .with::<pq::QueryDelete>()
+        .with::<pq::QuerySteps>()
+        .with::<pq::QueryPreview>()
+        .with::<pq::QueryApplyTransform>()
+        .with::<pq::QueryEnterData>()
+        .with::<pq::DataPreviewLocalSource>()
+        .with::<pq::DataImportLocalSource>()
+        .with::<pq::DataRecentSourcesList>()
+        .with::<pq::DataRecentSourcesRemove>()
+        .with::<pq::DataRecentSourcesClear>()
         .with::<tmdl::TmdlDiagnostics>()
         .with::<tmdl::TmdlComplete>()
         .with::<tmdl::TmdlHover>()
         .with::<tmdl::TmdlFormat>()
+        .with::<tmdl::TmdlApply>()
         // render
         .with::<render::RenderPage>()
         .with::<render::RenderVisual>()
@@ -172,6 +275,8 @@ pub fn catalog() -> Registry {
         .with::<canvas::CanvasDrillthroughTargets>()
         .with::<canvas::CanvasDrillthrough>()
         .with::<canvas::CanvasState>()
+        .with::<canvas::CanvasSetPaused>()
+        .with::<canvas::CanvasRefreshVisuals>()
         // export / convert
         .with::<export::ExportTable>()
         .with::<export::ExportVisualData>()

@@ -24,8 +24,20 @@ pub(super) fn register(b: &mut Builder) {
     b.func("Binary.Split", &["binary", "pageSize"], split);
     b.func("Binary.ApproximateLength", &["binary"], approximate_length);
     b.func("Binary.Buffer", &["binary"], buffer);
+    b.func("Binary.Compress", &["binary", "compressionType"], compress);
+    b.func(
+        "Binary.Decompress",
+        &["binary", "compressionType"],
+        decompress,
+    );
     b.func("Json.FromValue", &["value", "?encoding"], json_from_value);
-    b.consts(&[("BinaryEncoding.Base64", 0.0), ("BinaryEncoding.Hex", 1.0)]);
+    b.consts(&[
+        ("BinaryEncoding.Base64", 0.0),
+        ("BinaryEncoding.Hex", 1.0),
+        ("Compression.None", -1.0),
+        ("Compression.GZip", 0.0),
+        ("Compression.Deflate", 1.0),
+    ]);
 }
 
 fn bytes_of(it: &Interp, b: &BinaryValue) -> Result<std::sync::Arc<[u8]>, MError> {
@@ -88,6 +100,97 @@ fn to_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     };
     it.check_bytes(text.len())?;
     Ok(Value::text(text))
+}
+
+fn decompress(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let bytes = match arg(args, 0) {
+        Value::Null => return Ok(Value::Null),
+        Value::Binary(b) => bytes_of(it, b)?,
+        other => return Err(convert_error(other, "Binary")),
+    };
+    let kind = int_arg(args, 1)
+        .map_err(|_| MError::expression("Invalid compression type."))?
+        .ok_or_else(|| MError::expression("Compression type cannot be null."))?;
+    let max = it.opts.limits.max_binary_bytes;
+    let out = match kind {
+        -1 => bytes.to_vec(),
+        0 => super::deflate::inflate_gzip(&bytes, max)?,
+        1 => super::deflate::inflate_raw(&bytes, max)?,
+        _ => {
+            return Err(MError::expression(
+                "Unsupported compression type (expected Compression.Deflate, Compression.GZip, or Compression.None).",
+            ));
+        }
+    };
+    binary(it, out)
+}
+
+/// Compresses `bytes` with raw DEFLATE and encodes as Base64 (used by `Enter Data`).
+pub fn compress_deflate_base64(bytes: &[u8]) -> Result<String, MError> {
+    use std::io::{Cursor, Read as _, Write as _};
+    let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    zw.start_file("d", opts)
+        .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+    zw.write_all(bytes)
+        .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+    let buf = zw
+        .finish()
+        .map_err(|e| MError::expression(format!("Compression failed: {e}")))?
+        .into_inner();
+    let mut za = zip::ZipArchive::new(Cursor::new(buf))
+        .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+    let mut raw = za
+        .by_index_raw(0)
+        .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+    let mut compressed = Vec::new();
+    raw.read_to_end(&mut compressed)
+        .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+    Ok(base64_encode(&compressed))
+}
+
+fn compress(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    use std::io::{Cursor, Read as _, Write as _};
+    let bytes = match arg(args, 0) {
+        Value::Null => return Ok(Value::Null),
+        Value::Binary(b) => bytes_of(it, b)?,
+        other => return Err(convert_error(other, "Binary")),
+    };
+    let kind = int_arg(args, 1)
+        .map_err(|_| MError::expression("Invalid compression type."))?
+        .ok_or_else(|| MError::expression("Compression type cannot be null."))?;
+    let out = match kind {
+        -1 => bytes.to_vec(),
+        1 => {
+            let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zw.start_file("d", opts)
+                .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+            zw.write_all(&bytes)
+                .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+            let buf = zw
+                .finish()
+                .map_err(|e| MError::expression(format!("Compression failed: {e}")))?
+                .into_inner();
+            let mut za = zip::ZipArchive::new(Cursor::new(buf))
+                .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+            let mut raw = za
+                .by_index_raw(0)
+                .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+            let mut compressed = Vec::new();
+            raw.read_to_end(&mut compressed)
+                .map_err(|e| MError::expression(format!("Compression failed: {e}")))?;
+            compressed
+        }
+        _ => {
+            return Err(MError::expression(
+                "Unsupported compression type for Binary.Compress (expected Compression.Deflate or Compression.None).",
+            ));
+        }
+    };
+    binary(it, out)
 }
 
 /// Strict base64 (whitespace ignored, length a multiple of four, at most two `=` at the end).

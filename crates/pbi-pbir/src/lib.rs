@@ -37,8 +37,10 @@
 //! and cannot preserve key order between typed and unknown fields.
 
 pub mod bookmarks;
+pub mod catalog;
 pub mod convert;
 pub mod error;
+pub mod format_catalog;
 pub mod json;
 pub mod legacy;
 pub mod objects;
@@ -47,6 +49,7 @@ pub mod query;
 pub mod reader;
 pub mod source;
 pub mod theme;
+pub mod themes_builtin;
 pub mod writer;
 
 pub use convert::{to_report_ast, visual_to_pbir};

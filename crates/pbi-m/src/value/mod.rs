@@ -771,6 +771,11 @@ pub trait BinarySource: Send + Sync + fmt::Debug {
     fn size_hint(&self) -> Option<u64> {
         None
     }
+
+    /// Optional local path hint (used by streaming readers such as `Parquet.Document`).
+    fn path_hint(&self) -> Option<&str> {
+        None
+    }
 }
 
 #[derive(Debug)]
@@ -811,6 +816,10 @@ impl BinaryValue {
             source,
             cache: OnceLock::new(),
         }))
+    }
+
+    pub fn path_hint(&self) -> Option<&str> {
+        self.0.source.path_hint()
     }
 
     /// Loads (once) and returns the bytes, failing if they exceed `max_bytes`.

@@ -126,6 +126,27 @@ fn merge_objects(source: &Visual, target: &Visual) -> Value {
             _ => {}
         }
 
+        // Preserve any property flagged as suppressFormatPainterCopy in the catalog.
+        let mut suppressed: Vec<(String, String)> = Vec::new();
+        for (card, entries) in &merged {
+            if let Some(arr) = entries.as_array() {
+                for entry in arr {
+                    if let Some(props) = entry.get("properties").and_then(Value::as_object) {
+                        for prop in props.keys() {
+                            if pbi_render::format_catalog::is_format_painter_suppressed(
+                                dst_type, card, prop,
+                            ) {
+                                suppressed.push((card.clone(), prop.clone()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (card, prop) in suppressed {
+            preserve_properties(&mut merged, &dst_map, &card, &[prop.as_str()]);
+        }
+
         return normalize_object_map(merged);
     }
 

@@ -8,16 +8,18 @@ use super::snapshot::{ReplaceObjects, Snapshot};
 use super::{Applied, Command, CommandError, expect_kind, model};
 use crate::document::{Document, ObjectKind, ObjectPath};
 use crate::ids::ObjectId;
-use crate::names::{is_valid_object_name, names_eq};
+use crate::names::{NameKind, names_eq, names_equivalent, validate_name_text};
 use crate::rewrite::Rename;
 use crate::semantic::Model;
 
 pub(super) fn validate_name(name: &str) -> Result<(), CommandError> {
-    if is_valid_object_name(name) {
-        Ok(())
-    } else {
-        Err(CommandError::InvalidName(name.to_owned()))
-    }
+    validate_name_text(NameKind::Other, name)
+        .map_err(|_| CommandError::InvalidName(name.to_owned()))
+}
+
+pub(super) fn validate_table_name(name: &str) -> Result<(), CommandError> {
+    validate_name_text(NameKind::Table, name)
+        .map_err(|_| CommandError::InvalidName(name.to_owned()))
 }
 
 fn conflict(name: &str, existing: String) -> CommandError {
@@ -42,7 +44,7 @@ pub(super) fn check_measure_name(
         if let Some(other) = other_table
             .measures
             .iter()
-            .find(|x| x.id != id && names_eq(&x.name, name))
+            .find(|x| x.id != id && names_equivalent(&x.name, name))
         {
             return Err(conflict(
                 name,
@@ -195,7 +197,7 @@ impl Command for RenameTable {
         else {
             return Err(CommandError::NotFound(self.table));
         };
-        validate_name(&self.new_name)?;
+        validate_table_name(&self.new_name)?;
         let model = model(doc)?;
         let table = model
             .tables

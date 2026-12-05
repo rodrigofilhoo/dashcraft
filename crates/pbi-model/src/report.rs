@@ -229,6 +229,12 @@ pub struct ThemeRef {
     pub base_theme: Option<ResourceRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_theme: Option<ResourceRef>,
+    /// In-memory base theme JSON when set/customized in session before save.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline_base_theme: Option<serde_json::Value>,
+    /// In-memory custom theme JSON when set/imported/customized in session before save.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline_custom_theme: Option<serde_json::Value>,
 }
 
 /// Reference to a resource-package item (e.g. a theme).
@@ -998,6 +1004,7 @@ mod tests {
                     ..ResourceRef::default()
                 }),
                 custom_theme: None,
+                ..ThemeRef::default()
             },
             resource_packages: vec![ResourcePackage {
                 name: "SharedResources".into(),

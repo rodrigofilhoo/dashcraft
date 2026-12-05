@@ -36,6 +36,7 @@ pub fn run(args: &CommandsArgs, _ctx: &Context) -> anyhow::Result<Status> {
     let mut registry = Registry::default_catalog();
     if !args.markdown {
         pbi_ai::register(&mut registry);
+        pbi_net::register(&mut registry);
     }
     if args.agent_safe {
         registry = registry.agent_catalog();

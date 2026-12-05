@@ -505,6 +505,7 @@ pub fn legacy_to_report_ast(legacy: &LegacyReport) -> (Report, Vec<Diagnostic>) 
         report.theme = ThemeRef {
             base_theme: legacy_theme(tc.and_then(|t| t.base_theme.as_ref())),
             custom_theme: legacy_theme(tc.and_then(|t| t.custom_theme.as_ref())),
+            ..ThemeRef::default()
         };
         report.settings = cfg.settings.clone().unwrap_or(Value::Null);
         report.objects = cfg.objects.clone().unwrap_or(Value::Null);

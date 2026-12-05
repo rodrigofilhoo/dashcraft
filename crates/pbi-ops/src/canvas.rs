@@ -167,6 +167,12 @@ pub struct CanvasVisualOut {
     /// (`canvas.sortVisual`); absent for visuals that do not sort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<VisualSortOut>,
+    /// Query wall time in microseconds (Performance Analyzer).
+    #[serde(default)]
+    pub query_micros: u64,
+    /// Render wall time in microseconds (Performance Analyzer).
+    #[serde(default)]
+    pub render_micros: u64,
 }
 
 /// Sort direction.
@@ -528,6 +534,12 @@ pub struct CanvasPageOut {
     /// The spotlighted visual (`canvas.setSpotlight`, bookmarks).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotlight: Option<String>,
+    /// Whether visual queries are paused on this report (`Optimize → Pause visuals`).
+    #[serde(default)]
+    pub paused: bool,
+    /// Active optimization preset (`interactivity`, `queryReduction`, `customize`).
+    #[serde(default)]
+    pub optimization_preset: String,
 }
 
 /// What a click on an action button asks the caller to do.
@@ -624,6 +636,33 @@ pub struct CanvasStore {
     active_bookmarks: Mutex<HashMap<usize, String>>,
     /// The model with each report's report-level measures.
     report_models: ReportModels,
+    /// Reports whose visual queries are currently paused (`Optimize → Pause visuals`).
+    paused_reports: Mutex<HashSet<usize>>,
+}
+
+impl CanvasStore {
+    /// Sets whether visual queries are paused for `report`.
+    pub fn set_paused(&self, report: usize, paused: bool) -> bool {
+        let mut guard = lock(&self.paused_reports);
+        if paused {
+            guard.insert(report);
+        } else {
+            guard.remove(&report);
+        }
+        paused
+    }
+
+    /// Returns whether visual queries are paused for `report`.
+    pub fn is_paused(&self, report: usize) -> bool {
+        lock(&self.paused_reports).contains(&report)
+    }
+
+    /// Invalidates the cached query data for `key` so the next render re-queries.
+    pub fn invalidate_page_cache(&self, key: PageKey) {
+        if let Some(entry) = lock(&self.pages).get_mut(&key) {
+            entry.last = None;
+        }
+    }
 }
 
 impl fmt::Debug for CanvasStore {
@@ -1326,14 +1365,36 @@ pub fn report_theme_values(
         .get(index)
         .map(ReportSource::folder)
         .unwrap_or_default();
-    let read = |resource: Option<&ResourceRef>| {
-        resource
-            .and_then(|r| read_theme_resource(opened, folder, report, r))
-            .map(serde_json::Value::Object)
+    let read = |resource: Option<&ResourceRef>, inline: Option<&serde_json::Value>| {
+        if let Some(serde_json::Value::Object(map)) = inline {
+            return Some(serde_json::Value::Object(map.clone()));
+        }
+        if let Some(r) = resource
+            && let Some(val) = read_theme_resource(opened, folder, report, r)
+        {
+            return Some(serde_json::Value::Object(val));
+        }
+        if let Some(r) = resource
+            && r.kind.as_deref() == Some("SharedResources")
+        {
+            if r.name == "CY26SU08" {
+                return Some(pbi_render::themes_builtin::BASE_THEME_CY26SU08.to_theme_json());
+            }
+            if let Some(builtin) = pbi_render::themes_builtin::find_builtin_theme(&r.name) {
+                return Some(builtin.to_theme_json());
+            }
+        }
+        None
     };
     (
-        read(report.theme.base_theme.as_ref()),
-        read(report.theme.custom_theme.as_ref()),
+        read(
+            report.theme.base_theme.as_ref(),
+            report.theme.inline_base_theme.as_ref(),
+        ),
+        read(
+            report.theme.custom_theme.as_ref(),
+            report.theme.inline_custom_theme.as_ref(),
+        ),
     )
 }
 
@@ -1507,21 +1568,37 @@ fn locate(document: &Document, report: usize, page: usize) -> Result<(Report, Pa
 
 /// Renders the target page with its current state: the report, the page
 /// and the data of one document revision.
-async fn render(target: &Target) -> Result<CanvasPageOut, OpError> {
+async fn render_with_force(target: &Target, force_refresh: bool) -> Result<CanvasPageOut, OpError> {
     let revision = target.entry.session().revision_snapshot();
     let (report, page) = locate(&revision.document, target.report, target.page)?;
     let page = Arc::new(page);
     let env = target.env(&revision, &report);
+    if force_refresh {
+        target.entry.canvas.invalidate_page_cache(target.key());
+    }
+    let paused = target.entry.canvas.is_paused(target.report);
     let job = target.entry.canvas.begin(target.key(), &page, &env);
     let theme = target.theme();
     let entry = Arc::clone(&target.entry);
     let at = revision.revision;
     tokio::task::spawn_blocking(move || {
-        let (dto, last) = run_job(&entry, env, at, (&report, &page), &theme, &job)?;
+        let (dto, last) = run_job(
+            &entry,
+            env,
+            at,
+            (&report, &page),
+            &theme,
+            &job,
+            paused && !force_refresh,
+        )?;
         entry.canvas.finish(&job, last)?;
         Ok(dto)
     })
     .await?
+}
+
+async fn render(target: &Target) -> Result<CanvasPageOut, OpError> {
+    render_with_force(target, false).await
 }
 
 /// Renders the page first if it was never rendered (clicks need the data
@@ -1540,6 +1617,7 @@ fn run_job(
     (report, page): (&Report, &Arc<Page>),
     theme: &ThemeResolver,
     job: &Job,
+    skip_query: bool,
 ) -> Result<(CanvasPageOut, LastRender), OpError> {
     let started = Instant::now();
     let limits = QueryLimits {
@@ -1548,6 +1626,7 @@ fn run_job(
     };
     let data = match &job.cached {
         Some(d) => Arc::clone(d),
+        None if skip_query => Arc::new(PageData::default()),
         None => Arc::new(query_page_data(&env, report, page, &job.state, &limits)),
     };
     if job.cancel.is_cancelled() {
@@ -1661,9 +1740,28 @@ fn page_dto(
             sort: page
                 .visual(&v.name)
                 .and_then(|visual| visual_sort(visual, &job.state)),
+            query_micros: v.query_micros,
+            render_micros: v.render_micros,
         })
         .collect();
-    let apply_button = QueryReduction::of(report).slicer_apply_button;
+    let reduction = QueryReduction::of(report);
+    let apply_button = reduction.slicer_apply_button;
+    let optimization_preset = if !reduction.cross_highlighting_disabled
+        && !reduction.slicer_apply_button
+        && !reduction.filter_apply_button
+        && !reduction.filter_pane_apply_all
+    {
+        "interactivity"
+    } else if reduction.cross_highlighting_disabled
+        && reduction.slicer_apply_button
+        && reduction.filter_apply_button
+        && reduction.filter_pane_apply_all
+    {
+        "queryReduction"
+    } else {
+        "customize"
+    }
+    .to_owned();
     let interactions = rendered
         .interactions
         .iter()
@@ -1698,6 +1796,8 @@ fn page_dto(
             show_as_table: f.show_as_table,
         }),
         spotlight: job.state.spotlight.clone(),
+        paused: entry.canvas.is_paused(job.key.0),
+        optimization_preset,
     }
 }
 
@@ -1853,6 +1953,11 @@ pub async fn render_page(
         target.update(|entry, _, _| entry.viewport = viewport)?;
     }
     render(target).await
+}
+
+/// Forces a fresh query + render of `target`, even when visuals are paused.
+pub async fn refresh_visuals(target: &Target) -> Result<CanvasPageOut, OpError> {
+    render_with_force(target, true).await
 }
 
 /// Result of a state change: whether it changed and the page.

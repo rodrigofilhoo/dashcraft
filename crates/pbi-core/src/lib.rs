@@ -72,6 +72,8 @@ pub use diff::{
 };
 pub use error::CoreError;
 pub use lint::{Finding, LintOptions, LintReport, LintSummary, lint, lint_document};
+/// The TMDL parser, writer, and language service.
+pub use pbi_tmdl;
 /// The TMDL language service (keyword catalog, diagnostics).
 pub use pbi_tmdl::service as tmdl_service;
 pub use reader::{

@@ -173,6 +173,20 @@ impl VirtualTable {
         }
     }
 
+    /// Materializes every row of this table as `Vec<Value>` (up to `limit` rows).
+    pub fn rows_as_values(&self, limit: usize) -> Vec<Vec<Value>> {
+        let n = self.row_count().min(limit);
+        let mut out = Vec::with_capacity(n);
+        for r in 0..n {
+            let pos = match &self.rows {
+                Rows::Set { .. } => RowPos::Base(r),
+                Rows::List(_) => RowPos::Item(r),
+            };
+            out.push(self.row_values(pos));
+        }
+        out
+    }
+
     pub fn is_empty(&self) -> bool {
         self.row_count() == 0
     }

@@ -15,18 +15,21 @@
 //! - `charts/**` — pie/donut, bar/column, line/area, scatter, funnel,
 //!   gauge, treemap, waterfall, axes, legends, labels
 
+pub mod analytics_visuals;
 pub mod button;
 pub mod cache;
 pub mod card;
 pub mod charts;
 pub mod common;
 pub mod image_visual;
+pub mod map;
 pub mod matrix;
 pub mod navigator;
 pub mod page;
 pub mod placeholder;
 pub mod shape;
 pub mod slicer;
+pub mod sparkline;
 pub mod table;
 pub mod textbox;
 
@@ -81,9 +84,18 @@ pub fn render_visual(ctx: &VisualCtx<'_>) -> Option<Group> {
         "image" => image_visual::render(ctx),
         "pageNavigator" | "bookmarkNavigator" => navigator::render(ctx),
         "cardVisual" | "card" | "multiRowCard" | "kpi" => card::render(ctx),
-        "slicer" | "advancedSlicerVisual" => slicer::render(ctx),
-        "tableEx" | "table" => table::render(ctx),
+        "slicer" | "advancedSlicerVisual" | "listSlicer" | "textSlicer" | "filterSlicer" => {
+            slicer::render(ctx)
+        }
+        "tableEx" | "table" | "accessibleTable" => table::render(ctx),
         "pivotTable" | "matrix" => matrix::render(ctx),
+        "decompositionTreeVisual"
+        | "keyDriversVisual"
+        | "aiNarratives"
+        | "qnaVisual"
+        | "scorecard"
+        | "animatedNumber" => analytics_visuals::render(ctx),
+        "map" | "filledMap" | "shapeMap" | "azureMap" => map::render(ctx),
         t if charts::handles(t) => charts::render(ctx),
         _ => placeholder::render(ctx),
     }
@@ -100,8 +112,10 @@ pub fn render_visual_with(ctx: &VisualCtx<'_>, view: Option<&VisualViewState>) -
         return Some(common::error_content(ctx, err));
     }
     match ctx.visual.visual_type.as_str() {
-        "slicer" | "advancedSlicerVisual" => slicer::render_with(ctx, &view.slicer),
-        "tableEx" | "table" => table::render_with(ctx, &view.table),
+        "slicer" | "advancedSlicerVisual" | "listSlicer" | "textSlicer" | "filterSlicer" => {
+            slicer::render_with(ctx, &view.slicer)
+        }
+        "tableEx" | "table" | "accessibleTable" => table::render_with(ctx, &view.table),
         "pivotTable" | "matrix" => matrix::render_with(ctx, &view.matrix),
         _ => render_visual(ctx),
     }

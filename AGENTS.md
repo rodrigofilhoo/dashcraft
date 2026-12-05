@@ -50,7 +50,7 @@ and the crates that depend on it (`dashcraft-cli`, `dashcraft-app`).
 | Layer | Crates | Owns |
 |---|---|---|
 | L6 front ends | `dashcraft-cli` (binary `dashcraft`: `inspect`, `detect`, `open`, `convert`, `lint`, `refresh`, `measures`, `export`, `render`, `commands`, `run`, `serve`, `mcp`, `lsp`, `ai`), `dashcraft-app` (`app/src-tauri`, binary `dashcraft-app`; workspace member, not a default member) | Adapters only: argument parsing, IPC (`ops_execute` → the registry, app-only views), UI |
-| L5 operations | `pbi-ops` (command registry, MCP server; ADR-0007), `pbi-ai` (opt-in AI layer, `ai.*` commands; ADR-0008) | Every capability as a typed command; workspace of open documents; path policy; JSON-lines RPC; MCP |
+| L5 operations | `pbi-ops` (command registry, MCP server; ADR-0007), `pbi-ai` (opt-in AI layer, `ai.*` commands; ADR-0008), `pbi-net` (opt-in network/cloud connectors & publish, `net.*` commands; ADR-0025) | Every capability as a typed command; workspace of open documents; path policy; JSON-lines RPC; MCP |
 | L4 render | `pbi-render` | Theme, layout, text, semantic query → DataView, visuals → scene graph → SVG/PNG, golden-image comparison |
 | L3 session | `pbi-session` | Open → refresh (M / VertiPaq / `.pbi/cache.abf` → calculated columns → calculated tables → derived columns), CSV loading, query façade, exports. Breaks the dax ↔ engine cycle |
 | L2 DAX, readers | `pbi-dax`, `pbi-core` (allowed: `pbi-core` → `pbi-dax`) | DAX lexer, parser, evaluator (filter and row context, context transition, BLANK); content detection, safe containers (dir/ZIP caps, zip-slip guard), readers → `Document` (incl. VPAX, Power Pivot, RDL, mashups, extensions), PBIP/PBIT writers, linter |
@@ -58,8 +58,8 @@ and the crates that depend on it (`dashcraft-cli`, `dashcraft-app`).
 | L0 model | `pbi-model` | TOM-like model, report AST, `ObjectId`s, `Document` + `Command`/undo |
 | tooling | `xtask` (`cargo xtask layers`, `cargo xtask perf`) | No crate may depend on it |
 
-Current edges: `cli → ops, ai, core, session, render, model`; `app → ops, ai, core, session, m,
-tmdl, model`; `ai → ops, session, dax, engine, model`; `ops → core, session, render, engine, model`; `render → session, dax, engine, pbir,
+Current edges: `cli → ops, ai, net, core, session, render, model`; `app → ops, ai, net, core, session, m,
+tmdl, model`; `ai → ops, session, dax, engine, model`; `net → ops, session, core, m, model`; `ops → core, session, render, engine, model`; `render → session, dax, engine, pbir,
 model`; `session → core, m, dax, engine, vertipaq, model`; `core → tmdl, tmsl, pbir, vertipaq, dax,
 m, model`; `dax → engine, model`; `engine, tmdl, tmsl, pbir, vertipaq → model`; `m, model → none`.
 Never add an upward or cyclic edge: put orchestration in `pbi-session` or `pbi-ops`. When an edge is
@@ -106,7 +106,7 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
    (`dashcraft mcp`, [docs/MCP.md](docs/MCP.md)) and the app are thin adapters over
    `Registry::execute`.
 9. **Respect the layers** (§2). UI-toolkit crates only in `dashcraft-app`; network and keychain crates
-   (`ureq`, `keyring`) only in `pbi-ai` and the front ends that depend on it (`cargo xtask layers`
+   (`ureq`, `keyring`) only in `pbi-ai`, `pbi-net` and the front ends that depend on them (`cargo xtask layers`
    checks both rules).
 10. **Don't touch the root `Cargo.toml` `[workspace.dependencies]`** unless you are the orchestrator or
     the one agent designated for it in this wave; report the needed change instead. Crates take

@@ -17,6 +17,9 @@ pub enum SessionError {
     /// The input could not be opened (I/O, unsafe archive, unsupported).
     #[error(transparent)]
     Open(#[from] pbi_core::CoreError),
+    /// Power Query M evaluation or syntax error.
+    #[error("{0}")]
+    M(#[from] pbi_m::MError),
     /// The blob map (`blob-map.json`) could not be read.
     #[error("cannot read the blob map {path:?}: {message}")]
     BlobMap {

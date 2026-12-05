@@ -260,3 +260,87 @@ fn number_of(v: &Value) -> Option<f64> {
         _ => None,
     }
 }
+
+/// Converts an Arrow `RecordBatch` into an M [`TableValue`].
+pub fn record_batch_to_table(batch: &RecordBatch) -> Result<TableValue, MError> {
+    use ::arrow::array::{
+        Array as _, BooleanArray, Date32Array, Date64Array, Float32Array, Float64Array, Int8Array,
+        Int16Array, Int32Array, Int64Array, LargeStringArray, StringArray, Time64MicrosecondArray,
+        TimestampMicrosecondArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
+    };
+    use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+
+    let schema = batch.schema();
+    let names: Vec<Arc<str>> = schema
+        .fields()
+        .iter()
+        .map(|f| Arc::<str>::from(f.name().as_str()))
+        .collect();
+    let n_rows = batch.num_rows();
+    let n_cols = batch.num_columns();
+    let mut rows: Vec<Vec<Lazy>> = (0..n_rows).map(|_| Vec::with_capacity(n_cols)).collect();
+
+    for col_idx in 0..n_cols {
+        let arr = batch.column(col_idx);
+        for (row_idx, row) in rows.iter_mut().enumerate() {
+            if arr.is_null(row_idx) {
+                row.push(Lazy::Value(Value::Null));
+                continue;
+            }
+            let val = if let Some(a) = arr.as_any().downcast_ref::<StringArray>() {
+                Value::text(a.value(row_idx).to_owned())
+            } else if let Some(a) = arr.as_any().downcast_ref::<LargeStringArray>() {
+                Value::text(a.value(row_idx).to_owned())
+            } else if let Some(a) = arr.as_any().downcast_ref::<Int64Array>() {
+                Value::Number(a.value(row_idx) as f64)
+            } else if let Some(a) = arr.as_any().downcast_ref::<Int32Array>() {
+                Value::Number(f64::from(a.value(row_idx)))
+            } else if let Some(a) = arr.as_any().downcast_ref::<Int16Array>() {
+                Value::Number(f64::from(a.value(row_idx)))
+            } else if let Some(a) = arr.as_any().downcast_ref::<Int8Array>() {
+                Value::Number(f64::from(a.value(row_idx)))
+            } else if let Some(a) = arr.as_any().downcast_ref::<UInt64Array>() {
+                Value::Number(a.value(row_idx) as f64)
+            } else if let Some(a) = arr.as_any().downcast_ref::<UInt32Array>() {
+                Value::Number(f64::from(a.value(row_idx)))
+            } else if let Some(a) = arr.as_any().downcast_ref::<UInt16Array>() {
+                Value::Number(f64::from(a.value(row_idx)))
+            } else if let Some(a) = arr.as_any().downcast_ref::<UInt8Array>() {
+                Value::Number(f64::from(a.value(row_idx)))
+            } else if let Some(a) = arr.as_any().downcast_ref::<Float64Array>() {
+                Value::Number(a.value(row_idx))
+            } else if let Some(a) = arr.as_any().downcast_ref::<Float32Array>() {
+                Value::Number(f64::from(a.value(row_idx)))
+            } else if let Some(a) = arr.as_any().downcast_ref::<BooleanArray>() {
+                Value::Logical(a.value(row_idx))
+            } else if let Some(a) = arr.as_any().downcast_ref::<Date32Array>() {
+                let d = NaiveDate::from_num_days_from_ce_opt(a.value(row_idx) + 719_163)
+                    .unwrap_or_default();
+                Value::Date(d)
+            } else if let Some(a) = arr.as_any().downcast_ref::<Date64Array>() {
+                let dt = DateTime::<Utc>::from_timestamp_millis(a.value(row_idx))
+                    .unwrap_or_default()
+                    .naive_utc();
+                Value::DateTime(dt)
+            } else if let Some(a) = arr.as_any().downcast_ref::<TimestampMicrosecondArray>() {
+                let dt = DateTime::<Utc>::from_timestamp_micros(a.value(row_idx))
+                    .unwrap_or_default()
+                    .naive_utc();
+                Value::DateTime(dt)
+            } else if let Some(a) = arr.as_any().downcast_ref::<Time64MicrosecondArray>() {
+                let secs = (a.value(row_idx) / 1_000_000) as u32;
+                let micros = (a.value(row_idx) % 1_000_000) as u32;
+                let t = chrono::NaiveTime::from_num_seconds_from_midnight_opt(secs, micros * 1_000)
+                    .unwrap_or_default();
+                Value::Time(t)
+            } else {
+                let formatted =
+                    ::arrow::util::display::array_value_to_string(arr, row_idx).unwrap_or_default();
+                Value::text(formatted)
+            };
+            let _ = TimeDelta::zero();
+            row.push(Lazy::Value(val));
+        }
+    }
+    TableValue::from_rows(names, rows)
+}

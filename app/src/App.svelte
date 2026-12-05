@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import type { ExplainTarget } from './components/ai/ExplainPane.svelte'
+  import type { AiSuggestedMeasure, AiSuggestedVisual } from './components/ai/AiAssistantPane.svelte'
+  import type { HelpTopicId } from './components/help/HelpDialog.svelte'
   import CsvDialog from './components/CsvDialog.svelte'
   import DiagnosticsPanel from './components/DiagnosticsPanel.svelte'
   import DropOverlay from './components/DropOverlay.svelte'
@@ -8,7 +10,12 @@
   import { Button, Dialog, Icon, IconButton, NotificationBar, Select, Spinner, Surface, Text, Toolbar, Tooltip } from './lib/craft'
   import PropertiesPane, { type PropertyEdit } from './components/PropertiesPane.svelte'
   import RefreshPanel from './components/RefreshPanel.svelte'
-  import RelationshipsDialog from './components/RelationshipsDialog.svelte'
+  import RelationshipsDialog, { type RelationshipDraft } from './components/views/RelationshipsDialog.svelte'
+  import ManageRolesDialog from './components/views/ManageRolesDialog.svelte'
+  import NewParameterDialog from './components/views/NewParameterDialog.svelte'
+  import QuickMeasureDialog from './components/views/QuickMeasureDialog.svelte'
+  import CalcGroupDialog from './components/views/CalcGroupDialog.svelte'
+  import QnaSetupDialog from './components/views/QnaSetupDialog.svelte'
   import Toasts, { type Toast } from './components/Toasts.svelte'
   import ViewAsDialog from './components/ViewAsDialog.svelte'
   import DataPane, { fieldKey, type DataTarget } from './components/panes/DataPane.svelte'
@@ -76,7 +83,26 @@
   import * as editing from './lib/editing'
   import { baseName, formatTimestamp, plural } from './lib/format'
   import { daxColumnRef, daxTableRef, ownerTables, type LoadedDocument, type SelectedId } from './lib/model'
-  import { ops, type AiPreviewParams, type AiStatusOut } from './lib/ops'
+  import { execute, ops, type AiPreviewParams, type AiStatusOut, type DataGroupSpecParam, type StructuredFormatParam } from './lib/ops'
+  import SyncSlicersPane from './components/panes/SyncSlicersPane.svelte'
+  import PerformanceAnalyzerPane from './components/panes/PerformanceAnalyzerPane.svelte'
+  import VisualCalcBar, { type VisualCalcEntry } from './components/views/VisualCalcBar.svelte'
+  import SparklineDialog, { type SparklineItem } from './components/views/SparklineDialog.svelte'
+  import type { CfApplyPayload, CfTarget } from './components/views/ConditionalFormattingDialog.svelte'
+  import type { ColumnDto } from './lib/bindings'
+  import { ModelChangeQueue } from './lib/modelDebounce'
+  import ModelingDialogs, { type ModelingDialogRequest } from './components/views/ModelingDialogs.svelte'
+  import ThemeDialogs, { type BuiltInThemeItem } from './components/views/ThemeDialogs.svelte'
+  import EnterDataDialog from './components/views/EnterDataDialog.svelte'
+  import GetDataDialog, { type LocalConnectorKind } from './components/views/GetDataDialog.svelte'
+  import RecentSourcesDialog from './components/views/RecentSourcesDialog.svelte'
+  import EditParametersDialog from './components/views/EditParametersDialog.svelte'
+  import PowerQueryEditor from './components/views/PowerQueryEditor.svelte'
+  import NetworkConnectorsDialog from './components/views/NetworkConnectorsDialog.svelte'
+  import PublishDialog from './components/views/PublishDialog.svelte'
+  import SensitivityDialog from './components/views/SensitivityDialog.svelte'
+  import { governanceOps, type NetConnectorKind } from './lib/net'
+  import type { RecentSourceEntry } from './lib/ops.gen'
   import { buildRibbon, type RibbonSelection } from './lib/ribbon'
   import { tabButtons, type MenuItem, type ViewId, type ZoomMode } from './lib/shell'
   import { visualKind } from './lib/visuals'
@@ -106,8 +132,17 @@
   let ribbonCollapsed = $state(false)
   let backstage = $state<BackstageSection | null>(null)
   let recent = $state.raw<RecentFileDto[]>([])
-  let panes = $state({ filters: true, bookmarks: false, selection: false, properties: false })
-  let collapsed = $state({ filters: false, viz: false, data: false, bookmarks: false, selection: false, properties: false, explain: false })
+  let panes = $state({ filters: true, bookmarks: false, selection: false, properties: false, syncSlicers: false, performanceAnalyzer: false })
+  let collapsed = $state({ filters: false, viz: false, data: false, bookmarks: false, selection: false, properties: false, explain: false, syncSlicers: false, performanceAnalyzer: false })
+  let editInteractionsMode = $state(false)
+  let mobileLayoutMode = $state(false)
+  let visualsPaused = $state(false)
+  let optimizationPreset = $state<'queryReduction' | 'interactivity' | 'customize'>('interactivity')
+  let perfRecording = $state(false)
+  let visualCalcOpen = $state(false)
+  let visualCalcsByVisual = $state<Record<string, VisualCalcEntry[]>>({})
+  let sparklineOpen = $state(false)
+  let sparklinesByVisual = $state<Record<string, SparklineItem[]>>({})
 
   // Data session: table statuses, a version bumped on every data change, the refresh run.
   let statuses = $state.raw<TableStatus[]>([])
@@ -185,7 +220,32 @@
 
   // Dialogs.
   let powerQuery = $state<{ initial: number | null } | null>(null)
+  let pqOpen = $state(false)
+  let pqInitialQuery = $state<string | null>(null)
+  let enterDataOpen = $state(false)
+  let getDataOpen = $state(false)
+  let netConnOpen = $state(false)
+  let netConnKind = $state<NetConnectorKind>('onelake')
+  let publishOpen = $state(false)
+  let sensitivityOpen = $state(false)
+  let getDataKind = $state<LocalConnectorKind>('csv')
+  let getDataPath = $state('')
+  let recentSourcesOpen = $state(false)
+  let editParamsOpen = $state(false)
+  let recentSources = $state<RecentSourceEntry[]>([])
+  let gridlines = $state(false)
+  let snapToGrid = $state(false)
+  let lockObjects = $state(false)
+  let themeGalleryOpen = $state(false)
+  let themeCustomizeOpen = $state(false)
+  let builtInThemes = $state<BuiltInThemeItem[]>([])
   let relationshipsOpen = $state(false)
+  let relationshipDraft = $state<RelationshipDraft | null>(null)
+  let manageRolesOpen = $state(false)
+  let newParameterOpen = $state(false)
+  let quickMeasureOpen = $state(false)
+  let calcGroupOpen = $state(false)
+  let qnaSetupTab = $state<'synonyms' | 'language' | 'yaml' | null>(null)
 
   // Editing: undo / redo and unsaved edits (`doc.history`), a save in progress, and a question
   // waiting for the user (save before closing, a file changed on disk, Save as).
@@ -207,6 +267,8 @@
   // Row-level security (Modeling → View as): the model's roles and the view in effect.
   let security = $state.raw<SecurityRoles | null>(null)
   let viewAsOpen = $state(false)
+  let modelingDialog = $state<ModelingDialogRequest | null>(null)
+  const modelQueue = new ModelChangeQueue()
   let stoppingViewAs = $state(false)
 
   // Opt-in AI (pbi-ai; off by default): status, Options → AI, the Explain pane, Suggest a measure
@@ -237,6 +299,10 @@
   let explainTarget = $state.raw<ExplainTarget | null>(null)
   let explainSeq = 0
   let suggestOpen = $state(false)
+  let aiPaneOpen = $state(false)
+  let aiPrepOpen = $state(false)
+  let verifiedAnswersOpen = $state(false)
+  let helpTopic = $state<HelpTopicId | null>(null)
   let consentRequest = $state.raw<{ need: ai.ConsentNeeded; preview: AiPreviewParams; resolve: (granted: boolean) => void } | null>(null)
 
   // Monotonic request counters: responses for superseded requests are dropped.
@@ -402,22 +468,36 @@
       canRefresh,
       refreshing,
       blobMap,
+      recentSources,
       csvTables,
       hasParameters: (doc?.tree.expressions ?? []).some((e) => e.isParameter),
       hasReport: report !== null && page !== null,
       theme: report?.theme ?? null,
       zoomMode,
       panes,
+      selectedVisual: selectedVisual
+        ? {
+            id: selectedVisual.id,
+            name: selectedVisual.name,
+            visualType: selectedVisual.visualType,
+            isGroup: selectedVisual.visualType === '' || selectedVisual.visualType === 'group',
+          }
+        : null,
+      selectedVisualCount: selectedVisual ? 1 : 0,
+      editInteractionsMode,
+      mobileLayoutMode,
       canvasMode,
       canReset: canvasInfo !== null && !canvasInfo.isDefault,
       selection,
       table: activeView === 'table' ? dataTable : null,
+      modelTables: doc?.tree.tables ?? [],
       tableCanLoadCsv: tableStatus?.canLoadCsv ?? false,
       tableMode,
       column: tableInfo?.column
         ? { name: tableInfo.column.name, dataType: tableInfo.column.dataType, derived: tableInfo.column.kind === 'derived', formatString: tableInfo.column.formatString }
         : null,
       ai: aiAvailability,
+      aiPaneOpen,
       security: { roles: security ? security.roles.length : null, active: viewing !== null, label: viewing ? viewAsLabel(viewing) : '' },
       clipboard: clipboardStates,
       act: {
@@ -426,17 +506,92 @@
         copy: () => void handleCopy(),
         toggleFormatPainter: () => toggleFormatPainter(),
         refresh: () => void startRefresh(null),
-        transformData: () => (powerQuery = { initial: null }),
-        editParameters: () => (powerQuery = { initial: doc?.tree.expressions.find((e) => e.isParameter)?.id ?? null }),
+        refreshWithMode: (mode) => void startRefreshWithMode(mode),
+        openGetData: (kind = 'csv', path = '') => {
+          getDataKind = kind
+          getDataPath = path
+          getDataOpen = true
+        },
+        openEnterData: () => {
+          enterDataOpen = true
+        },
+        openRecentSources: () => {
+          void refreshRecentSources()
+          recentSourcesOpen = true
+        },
+        transformData: () => {
+          pqInitialQuery = null
+          pqOpen = true
+        },
+        editParameters: () => {
+          editParamsOpen = true
+        },
         chooseBlobMap: () => void chooseBlobMap(),
         clearBlobMap: () => void clearBlobMap(),
         loadCsv: (table) => (csvTarget = { table, reason: reasonOf(table) }),
-        manageRelationships: () => (relationshipsOpen = true),
+        manageRelationships: () => {
+          relationshipDraft = null
+          relationshipsOpen = true
+        },
+        openManageRoles: () => (manageRolesOpen = true),
+        openNetworkConnector: (kind = 'onelake') => {
+          netConnKind = kind
+          netConnOpen = true
+        },
+        openPublish: () => (publishOpen = true),
+        openSensitivity: () => (sensitivityOpen = true),
+        enableLocalModeling: () => {
+          if (!doc) return
+          void (async () => {
+            try {
+              const out = await governanceOps.enableLocalModeling(doc.summary.docId)
+              await dataChanged()
+              await refreshHistory()
+              toast('info', `Converted ${out.convertedReports} report(s) to local composite model.`)
+            } catch (e) {
+              toast('error', e instanceof Error ? e.message : String(e))
+            }
+          })()
+        },
+        openNewParameter: () => (newParameterOpen = true),
+        openQuickMeasure: () => (quickMeasureOpen = true),
+        openCalcGroup: () => (calcGroupOpen = true),
+        openQnaSetup: (tab = 'synonyms') => (qnaSetupTab = tab),
+        editorFormat: () => {
+          if (activeView === 'dax') void daxView?.format()
+          else if (activeView === 'tmdl') void tmdlView?.format()
+        },
+        editorFind: () => {
+          if (activeView === 'dax') daxView?.openFind()
+          else if (activeView === 'tmdl') tmdlView?.openFind()
+        },
+        editorReplace: () => {
+          if (activeView === 'dax') daxView?.openReplace()
+          else if (activeView === 'tmdl') tmdlView?.openReplace()
+        },
+        openCommandPalette: () => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }))
+        },
         setZoomMode: (m) => (zoomMode = m),
         togglePane: (p) => {
           panes = { ...panes, [p]: !panes[p] }
           if (panes[p]) collapsed = { ...collapsed, [p]: false }
         },
+        toggleEditInteractions: () => (editInteractionsMode = !editInteractionsMode),
+        toggleMobileLayout: () => (mobileLayoutMode = !mobileLayoutMode),
+        setDrillFilterOtherVisuals: (enabled) => void setDrillFilterOtherVisuals(enabled),
+        reorderVisualZ: (mode) => void reorderVisualZ(mode),
+        alignVisuals: (dir) => void alignVisuals(dir),
+        distributeVisuals: (axis) => void distributeVisuals(axis),
+        groupVisuals: () => void groupVisuals(),
+        ungroupVisuals: () => void ungroupVisuals(),
+        mergeVisualGroups: () => void mergeVisualGroups(),
+        seeVisualData: () => void seeVisualData(),
+        drillToDetails: () => void seeVisualData(),
+        drillUp: () => void drillVisual('up'),
+        drillDown: () => void drillVisual('down'),
+        switchToNextLevel: () => void drillVisual('next'),
+        expandNextLevel: () => void drillVisual('expand'),
         setCanvasMode: (m) => (canvasMode = m),
         resetToDefault: () => void resetCanvas(),
         daxComment: (add) => daxView?.comment(add),
@@ -451,8 +606,61 @@
         suggestMeasure: () => (suggestOpen = true),
         explainMeasure: (m, t) => explainMeasure(m, t),
         aiOptions: () => openAiOptions(),
+        openAiPane: () => (aiPaneOpen = !aiPaneOpen),
+        openAiPrep: () => (aiPrepOpen = true),
+        openVerifiedAnswers: () => (verifiedAnswersOpen = true),
+        openHelp: (topic) => (helpTopic = topic),
         viewAs: () => (viewAsOpen = true),
+        newMeasure: (t) => void createNewMeasure(t),
+        newColumn: (t) => void createNewColumn(t),
+        newTable: () => void createNewTable(),
+        renameModelObject: (id, name, immediate) => renameModelObject(id, name, immediate),
+        moveMeasure: (id, toTable) => void moveMeasureToTable(id, toTable),
+        setColumnDataType: (id, dt) => void updateColumnDataType(id, dt),
+        setObjectFormat: (id, fmt) => void updateObjectFormat(id, fmt),
+        setColumnSummarizeBy: (id, s) => void updateColumnSummarizeBy(id, s),
+        setObjectDataCategory: (id, cat) => void updateObjectDataCategory(id, cat),
+        setSortByColumn: (id, col) => void updateSortByColumn(id, col),
+        openDateTableDialog: (table, focusCalendarOptions) => {
+          modelingDialog = { kind: 'dateTable', table, focusCalendarOptions }
+        },
+        openDataGroupDialog: (table, column, edit) => {
+          modelingDialog = { kind: 'dataGroup', table, column, edit }
+        },
+        newPage: () => void createReportPage(),
+        newVisual: (visualType) => void createReportVisual(visualType ?? 'clusteredColumnChart'),
+        moreVisuals: () => void insertPbivizVisual(),
+        insertButton: (visualType, buttonType) => void createReportVisual(visualType, buttonType ? { buttonType } : undefined),
+        insertShape: (shapeType) => void createReportVisual('shape', { shapeType }),
+        insertImage: () => void insertImageVisual(),
+        openThemeGallery: () => void openThemesGallery(),
+        customizeTheme: () => {
+          themeCustomizeOpen = true
+        },
+        downloadTheme: () => void exportActiveTheme(),
+        importTheme: () => void importCustomTheme(),
+        toggleGridlines: () => {
+          gridlines = !gridlines
+        },
+        toggleSnapToGrid: () => {
+          snapToGrid = !snapToGrid
+        },
+        toggleLockObjects: () => {
+          lockObjects = !lockObjects
+        },
+        togglePauseVisuals: () => void togglePauseVisuals(),
+        refreshVisuals: () => void refreshVisuals(),
+        setOptimizationPreset: (preset) => void setOptimizationPreset(preset),
+        openVisualCalc: () => {
+          visualCalcOpen = !visualCalcOpen
+        },
+        openSparklineDialog: () => {
+          sparklineOpen = true
+        },
       },
+      pageOptions: { gridlines, snapToGrid, lockObjects },
+      visualsPaused,
+      optimizationPreset,
     }),
   )
 
@@ -628,9 +836,18 @@
     daxActive = 1
     powerQuery = null
     relationshipsOpen = false
+    relationshipDraft = null
+    manageRolesOpen = false
+    newParameterOpen = false
+    quickMeasureOpen = false
+    calcGroupOpen = false
+    qnaSetupTab = null
     viewAsOpen = false
     explainTarget = null
     suggestOpen = false
+    aiPaneOpen = false
+    aiPrepOpen = false
+    verifiedAnswersOpen = false
     formatPainterSource = null
   }
 
@@ -661,6 +878,10 @@
     void loadSecurity(summary.docId)
     void loadDiagram(summary.docId)
     void refreshRecent()
+    void refreshRecentSources()
+    if (summary.format === 'pbit' && (views.tree.expressions ?? []).some((e) => e.isParameter)) {
+      editParamsOpen = true
+    }
     const c = summary.counts
     status = {
       message: `Opened ${summary.fileName}: ${plural(c.tables, 'table')}, ${plural(c.measures, 'measure')}, ${plural(c.reports, 'report')}`,
@@ -856,6 +1077,716 @@
     if (edits.length === 0) return null
     const what = f.kind.toLowerCase()
     return applyEdits(edits, renamed && edits.length === 1 ? `Rename ${what} '${f.name}'` : `Edit ${what} '${f.name}'`)
+  }
+
+  function nextUniqueName(base: string, taken: (candidate: string) => boolean): string {
+    if (!taken(base)) return base
+    let i = 2
+    while (taken(`${base} ${i}`)) i++
+    return `${base} ${i}`
+  }
+
+  function defaultHomeTable(explicit?: TableDto): TableDto | null {
+    if (explicit) return explicit
+    const tables = doc?.tree.tables ?? []
+    return tables.find((t) => !t.hidden) ?? tables[0] ?? null
+  }
+
+  async function createNewMeasure(explicit?: TableDto) {
+    if (!doc || !canEdit) return
+    const target = defaultHomeTable(explicit)
+    if (!target) return
+    const allMeasures = doc.tree.tables.flatMap((t) => t.measures.map((m) => m.name.toLowerCase()))
+    const colNames = target.columns.map((c) => c.name.toLowerCase())
+    const name = nextUniqueName('Measure', (c) => allMeasures.includes(c.toLowerCase()) || colNames.includes(c.toLowerCase()))
+    const res = await ops.modelMeasureCreate({
+      docId: doc.summary.docId,
+      table: target.name,
+      name,
+      expression: '0',
+      formatString: '0',
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+    const created = doc?.tree.tables.find((t) => t.name === target.name)?.measures.find((m) => m.name === name)
+    if (created) void select(created.id)
+    status = { message: `Created measure '${name}'`, isError: false }
+  }
+
+  async function createNewColumn(explicit?: TableDto) {
+    if (!doc || !canEdit) return
+    const target = defaultHomeTable(explicit)
+    if (!target) return
+    const taken = new Set([
+      ...target.columns.map((c) => c.name.toLowerCase()),
+      ...target.measures.map((m) => m.name.toLowerCase()),
+      ...target.hierarchies.map((h) => h.name.toLowerCase()),
+    ])
+    const name = nextUniqueName('Column', (c) => taken.has(c.toLowerCase()))
+    const res = await ops.modelColumnCreate({
+      docId: doc.summary.docId,
+      table: target.name,
+      name,
+      expression: '0',
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+    const created = doc?.tree.tables.find((t) => t.name === target.name)?.columns.find((c) => c.name === name)
+    if (created) void select(created.id)
+    status = { message: `Created column '${name}'`, isError: false }
+  }
+
+  async function createNewTable() {
+    if (!doc || !canEdit) return
+    const taken = new Set([
+      ...doc.tree.tables.map((t) => t.name.toLowerCase()),
+      ...doc.tree.expressions.map((e) => e.name.toLowerCase()),
+    ])
+    const name = nextUniqueName('Table', (c) => taken.has(c.toLowerCase()))
+    const res = await ops.modelTableCreate({
+      docId: doc.summary.docId,
+      name,
+      expression: '{ 1 }',
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+    const created = doc?.tree.tables.find((t) => t.name === name)
+    if (created) void select(created.id)
+    status = { message: `Created table '${name}'`, isError: false }
+  }
+
+  function renameModelObject(objectId: number, newName: string, immediate = false) {
+    if (!doc || !canEdit) return
+    const docId = doc.summary.docId
+    const key = `rename-${objectId}`
+    const run = async () => {
+      const trimmed = newName.trim()
+      if (!trimmed) return
+      const res = await ops.modelObjectRename({ docId, objectId, newName: trimmed })
+      if (!res.ok) {
+        fail(res.error)
+        return
+      }
+      await afterEdit()
+    }
+    if (immediate) {
+      modelQueue.cancel(key)
+      void run()
+    } else {
+      modelQueue.schedule(key, run)
+    }
+  }
+
+  async function moveMeasureToTable(measureId: number, toTable: string) {
+    if (!doc || !canEdit) return
+    const res = await ops.modelMeasureMove({ docId: doc.summary.docId, measureId, toTable })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+    status = { message: `Moved measure to '${toTable}'`, isError: false }
+  }
+
+  async function createReportPage() {
+    if (!doc || !report) return
+    const res = await execute('report.page.create' as never, { docId: doc.summary.docId, report: report.name } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    const createdId = (res.value as { pageId?: number }).pageId
+    if (createdId) selectPage(createdId)
+  }
+
+  async function duplicateReportPage(pageId: number) {
+    if (!doc || !report) return
+    const res = await execute('report.page.duplicate' as never, { docId: doc.summary.docId, report: report.name, pageId } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    const createdId = (res.value as { pageId?: number }).pageId
+    if (createdId) selectPage(createdId)
+  }
+
+  async function renameReportPage(pageId: number, displayName: string) {
+    if (!doc || !report) return
+    const res = await execute('report.page.rename' as never, { docId: doc.summary.docId, report: report.name, pageId, displayName } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function deleteReportPage(pageId: number) {
+    if (!doc || !report) return
+    const res = await execute('report.page.delete' as never, { docId: doc.summary.docId, report: report.name, pageId } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function reorderReportPages(pageOrder: number[]) {
+    if (!doc || !report) return
+    const res = await execute('report.page.reorder' as never, { docId: doc.summary.docId, report: report.name, pageOrder } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setReportPageVisibility(pageId: number, hidden: boolean) {
+    if (!doc || !report) return
+    const res = await execute('report.page.setVisibility' as never, { docId: doc.summary.docId, report: report.name, pageId, hidden } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function createReportVisual(visualType: string, extra: Record<string, unknown> = {}) {
+    if (!doc || !report || !page) return
+    const res = await execute(
+      'report.visual.create' as never,
+      { docId: doc.summary.docId, report: report.name, pageId: page.id, visualType, ...extra } as never,
+    )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    const vid = (res.value as { visualId?: number }).visualId
+    if (vid) selectVisual(vid)
+  }
+
+  async function insertPbivizVisual() {
+    if (!doc || !report || !page) return
+    const path = await backend.pickFile('Import custom visual (.pbiviz)', [{ name: 'Power BI Visual', extensions: ['pbiviz'] }])
+    if (!path) return
+    await createReportVisual('customVisual', { pbivizPath: path })
+  }
+
+  async function insertImageVisual() {
+    if (!doc || !report || !page) return
+    const path = await backend.pickFile('Insert image', [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'svg', 'webp'] }])
+    if (!path) return
+    const addRes = await execute('report.resource.addImage' as never, { docId: doc.summary.docId, report: report.name, path } as never)
+    if (!addRes.ok) return fail(addRes.error)
+    const resourceName = (addRes.value as { resourceName: string }).resourceName
+    await createReportVisual('image', { resourceName })
+  }
+
+  async function moveVisualPosition(visualName: string, x: number, y: number) {
+    if (!doc || !report || !page) return
+    const res = await execute('report.visual.move' as never, { docId: doc.summary.docId, report: report.name, page: page.name, visual: visualName, x, y } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function resizeVisualPosition(visualName: string, x: number, y: number, width: number, height: number) {
+    if (!doc || !report || !page) return
+    const res = await execute('report.visual.resize' as never, { docId: doc.summary.docId, report: report.name, page: page.name, visual: visualName, x, y, width, height } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function switchVisualType(visualType: string) {
+    if (!doc || !selectedVisual) return
+    const res = await execute('report.visual.setType' as never, { docId: doc.summary.docId, visualId: selectedVisual.id, visualType } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function addVisualField(role: string, table: string, field: string, isMeasure: boolean) {
+    if (!doc || !selectedVisual) return
+    const res = await execute(
+      'report.visual.projection.add' as never,
+      { docId: doc.summary.docId, visualId: selectedVisual.id, role, table, field, isMeasure } as never,
+    )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function removeVisualField(role: string, index: number) {
+    if (!doc || !selectedVisual) return
+    const res = await execute(
+      'report.visual.projection.remove' as never,
+      { docId: doc.summary.docId, visualId: selectedVisual.id, role, index } as never,
+    )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function moveVisualField(fromRole: string, fromIndex: number, toRole: string, toIndex?: number) {
+    if (!doc || !selectedVisual) return
+    const res = await execute(
+      'report.visual.projection.move' as never,
+      { docId: doc.summary.docId, visualId: selectedVisual.id, fromRole, fromIndex, toRole, toIndex } as never,
+    )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setVisualFieldAggregation(role: string, index: number, aggregation: string | null) {
+    if (!doc || !selectedVisual) return
+    const res = await execute(
+      'report.visual.projection.setAggregation' as never,
+      { docId: doc.summary.docId, visualId: selectedVisual.id, role, index, aggregation } as never,
+    )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function renameVisualField(role: string, index: number, displayName: string | null) {
+    if (!doc || !selectedVisual) return
+    const res = await execute(
+      'report.visual.projection.rename' as never,
+      { docId: doc.summary.docId, visualId: selectedVisual.id, role, index, displayName } as never,
+    )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function openThemesGallery() {
+    if (builtInThemes.length === 0) {
+      const res = await execute('report.theme.listBuiltIn' as never, {} as never)
+      if (!res.ok) return fail(res.error)
+      builtInThemes = ((res.value as { builtIn?: BuiltInThemeItem[] }).builtIn ?? [])
+    }
+    themeGalleryOpen = true
+  }
+
+  async function applyBuiltInTheme(themeId: string) {
+    if (!doc || !report) return
+    const res = await execute('report.theme.setBuiltIn' as never, { docId: doc.summary.docId, report: report.name, themeId } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    status = { message: `Applied theme '${themeId}'`, isError: false }
+  }
+
+  async function customizeActiveTheme(name: string, patch: Record<string, unknown>) {
+    if (!doc || !report) return
+    const res = await execute('report.theme.customize' as never, { docId: doc.summary.docId, report: report.name, name, patch } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    status = { message: `Updated theme '${name}'`, isError: false }
+  }
+
+  async function exportActiveTheme() {
+    if (!doc || !report) return
+    const outPath = await backend.pickSavePath('Download current theme', `${report.theme?.name ?? 'theme'}.json`, [{ name: 'JSON', extensions: ['json'] }])
+    if (!outPath) return
+    const res = await execute('report.theme.export' as never, { docId: doc.summary.docId, report: report.name, outputPath: outPath, overwrite: true } as never)
+    if (!res.ok) return fail(res.error)
+    status = { message: `Exported theme to ${outPath}`, isError: false }
+  }
+
+  async function importCustomTheme() {
+    if (!doc || !report) return
+    const path = await backend.pickFile('Import custom theme', [{ name: 'Power BI Theme', extensions: ['json'] }])
+    if (!path) return
+    const res = await execute('report.theme.import' as never, { docId: doc.summary.docId, report: report.name, path } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    status = { message: `Imported theme`, isError: false }
+  }
+
+  async function setVisualFormat(
+    container: boolean,
+    card: string,
+    property: string,
+    value: unknown,
+    isColor: boolean,
+    selectorMetadata?: string | null,
+  ) {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.format.set' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualId: selectedVisual.id,
+      container,
+      card,
+      property,
+      selectorMetadata: selectorMetadata ?? null,
+      value,
+      isColor,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function resetVisualFormat(
+    container: boolean,
+    card: string,
+    property: string,
+    selectorMetadata?: string | null,
+  ) {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.format.reset' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualId: selectedVisual.id,
+      container,
+      card,
+      property,
+      selectorMetadata: selectorMetadata ?? null,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setVisualConditionalFormat(target: CfTarget, payload: CfApplyPayload) {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.format.setConditional' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualId: selectedVisual.id,
+      container: target.container,
+      card: target.card,
+      property: target.property,
+      selectorMetadata: target.selectorMetadata ?? null,
+      ...payload,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function clearVisualConditionalFormat(target: CfTarget) {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.format.clearConditional' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualId: selectedVisual.id,
+      container: target.container,
+      card: target.card,
+      property: target.property,
+      selectorMetadata: target.selectorMetadata ?? null,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setPageFormat(card: string, property: string, value: unknown, isColor: boolean) {
+    if (!doc || !report || !page) return
+    const res = await execute('report.page.format.set' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      card,
+      property,
+      value,
+      isColor,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setVisualInteraction(sourceVisual: string, targetVisual: string, mode: 'filter' | 'highlight' | 'none') {
+    if (!doc || !report || !page) return
+    const res = await execute('report.interactions.set' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      sourceVisual,
+      targetVisual,
+      mode,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setDrillFilterOtherVisuals(enabled: boolean) {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.setDrillFilterOtherVisuals' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualId: selectedVisual.id,
+      enabled,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function reorderVisualZ(mode: 'forward' | 'front' | 'backward' | 'back') {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.reorderZ' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualIds: [selectedVisual.id],
+      mode,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function alignVisuals(direction: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom') {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.align' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualIds: [selectedVisual.id],
+      direction,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function distributeVisuals(axis: 'horizontal' | 'vertical') {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.distribute' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualIds: [selectedVisual.id],
+      axis,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function groupVisuals() {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.group' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualIds: [selectedVisual.id],
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function ungroupVisuals() {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.ungroup' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      groupId: selectedVisual.id,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function mergeVisualGroups() {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await execute('report.visual.mergeGroups' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      groupIds: [selectedVisual.id],
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function saveMobileLayout(layout: { visuals: Array<{ name: string; x: number; y: number; width: number; height: number; hidden: boolean }> }) {
+    if (!doc || !report || !page) return
+    const res = await execute('report.page.setMobileLayout' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      layout,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    status = { message: 'Saved mobile layout', isError: false }
+  }
+
+  async function createBookmark(displayName: string) {
+    if (!doc || !report) return
+    const res = await execute('report.bookmark.create' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      displayName,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function updateBookmark(bookmark: string) {
+    if (!doc || !report) return
+    const res = await execute('report.bookmark.update' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      bookmark,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function renameBookmark(bookmark: string, newName: string) {
+    if (!doc || !report) return
+    const res = await execute('report.bookmark.rename' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      bookmark,
+      newName,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function deleteBookmark(bookmark: string) {
+    if (!doc || !report) return
+    const res = await execute('report.bookmark.delete' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      bookmark,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function groupBookmarks(groupName: string, bms: string[]) {
+    if (!doc || !report) return
+    const res = await execute('report.bookmark.group' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      groupName,
+      bookmarks: bms,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setSlicerSyncGroup(visualName: string, groupName: string | null, syncFilter: boolean, syncVisible: boolean) {
+    if (!doc || !report || !page) return
+    const res = await execute('report.slicer.setSyncGroup' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visual: visualName,
+      groupName,
+      syncFilter,
+      syncVisible,
+    } as never)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function seeVisualData() {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await ops.canvasShowAsTable({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visual: selectedVisual.name,
+    })
+    if (!res.ok) return fail(res.error)
+    canvasIncoming = res.value as unknown as RenderedPage
+  }
+
+  async function drillVisual(action: 'up' | 'down' | 'next' | 'expand') {
+    if (!doc || !report || !page || !selectedVisual) return
+    const res = await ops.canvasDrill({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visual: selectedVisual.name,
+      action,
+    })
+    if (!res.ok) return fail(res.error)
+    canvasIncoming = res.value as unknown as RenderedPage
+  }
+
+  async function updateColumnDataType(columnId: number, dataType: string) {
+    if (!doc || !canEdit) return
+    const res = await ops.modelColumnSetDataType({
+      docId: doc.summary.docId,
+      columnId,
+      dataType: dataType as 'string' | 'int64' | 'double' | 'decimal' | 'dateTime' | 'boolean',
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+  }
+
+  async function updateObjectFormat(objectId: number, format: StructuredFormatParam) {
+    if (!doc || !canEdit) return
+    const res = await ops.modelObjectSetFormat({ docId: doc.summary.docId, objectId, format })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+  }
+
+  async function updateColumnSummarizeBy(columnId: number, summarizeBy: string | null) {
+    if (!doc || !canEdit) return
+    const res = await ops.modelColumnSetSummarizeBy({
+      docId: doc.summary.docId,
+      columnId,
+      summarizeBy: summarizeBy as 'default' | 'none' | 'sum' | 'min' | 'max' | 'count' | 'average' | 'distinctCount' | null,
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+  }
+
+  async function updateObjectDataCategory(objectId: number, dataCategory: string | null) {
+    if (!doc || !canEdit) return
+    const res = await ops.modelObjectSetDataCategory({ docId: doc.summary.docId, objectId, dataCategory })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+  }
+
+  async function updateSortByColumn(columnId: number, sortByColumn: string | null) {
+    if (!doc || !canEdit) return
+    const res = await ops.modelColumnSetSortByColumn({ docId: doc.summary.docId, columnId, sortByColumn })
+    if (!res.ok) {
+      fail(res.error)
+      return
+    }
+    await afterEdit()
+  }
+
+  async function applyDateTable(
+    table: TableDto,
+    dateColumn: string | null,
+    calendarOptions: { calendarType: string | null; startMonth: number | null },
+  ): Promise<string | null> {
+    if (!doc || !canEdit) return 'This document cannot be edited.'
+    const res = await ops.modelTableMarkAsDateTable({
+      docId: doc.summary.docId,
+      tableId: table.id,
+      dateColumn,
+      calendarOptions,
+    })
+    if (!res.ok) return res.error
+    await afterEdit()
+    status = {
+      message: dateColumn ? `Marked '${table.name}' as date table` : `Cleared date table on '${table.name}'`,
+      isError: false,
+    }
+    return null
+  }
+
+  async function applyDataGroup(
+    _table: TableDto,
+    column: ColumnDto,
+    edit: boolean,
+    name: string | null,
+    spec: DataGroupSpecParam,
+  ): Promise<string | null> {
+    if (!doc || !canEdit) return 'This document cannot be edited.'
+    const res = edit
+      ? await ops.modelDataGroupUpdate({ docId: doc.summary.docId, columnId: column.id, name, spec })
+      : await ops.modelDataGroupCreate({ docId: doc.summary.docId, columnId: column.id, name, spec })
+    if (!res.ok) return res.error
+    await afterEdit()
+    status = { message: edit ? 'Updated data group' : 'Created data group', isError: false }
+    return null
   }
 
   /** Undo / Redo (Quick Access Toolbar, Ctrl+Z, Ctrl+Y) of the newest step. */
@@ -1062,6 +1993,41 @@
   // ---------------------------------------------------------------------------------------------
   // Refresh, blob map, CSV
   // ---------------------------------------------------------------------------------------------
+
+  async function refreshRecentSources() {
+    if (!backend.hasBackend) return
+    const res = await execute('data.recentSources.list', {})
+    if (res.ok) recentSources = res.value.sources
+  }
+
+  async function startRefreshWithMode(mode: 'schemaAndData' | 'schemaOnly' | 'dataOnly') {
+    if (!doc || refreshing) return
+    if (mode === 'schemaAndData') {
+      await startRefresh(null, 'query')
+      return
+    }
+    const docId = doc.summary.docId
+    run = newRun(docId, null)
+    status = {
+      message: mode === 'schemaOnly' ? 'Refreshing schema only…' : 'Refreshing data only…',
+      isError: false,
+    }
+    const res = await execute('data.refresh', { docId, source: 'query', mode })
+    if (!res.ok) {
+      status = { message: res.error, isError: true }
+      run = null
+      return
+    }
+    const report = res.value
+    await refreshHistory()
+    await dataChanged()
+    const seconds = (report.durationMs / 1000).toFixed(1)
+    status = {
+      message: `${mode === 'schemaOnly' ? 'Schema refreshed' : 'Data refreshed'}: ${plural(report.tables.length, 'table')} in ${seconds} s`,
+      isError: !report.ok,
+    }
+    run = null
+  }
 
   async function startRefresh(tables: string[] | null, source: RefreshSource = 'query') {
     if (!doc || refreshing) return
@@ -1560,8 +2526,93 @@
     if (dto.report !== report?.name || dto.page !== page?.name) return
     if (!canvasInfo && dto.warnings.length > 0) toast('warning', `Saved slicer selection not applied: ${dto.warnings[0]}`)
     canvasInfo = dto
+    const ext = dto as RenderedPage & { paused?: boolean; optimizationPreset?: 'queryReduction' | 'interactivity' | 'customize' }
+    if (typeof ext.paused === 'boolean') visualsPaused = ext.paused
+    if (ext.optimizationPreset) optimizationPreset = ext.optimizationPreset
     // Only a changed filter context re-evaluates the Measures panel (not every scroll).
     if (JSON.stringify(dto.effectiveFilters) !== JSON.stringify(canvasFilters)) canvasFilters = dto.effectiveFilters
+  }
+
+  async function togglePauseVisuals() {
+    if (!doc) return
+    const next = !visualsPaused
+    const r = await execute('canvas.setPaused', {
+      docId: doc.summary.docId,
+      report: report?.name,
+      paused: next,
+    })
+    if (!r.ok) return fail(r.error)
+    visualsPaused = next
+    toast('info', next ? 'Visual queries paused.' : 'Visual queries resumed.')
+    if (!next) await refreshVisuals()
+  }
+
+  async function refreshVisuals() {
+    if (!doc || !report || !page) return
+    const r = await execute('canvas.refreshVisuals', {
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+    })
+    if (!r.ok) return fail(r.error)
+    const rendered = r.value as unknown as RenderedPage
+    canvasIncoming = rendered
+    canvasRendered(rendered)
+  }
+
+  async function setOptimizationPreset(preset: 'queryReduction' | 'interactivity' | 'customize') {
+    if (!doc || !report) return
+    const r = await execute('report.settings.setOptimizationPreset', {
+      docId: doc.summary.docId,
+      report: report.name,
+      preset,
+    })
+    if (!r.ok) return fail(r.error)
+    optimizationPreset = preset
+    await afterEdit()
+    await refreshVisuals()
+    toast('info', `Optimization preset set to ${preset === 'queryReduction' ? 'Query reduction' : preset === 'interactivity' ? 'Interactivity' : 'Customize'}.`)
+  }
+
+  async function saveVisualCalcs(visualName: string, calculations: VisualCalcEntry[]) {
+    if (!doc || !report || !page) return
+    const r = await execute('report.visual.calc.set', {
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visual: visualName,
+      calculations: calculations.map((c) => ({
+        name: c.name,
+        expression: c.expression,
+        formatString: c.formatString ?? null,
+        hidden: c.hidden ?? false,
+      })),
+    })
+    if (!r.ok) return fail(r.error)
+    visualCalcsByVisual = { ...visualCalcsByVisual, [visualName]: calculations }
+    await afterEdit()
+    await refreshVisuals()
+  }
+
+  async function saveSparklines(visualName: string, sparklines: SparklineItem[]) {
+    if (!doc || !report || !page) return
+    const r = await execute('report.visual.sparkline.set', {
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      visual: visualName,
+      sparklines: sparklines.map((s) => ({
+        name: s.name,
+        yField: s.yField,
+        xField: s.xField,
+        chartType: s.chartType,
+        color: s.color ?? null,
+      })),
+    })
+    if (!r.ok) return fail(r.error)
+    sparklinesByVisual = { ...sparklinesByVisual, [visualName]: sparklines }
+    await afterEdit()
+    await refreshVisuals()
   }
 
   function canvasAction(action: CanvasAction) {
@@ -2064,6 +3115,52 @@
     collapsed = { ...collapsed, explain: false }
   }
 
+  async function addAiSuggestedVisual(vis: AiSuggestedVisual) {
+    if (!doc || !report || !page) {
+      toast('info', 'Open a report page to add the suggested visual.')
+      return
+    }
+    const created = await execute(
+      'report.visual.create' as never,
+      { docId: doc.summary.docId, report: report.name, pageId: page.id, visualType: vis.visualType, title: vis.title } as never,
+    )
+    if (!created.ok) return fail(created.error)
+    const visualId = (created.value as { visualId?: number }).visualId
+    if (visualId) {
+      for (const f of vis.fields) {
+        await execute(
+          'report.visual.projection.add' as never,
+          {
+            docId: doc.summary.docId,
+            report: report.name,
+            pageId: page.id,
+            visualId,
+            role: f.role,
+            table: f.table,
+            field: f.field,
+            isMeasure: f.isMeasure,
+          } as never,
+        )
+      }
+      await afterEdit()
+      selectVisual(visualId)
+    } else {
+      await afterEdit()
+    }
+    toast('info', `Added ${vis.title} to ${page.displayName}.`)
+  }
+
+  async function createAiSuggestedMeasure(m: AiSuggestedMeasure) {
+    if (!doc) return
+    const res = await execute(
+      'model.measure.create' as never,
+      { docId: doc.summary.docId, table: m.table, name: m.name, expression: m.expression } as never,
+    )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    toast('info', `Created measure ${m.table}[${m.name}].`)
+  }
+
   /** Shows the consent dialog; resolves `true` only after "Allow and send" recorded the consent. */
   const askConsent: ai.AskConsent = (need, preview) =>
     new Promise<boolean>((resolve) => {
@@ -2430,6 +3527,14 @@
       {:else}
         {#key doc.summary.docId}
           {#if activeView === 'report'}
+            {#if visualCalcOpen && selectedVisual}
+              <VisualCalcBar
+                visual={selectedVisual}
+                calculations={visualCalcsByVisual[selectedVisual.name] ?? []}
+                onsave={(calcs) => void saveVisualCalcs(selectedVisual.name, calcs)}
+                onclose={() => (visualCalcOpen = false)}
+              />
+            {/if}
             <ReportView
               {report}
               {page}
@@ -2455,12 +3560,21 @@
               formatPainterSourceVisual={formatPainterSource?.visual ?? null}
               canPasteVisual={hasWorkspaceVisualClipboard || osHasVisualClipboard || osClipboardNeedsGesture}
               {canEditReport}
+              {gridlines}
+              {snapToGrid}
+              {lockObjects}
+              {editInteractionsMode}
+              {mobileLayoutMode}
+              onsetinteraction={(s, t, m) => void setVisualInteraction(s, t, m)}
+              onsavemobilelayout={(layout) => void saveMobileLayout(layout)}
               oncanvasrendered={canvasRendered}
               oncanvasaction={canvasAction}
               oncanvaserror={fail}
               onformatpainterapply={(v) => void applyFormatPainter(v)}
               onformatpaintercancel={cancelFormatPainter}
               onvisualcontextaction={visualContextAction}
+              onmovevisual={(name, x, y) => void moveVisualPosition(name, x, y)}
+              onresizevisual={(name, x, y, w, h) => void resizeVisualPosition(name, x, y, w, h)}
             />
           {:else if activeView === 'table'}
             <TableView
@@ -2481,11 +3595,23 @@
               bind:parsePeople={parsePeopleRequest}
             />
           {:else if activeView === 'model'}
-            <ModelView tree={doc.tree} {diagram} {selected} onselect={(id) => void select(id)} zoom={modelZoom} onzoom={(p) => (modelZoom = p)} fitToken={modelFitToken} />
+            <ModelView
+              tree={doc.tree}
+              {diagram}
+              {selected}
+              onselect={(id) => void select(id)}
+              zoom={modelZoom}
+              onzoom={(p) => (modelZoom = p)}
+              fitToken={modelFitToken}
+              oncreateRelationship={(fromTable, fromColumn, toTable, toColumn) => {
+                relationshipDraft = { fromTable, fromColumn, toTable, toColumn }
+                relationshipsOpen = true
+              }}
+            />
           {:else if activeView === 'dax'}
             <DaxQueryView bind:this={daxView} bind:tabs={daxTabs} bind:active={daxActive} hasData={dataLoaded} nextId={() => ++daxSeq} />
           {:else}
-            <TmdlView bind:this={tmdlView} {tmdl} error={tmdlError} loading={tmdlLoading} bind:path={tmdlPath} />
+            <TmdlView bind:this={tmdlView} docId={doc.summary.docId} {tmdl} error={tmdlError} loading={tmdlLoading} bind:path={tmdlPath} onapplied={afterEdit} />
           {/if}
         {/key}
       {/if}
@@ -2532,18 +3658,79 @@
               />
             </div>
           {/if}
-          <PageTabs pages={report.pages} activeId={page?.id ?? null} onselect={selectPage} />
+          <PageTabs
+            pages={report.pages}
+            activeId={page?.id ?? null}
+            canEdit={canEditReport}
+            onselect={selectPage}
+            oncreate={() => void createReportPage()}
+            onduplicate={(id) => void duplicateReportPage(id)}
+            onrename={(id, name) => void renameReportPage(id, name)}
+            ondelete={(id) => void deleteReportPage(id)}
+            onreorder={(order) => void reorderReportPages(order)}
+            onsetvisibility={(id, hidden) => void setReportPageVisibility(id, hidden)}
+          />
         </div>
       {/if}
     </main>
 
     {#if doc}
       {@render explainPane()}
+      {#if aiPaneOpen}
+        <Pane
+          title="AI Assistant"
+          icon="ai"
+          collapsed={false}
+          ontogglecollapse={() => (aiPaneOpen = false)}
+          onclose={() => (aiPaneOpen = false)}
+          width={340}
+        >
+          {#await import('./components/ai/AiAssistantPane.svelte') then { default: AiAssistantPane }}
+            <AiAssistantPane
+              docId={doc.summary.docId}
+              aiReady={aiAvailability.ready}
+              onaddvisual={addAiSuggestedVisual}
+              oncreatemeasure={createAiSuggestedMeasure}
+              onopenprep={() => (aiPrepOpen = true)}
+              onopenverified={() => (verifiedAnswersOpen = true)}
+              onoptions={openAiOptions}
+            />
+          {/await}
+        </Pane>
+      {/if}
       {#if activeView === 'report'}
         {#if panes.properties}{@render propertiesPane(true)}{/if}
         {#if panes.bookmarks}
           <Pane title="Bookmarks" icon="bookmarks" collapsed={collapsed.bookmarks} ontogglecollapse={() => (collapsed = { ...collapsed, bookmarks: !collapsed.bookmarks })} onclose={() => (panes = { ...panes, bookmarks: false })}>
-            <BookmarksPane {bookmarks} error={bookmarksError} active={activeBookmark} onapply={(name) => void applyBookmark(name)} onview={() => void startSlideshow()} />
+            <BookmarksPane
+              {bookmarks}
+              error={bookmarksError}
+              active={activeBookmark}
+              canEdit={canEditReport}
+              onapply={(name) => void applyBookmark(name)}
+              onview={() => void startSlideshow()}
+              oncreate={(name) => void createBookmark(name)}
+              onupdate={(bm) => void updateBookmark(bm)}
+              onrename={(bm, n) => void renameBookmark(bm, n)}
+              ondelete={(bm) => void deleteBookmark(bm)}
+              ongroup={(gn, bms) => void groupBookmarks(gn, bms)}
+            />
+          </Pane>
+        {/if}
+        {#if panes.syncSlicers}
+          <Pane title="Sync slicers" icon="syncSlicers" collapsed={collapsed.syncSlicers} ontogglecollapse={() => (collapsed = { ...collapsed, syncSlicers: !collapsed.syncSlicers })} onclose={() => (panes = { ...panes, syncSlicers: false })}>
+            <SyncSlicersPane {page} canEdit={canEditReport} onsetsyncgroup={(v, g, sf, sv) => void setSlicerSyncGroup(v, g, sf, sv)} />
+          </Pane>
+        {/if}
+        {#if panes.performanceAnalyzer}
+          <Pane title="Performance analyzer" icon="performance" collapsed={collapsed.performanceAnalyzer} ontogglecollapse={() => (collapsed = { ...collapsed, performanceAnalyzer: !collapsed.performanceAnalyzer })} onclose={() => (panes = { ...panes, performanceAnalyzer: false })}>
+            <PerformanceAnalyzerPane
+              rendered={canvasInfo}
+              paused={visualsPaused}
+              recording={perfRecording}
+              ontogglerecording={() => (perfRecording = !perfRecording)}
+              onrefreshvisuals={() => void refreshVisuals()}
+            />
           </Pane>
         {/if}
         {#if panes.selection}
@@ -2574,7 +3761,26 @@
           </Pane>
         {/if}
         <Pane title="Visualizations" icon="report" collapsed={collapsed.viz} ontogglecollapse={() => (collapsed = { ...collapsed, viz: !collapsed.viz })} width={248}>
-          <VisualizationsPane visual={selectedVisual} {page} onselectfield={selectField} />
+          <VisualizationsPane
+            visual={selectedVisual}
+            {page}
+            canEdit={canEditReport}
+            tables={doc.tree.tables}
+            onselectfield={selectField}
+            oncreatevisual={(vt) => void createReportVisual(vt)}
+            onsettype={(vt) => void switchVisualType(vt)}
+            onmorevisuals={() => void insertPbivizVisual()}
+            onaddfield={(role, table, field, isMeasure) => void addVisualField(role, table, field, isMeasure)}
+            onremovefield={(role, idx) => void removeVisualField(role, idx)}
+            onmovefield={(fr, fi, tr, ti) => void moveVisualField(fr, fi, tr, ti)}
+            onsetaggregation={(role, idx, agg) => void setVisualFieldAggregation(role, idx, agg)}
+            onrenamefield={(role, idx, name) => void renameVisualField(role, idx, name)}
+            onsetformat={(c, card, prop, val, col, sm) => void setVisualFormat(c, card, prop, val, col, sm)}
+            onresetformat={(c, card, prop, sm) => void resetVisualFormat(c, card, prop, sm)}
+            onsetconditional={(t, p) => void setVisualConditionalFormat(t, p)}
+            onclearconditional={(t) => void clearVisualConditionalFormat(t)}
+            onsetpageformat={(card, prop, val, col) => void setPageFormat(card, prop, val, col)}
+          />
         </Pane>
         {@render dataPane(false)}
       {:else if activeView === 'model'}
@@ -2606,12 +3812,191 @@
     <PowerQueryDialog tree={doc.tree} initial={powerQuery.initial} onclose={() => (powerQuery = null)} />
   {/if}
 
+  {#if doc}
+    <PowerQueryEditor
+      bind:open={pqOpen}
+      docId={doc.summary.docId}
+      initialQuery={pqInitialQuery}
+      oncloseandapply={() => {
+        void refreshHistory()
+        void dataChanged()
+        void startRefresh(null, 'query')
+      }}
+      onopengetdata={() => {
+        getDataKind = 'csv'
+        getDataPath = ''
+        getDataOpen = true
+      }}
+      onopenenterdata={() => (enterDataOpen = true)}
+      onopenparams={() => (editParamsOpen = true)}
+    />
+    <EnterDataDialog
+      bind:open={enterDataOpen}
+      docId={doc.summary.docId}
+      onloaded={(table, n) => {
+        void refreshHistory()
+        void dataChanged()
+        toast('info', `Loaded table ${table} (${n} rows).`)
+      }}
+      onedit={(table) => {
+        pqInitialQuery = table
+        pqOpen = true
+      }}
+    />
+    <GetDataDialog
+      bind:open={getDataOpen}
+      docId={doc.summary.docId}
+      initialKind={getDataKind}
+      initialPath={getDataPath}
+      onimported={(table, n) => {
+        void refreshRecentSources()
+        void refreshHistory()
+        void dataChanged()
+        toast('info', `Imported ${table} (${n} rows).`)
+      }}
+      ontransform={(table) => {
+        pqInitialQuery = table
+        pqOpen = true
+      }}
+      onblankquery={async () => {
+        if (!doc) return
+        const res = await execute('query.create', { docId: doc.summary.docId, name: 'Query1' })
+        if (res.ok) {
+          pqInitialQuery = res.value.name
+          pqOpen = true
+        }
+      }}
+    />
+    <RecentSourcesDialog
+      bind:open={recentSourcesOpen}
+      sources={recentSources}
+      onupdated={(list) => (recentSources = list)}
+      onconnect={(src) => {
+        getDataKind = src.kind as LocalConnectorKind
+        getDataPath = src.path
+        getDataOpen = true
+      }}
+    />
+    <EditParametersDialog
+      bind:open={editParamsOpen}
+      docId={doc.summary.docId}
+      onapplied={(refreshAfter) => {
+        void refreshHistory()
+        if (refreshAfter) void startRefresh(null, 'query')
+      }}
+    />
+    <NetworkConnectorsDialog
+      bind:open={netConnOpen}
+      docId={doc.summary.docId}
+      initialKind={netConnKind}
+      onimported={(table, rows) => {
+        void dataChanged()
+        void refreshHistory()
+        toast('info', `Imported ${table} (${rows} rows) via network connector.`)
+      }}
+    />
+    <PublishDialog bind:open={publishOpen} docId={doc.summary.docId} />
+    <SensitivityDialog
+      bind:open={sensitivityOpen}
+      docId={doc.summary.docId}
+      onupdated={() => {
+        void refreshHistory()
+        toast('info', 'Updated sensitivity & change detection settings.')
+      }}
+    />
+  {/if}
+
   {#if viewAsOpen && doc && security}
     <ViewAsDialog roles={security.roles} current={security.viewAs} onclose={() => (viewAsOpen = false)} onapplied={viewAsApplied} />
   {/if}
 
+  {#if modelingDialog && doc}
+    <ModelingDialogs
+      request={modelingDialog}
+      onclose={() => (modelingDialog = null)}
+      onapplyDateTable={applyDateTable}
+      onapplyDataGroup={applyDataGroup}
+    />
+  {/if}
+
+  {#if doc}
+    <SparklineDialog
+      bind:open={sparklineOpen}
+      visual={selectedVisual}
+      tables={doc.tree.tables}
+      sparklines={selectedVisual ? (sparklinesByVisual[selectedVisual.name] ?? []) : []}
+      onsave={(vn, sp) => void saveSparklines(vn, sp)}
+    />
+
+    <ThemeDialogs
+      bind:galleryOpen={themeGalleryOpen}
+      bind:customizeOpen={themeCustomizeOpen}
+      {builtInThemes}
+      currentThemeName={report?.theme?.customTheme ?? report?.theme?.baseTheme ?? 'CY26SU08'}
+      onapplybuiltin={(id) => void applyBuiltInTheme(id)}
+      oncustomize={(name, patch) => void customizeActiveTheme(name, patch)}
+    />
+  {/if}
+
   {#if relationshipsOpen && doc}
-    <RelationshipsDialog relationships={doc.tree.relationships} {selected} onselect={(id) => void select(id)} onclose={() => (relationshipsOpen = false)} />
+    <RelationshipsDialog
+      docId={doc.summary.docId}
+      tree={doc.tree}
+      initialDraft={relationshipDraft}
+      onclose={() => {
+        relationshipsOpen = false
+        relationshipDraft = null
+      }}
+      onchanged={afterEdit}
+    />
+  {/if}
+
+  {#if manageRolesOpen && doc}
+    <ManageRolesDialog
+      docId={doc.summary.docId}
+      tree={doc.tree}
+      onclose={() => (manageRolesOpen = false)}
+      onchanged={afterEdit}
+    />
+  {/if}
+
+  {#if newParameterOpen && doc}
+    <NewParameterDialog
+      docId={doc.summary.docId}
+      tree={doc.tree}
+      hasReport={Boolean(report)}
+      onclose={() => (newParameterOpen = false)}
+      oncreated={afterEdit}
+    />
+  {/if}
+
+  {#if quickMeasureOpen && doc}
+    <QuickMeasureDialog
+      docId={doc.summary.docId}
+      tree={doc.tree}
+      defaultTable={selection?.table.name ?? null}
+      onclose={() => (quickMeasureOpen = false)}
+      oncreated={afterEdit}
+    />
+  {/if}
+
+  {#if calcGroupOpen && doc}
+    <CalcGroupDialog
+      docId={doc.summary.docId}
+      tree={doc.tree}
+      onclose={() => (calcGroupOpen = false)}
+      onchanged={afterEdit}
+    />
+  {/if}
+
+  {#if qnaSetupTab && doc}
+    <QnaSetupDialog
+      docId={doc.summary.docId}
+      tree={doc.tree}
+      initialTab={qnaSetupTab}
+      onclose={() => (qnaSetupTab = null)}
+      onchanged={afterEdit}
+    />
   {/if}
 
   {#if suggestOpen && doc}
@@ -2637,6 +4022,42 @@
   {#if optionsOpen}
     {#await import('./components/ai/OptionsDialog.svelte') then { default: OptionsDialog }}
       <OptionsDialog status={aiStatus} demo={aiDemo} page={optionsPage} onstatus={(s) => (aiStatus = s)} onclose={() => (optionsOpen = false)} />
+    {/await}
+  {/if}
+
+  {#if aiPrepOpen && doc}
+    {@const current = doc}
+    {#await import('./components/ai/AiPrepDialog.svelte') then { default: AiPrepDialog }}
+      <AiPrepDialog
+        docId={current.summary.docId}
+        onopenqna={() => (qnaSetupTab = 'synonyms')}
+        onapplied={() => void afterEdit()}
+        onclose={() => (aiPrepOpen = false)}
+      />
+    {/await}
+  {/if}
+
+  {#if verifiedAnswersOpen && doc}
+    {@const current = doc}
+    {#await import('./components/ai/VerifiedAnswersDialog.svelte') then { default: VerifiedAnswersDialog }}
+      <VerifiedAnswersDialog
+        docId={current.summary.docId}
+        tables={current.tree.tables}
+        onapplied={() => void afterEdit()}
+        onclose={() => (verifiedAnswersOpen = false)}
+      />
+    {/await}
+  {/if}
+
+  {#if helpTopic}
+    {#await import('./components/help/HelpDialog.svelte') then { default: HelpDialog }}
+      <HelpDialog
+        topic={helpTopic}
+        docName={doc?.summary.fileName ?? null}
+        aiEnabled={aiAvailability.ready}
+        onopensample={(path) => openPath(path)}
+        onclose={() => (helpTopic = null)}
+      />
     {/await}
   {/if}
 
@@ -2752,6 +4173,7 @@
     canExport={localModel}
     onexport={(kind) => void exportDocument(kind)}
     oncompare={doc ? (kind) => void (kind === 'disk' ? compareWithDisk() : compareWithPath(kind)) : null}
+    onpublish={doc ? () => { backstage = null; publishOpen = true } : null}
     onoptions={openAiOptions}
     aiEnabled={aiStatus?.enabled ?? false}
   />

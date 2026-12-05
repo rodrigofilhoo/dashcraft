@@ -30,9 +30,11 @@
     Tab,
     TabStrip,
     Text,
+    TextField,
     Tooltip,
   } from '../../lib/craft'
   import * as backend from '../../lib/backend'
+  import { ops } from '../../lib/ops'
   import { copyFromTextControl, cutFromTextControl, pasteIntoTextControl } from '../../lib/clipboardDom'
 
   // DAX query view: a query editor (line numbers, Ctrl/⌘ + / to comment), the command bar
@@ -55,6 +57,10 @@
   let editor = $state<HTMLTextAreaElement | null>(null)
   let gutter = $state<HTMLDivElement | null>(null)
   let copied = $state(false)
+  let findOpen = $state(false)
+  let replaceOpen = $state(false)
+  let findQuery = $state('')
+  let replaceQuery = $state('')
 
   const tab = $derived(tabs.find((t) => t.id === active) ?? tabs[0])
   const lineCount = $derived((tab?.text.match(/\n/g)?.length ?? 0) + 1)
@@ -128,6 +134,45 @@
     return pasteIntoTextControl(editor, text)
   }
 
+  /** Formats the active DAX query using `dax.format`. */
+  export async function format() {
+    const t = tab
+    if (!t) return
+    const res = await ops.daxFormat({ text: t.text })
+    if (res.ok) update(t.id, { text: res.value.text })
+  }
+
+  export function openFind() {
+    findOpen = true
+    replaceOpen = false
+  }
+
+  export function openReplace() {
+    findOpen = true
+    replaceOpen = true
+  }
+
+  function findNext() {
+    const t = tab
+    if (!t || !editor || !findQuery) return
+    const hay = t.text.toLowerCase()
+    const needle = findQuery.toLowerCase()
+    const start = editor.selectionEnd ?? 0
+    let idx = hay.indexOf(needle, start)
+    if (idx < 0) idx = hay.indexOf(needle, 0)
+    if (idx >= 0) {
+      editor.focus()
+      editor.setSelectionRange(idx, idx + findQuery.length)
+    }
+  }
+
+  function replaceAll() {
+    const t = tab
+    if (!t || !findQuery) return
+    const escaped = findQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    update(t.id, { text: t.text.replace(new RegExp(escaped, 'gi'), replaceQuery) })
+  }
+
   function closeTab(id: number) {
     if (tabs.length <= 1) return
     const i = tabs.findIndex((t) => t.id === id)
@@ -199,6 +244,18 @@
       {/if}
     </span>
   </div>
+
+  {#if findOpen}
+    <div class="find-bar">
+      <TextField bind:value={findQuery} ariaLabel="Find in DAX" placeholder="Find…" />
+      <Button variant="secondary" size="sm" onclick={findNext}>Find next</Button>
+      {#if replaceOpen}
+        <TextField bind:value={replaceQuery} ariaLabel="Replace in DAX" placeholder="Replace with…" />
+        <Button variant="secondary" size="sm" onclick={replaceAll}>Replace all</Button>
+      {/if}
+      <Button variant="subtle" size="sm" onclick={() => (findOpen = false)}>Close</Button>
+    </div>
+  {/if}
 
   <div class="editor-wrap">
     <div class="gutter" bind:this={gutter} aria-hidden="true">
@@ -338,6 +395,16 @@
     gap: var(--dc-space-gap-stack);
     padding: var(--dc-space-pad-control) var(--dc-space-pad-segment);
     border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+  }
+
+  .find-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--dc-space-gap-stack);
+    padding: var(--dc-space-pad-chip) var(--dc-space-pad-segment);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-sunken);
   }
 
   .state {

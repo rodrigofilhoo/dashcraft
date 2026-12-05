@@ -1,0 +1,33 @@
+[package]
+name = "pbi-net"
+description = "Opt-in network/cloud connectors (Web, OData, SQL Server, Dataverse, Analysis Services, OneLake, Dataflows) and Publish, exposed as registry commands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pbi-ops = { workspace = true }
+pbi-session = { workspace = true }
+pbi-core = { workspace = true }
+pbi-m = { workspace = true }
+pbi-model = { workspace = true }
+chrono = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+ureq = { workspace = true }
+keyring = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

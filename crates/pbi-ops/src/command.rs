@@ -57,11 +57,15 @@ pub enum Category {
     /// Opt-in AI capabilities (`ai.*`). Not in `Registry::default_catalog()`;
     /// front ends add them with `pbi_ai::register`.
     Ai,
+    /// Opt-in network & cloud connectors (`net.*`). Not in
+    /// `Registry::default_catalog()`; front ends add them with
+    /// `pbi_net::register`.
+    Net,
 }
 
 impl Category {
     /// Every category, in catalog order.
-    pub const ALL: [Category; 15] = [
+    pub const ALL: [Category; 16] = [
         Category::Meta,
         Category::Workspace,
         Category::Inspect,
@@ -77,6 +81,7 @@ impl Category {
         Category::Transform,
         Category::Edit,
         Category::Ai,
+        Category::Net,
     ];
 
     /// `meta`, `workspace`, …
@@ -98,15 +103,17 @@ impl Category {
             Category::Transform => "transform",
             Category::Edit => "edit",
             Category::Ai => "ai",
+            Category::Net => "net",
         }
     }
 
-    /// Section title in the Markdown catalog (`Meta`, …, `TMDL`, …, `AI`).
+    /// Section title in the Markdown catalog (`Meta`, …, `TMDL`, …, `AI`, `Net`).
     #[must_use]
     pub fn title(self) -> String {
         match self {
             Category::Ai => "AI".to_owned(),
             Category::Tmdl => "TMDL".to_owned(),
+            Category::Net => "Network".to_owned(),
             other => {
                 let s = other.as_str();
                 let mut c = s.chars();

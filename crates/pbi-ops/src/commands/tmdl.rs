@@ -1,17 +1,21 @@
 //! The TMDL language service (M7.4): `tmdl.diagnostics`, `tmdl.complete` and `tmdl.hover`.
 
+use pbi_core::pbi_tmdl;
 use pbi_core::tmdl_service::{
     self, FileText, FormatError, FormatOptions, IndentStyle, ItemKind, LineEnding,
     MAX_INDENT_WIDTH, Source, TmdlDiagnostic,
 };
+use pbi_model::{ReplaceModel, Severity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::dax::{MAX_COMPLETION_ITEMS, TextPositionIn, TextPositionOut, default_max_items};
-use super::{BASE, bounded};
+use super::edit::DocumentEditOut;
+use super::{BASE, bounded, doc};
 use crate::command::{Category, Command, CommandMeta};
 use crate::ctx::Ctx;
 use crate::error::OpError;
+use crate::resolve;
 use crate::workspace::Workspace;
 
 /// At most this many files per call.
@@ -514,5 +518,98 @@ impl Command for TmdlFormat {
             }),
             Err(e @ FormatError::Unstable) => Err(OpError::internal(e.to_string())),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// tmdl.apply
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TmdlApplyParams {
+    pub doc_id: String,
+    /// Modified TMDL files (relative paths like `tables/Orders.tmdl` or `model.tmdl`).
+    /// Files not listed here are preserved from the current model.
+    pub files: Vec<TmdlFileIn>,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// `tmdl.apply`.
+#[derive(Debug)]
+pub struct TmdlApply;
+
+impl Command for TmdlApply {
+    type Params = TmdlApplyParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "tmdl.apply",
+            title: "Apply TMDL scripts",
+            summary: "Parses edited TMDL scripts and atomically replaces the semantic model as a single undoable transaction.",
+            category: Category::Tmdl,
+            mutates_document: true,
+            examples: &[(
+                "Apply an edited table script",
+                r#"{"docId": "d1", "files": [{"path": "tables/Stores.tmdl", "text": "table Stores\n\tcolumn Region\n\t\tdataType: string\n"}]}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, params: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &params.doc_id)?;
+        resolve::require_model(&entry)?;
+        if params.files.is_empty() {
+            return Err(OpError::invalid_params("files must not be empty"));
+        }
+        let _ = bounded("files", params.files.len(), MAX_TMDL_FILES)?;
+
+        let mut merged: std::collections::BTreeMap<String, String> = {
+            let session = entry.session();
+            let document = session.document();
+            let model = document
+                .model
+                .as_ref()
+                .ok_or_else(|| OpError::no_document("the document has no semantic model"))?;
+            pbi_tmdl::write_model(model, model.database.as_ref())
+                .into_iter()
+                .map(|(path, content)| (path.replace('\\', "/"), content))
+                .collect()
+        };
+        for f in &params.files {
+            let norm = f.path.replace('\\', "/");
+            merged.insert(norm, f.text.clone());
+        }
+
+        let inputs: Vec<(String, String)> = merged.into_iter().collect();
+        let loaded = pbi_tmdl::load_model(&inputs)
+            .map_err(|e| OpError::invalid_params(format!("TMDL syntax error: {e}")))?;
+
+        if let Some(err_diag) = loaded
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error)
+        {
+            return Err(OpError::invalid_params(format!(
+                "TMDL error: {}",
+                err_diag.message
+            )));
+        }
+
+        let label = params
+            .label
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Apply TMDL changes".to_owned());
+        let result = entry
+            .session()
+            .execute_document_command(ReplaceModel {
+                label,
+                model: Box::new(loaded.model),
+            })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
     }
 }

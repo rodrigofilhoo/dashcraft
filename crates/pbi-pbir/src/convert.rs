@@ -377,6 +377,7 @@ fn theme_collection(tc: Option<&ThemeCollectionJson>) -> ThemeRef {
     ThemeRef {
         base_theme: theme_ref(tc.and_then(|t| t.base_theme.as_ref())),
         custom_theme: theme_ref(tc.and_then(|t| t.custom_theme.as_ref())),
+        ..ThemeRef::default()
     }
 }
 

@@ -463,4 +463,35 @@ Result:
 Examples:
 
 - Remove the OpenAI key: `{"provider":"openai"}`
+
+### `ai.assist`
+
+**AI assistant.** Answers model questions and proposes visuals or DAX measures using local model metadata, AI prep scope, and verified answers (no network).
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `prompt` | string |  |
+| `mode` (optional) | `"local"` |  |
+| `pageName` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `mode` | `"local"` |  |
+| `answer` | string |  |
+| `matchedVerifiedAnswer`? | VerifiedAnswer \| null |  |
+| `suggestedVisual`? | AiSuggestedVisual \| null |  |
+| `suggestedMeasure`? | AiSuggestedMeasure \| null |  |
+| `usedTables` | string[] |  |
+
+Examples:
+
+- Ask for a visual: `{"docId":"d1","prompt":"Show total sales by category"}`
 <!-- END GENERATED: ai commands -->

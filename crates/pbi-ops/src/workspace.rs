@@ -371,7 +371,12 @@ impl DocEntry {
             Some(0.0),
         );
         let report = self
-            .refresh_unlocked(None, self.options.source, ctx)
+            .refresh_unlocked(
+                None,
+                self.options.source,
+                pbi_session::RefreshMode::SchemaAndData,
+                ctx,
+            )
             .await?;
         *loaded = true;
         Ok(Some(report))
@@ -388,12 +393,24 @@ impl DocEntry {
         source: RefreshSource,
         ctx: &Ctx,
     ) -> Result<RefreshReport, OpError> {
+        self.refresh_with_mode(tables, source, pbi_session::RefreshMode::SchemaAndData, ctx)
+            .await
+    }
+
+    /// Runs a refresh with an explicit [`RefreshMode`](pbi_session::RefreshMode).
+    pub async fn refresh_with_mode(
+        &self,
+        tables: Option<Vec<String>>,
+        source: RefreshSource,
+        mode: pbi_session::RefreshMode,
+        ctx: &Ctx,
+    ) -> Result<RefreshReport, OpError> {
         let mut loaded = tokio::select! {
             biased;
             () = ctx.cancel_token().cancelled() => return Err(OpError::cancelled()),
             guard = self.loaded.lock() => guard,
         };
-        let report = self.refresh_unlocked(tables, source, ctx).await?;
+        let report = self.refresh_unlocked(tables, source, mode, ctx).await?;
         *loaded = true;
         Ok(report)
     }
@@ -402,6 +419,7 @@ impl DocEntry {
         &self,
         tables: Option<Vec<String>>,
         source: RefreshSource,
+        mode: pbi_session::RefreshMode,
         ctx: &Ctx,
     ) -> Result<RefreshReport, OpError> {
         let total = Arc::new(AtomicUsize::new(0));
@@ -411,6 +429,7 @@ impl DocEntry {
             tables,
             cancel: ctx.cancel_token().child_token(),
             source,
+            mode,
             ..RefreshOptions::default()
         }
         .with_progress(move |event| {
@@ -467,6 +486,176 @@ pub struct Workspace {
     open_hook: RwLock<Option<OpenHook>>,
     recovery: RwLock<Option<RecoveryStore>>,
     clipboard: Mutex<Option<ClipboardPayload>>,
+    recent_sources: Mutex<Vec<RecentSourceEntry>>,
+}
+
+/// Maximum number of entries kept in the recent data sources list.
+pub const MAX_RECENT_SOURCES: usize = 15;
+/// Maximum UTF-16 code units for a recent source title before appending `...`.
+pub const MAX_RECENT_TITLE_UTF16: usize = 100;
+/// Maximum UTF-16 code units for a recent source tooltip before appending `...`.
+pub const MAX_RECENT_TOOLTIP_UTF16: usize = 512;
+
+/// Truncates `text` to at most `max_utf16` UTF-16 code units, appending `"..."` if truncated.
+#[must_use]
+pub fn truncate_utf16(text: &str, max_utf16: usize) -> String {
+    let mut units = 0usize;
+    let mut cut = None;
+    for (idx, ch) in text.char_indices() {
+        let next = units + ch.len_utf16();
+        if next > max_utf16 {
+            cut = Some(idx);
+            break;
+        }
+        units = next;
+    }
+    match cut {
+        Some(idx) => format!("{}...", text.get(..idx).unwrap_or_default()),
+        None => text.to_owned(),
+    }
+}
+
+/// One persisted recent data source entry (`Home → Recent sources`).
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentSourceEntry {
+    pub id: String,
+    pub kind: String,
+    pub path: String,
+    pub title: String,
+    pub tooltip: String,
+    pub last_used_rfc3339: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+}
+
+/// `PathPolicy`-backed [`pbi_session::LocalFileResolver`] for `File.Contents` / `Folder.Files`.
+#[derive(Debug, Clone)]
+pub struct PathPolicyLocalResolver {
+    policy: PathPolicy,
+}
+
+impl PathPolicyLocalResolver {
+    #[must_use]
+    pub fn new(policy: PathPolicy) -> Self {
+        Self { policy }
+    }
+}
+
+impl pbi_session::LocalFileResolver for PathPolicyLocalResolver {
+    fn read_file(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, pbi_session::MError> {
+        use std::io::Read as _;
+        let checked = self
+            .policy
+            .check_read(Path::new(path))
+            .map_err(|e| pbi_session::MError::expression(format!("Access denied: {e}")))?;
+        let mut f = std::fs::File::open(&checked)
+            .map_err(|e| pbi_session::MError::expression(format!("Cannot open '{path}': {e}")))?;
+        let meta = f
+            .metadata()
+            .map_err(|e| pbi_session::MError::expression(format!("Cannot stat '{path}': {e}")))?;
+        if meta.len() > max_bytes {
+            return Err(pbi_session::MError::limit(
+                pbi_session::LimitKind::Bytes,
+                max_bytes,
+            ));
+        }
+        let mut buf = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+        let mut limited = (&mut f).take(max_bytes + 1);
+        limited
+            .read_to_end(&mut buf)
+            .map_err(|e| pbi_session::MError::expression(format!("Cannot read '{path}': {e}")))?;
+        if u64::try_from(buf.len()).unwrap_or(u64::MAX) > max_bytes {
+            return Err(pbi_session::MError::limit(
+                pbi_session::LimitKind::Bytes,
+                max_bytes,
+            ));
+        }
+        Ok(buf)
+    }
+
+    fn list_folder(
+        &self,
+        path: &str,
+        recursive: bool,
+    ) -> Result<Vec<pbi_session::LocalFileEntry>, pbi_session::MError> {
+        let checked = self
+            .policy
+            .check_read(Path::new(path))
+            .map_err(|e| pbi_session::MError::expression(format!("Access denied: {e}")))?;
+        let mut entries = Vec::new();
+        let mut stack = vec![checked];
+        const MAX_ENTRIES: usize = 10_000;
+        while let Some(dir) = stack.pop() {
+            let rd = std::fs::read_dir(&dir).map_err(|e| {
+                pbi_session::MError::expression(format!("Cannot list '{}': {e}", dir.display()))
+            })?;
+            for item in rd {
+                let item = match item {
+                    Ok(i) => i,
+                    Err(_) => continue,
+                };
+                let p = item.path();
+                let Ok(meta) = item.metadata() else { continue };
+                if meta.is_dir() {
+                    if recursive && entries.len() < MAX_ENTRIES {
+                        stack.push(p);
+                    }
+                    continue;
+                }
+                if entries.len() >= MAX_ENTRIES {
+                    break;
+                }
+                let name = item.file_name().to_string_lossy().into_owned();
+                let extension = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| format!(".{e}"))
+                    .unwrap_or_default();
+                let folder_path = p
+                    .parent()
+                    .map(|par| format!("{}{}", par.display(), std::path::MAIN_SEPARATOR))
+                    .unwrap_or_default();
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .map(chrono::DateTime::<chrono::Utc>::from);
+                let created = meta
+                    .created()
+                    .ok()
+                    .map(chrono::DateTime::<chrono::Utc>::from);
+                let accessed = meta
+                    .accessed()
+                    .ok()
+                    .map(chrono::DateTime::<chrono::Utc>::from);
+                let hidden = name.starts_with('.');
+                entries.push(pbi_session::LocalFileEntry {
+                    name,
+                    extension,
+                    folder_path,
+                    full_path: p.to_string_lossy().into_owned(),
+                    date_accessed: accessed,
+                    date_modified: modified,
+                    date_created: created,
+                    size: Some(meta.len()),
+                    hidden,
+                });
+            }
+        }
+        entries.sort_by(|a, b| a.full_path.cmp(&b.full_path));
+        Ok(entries)
+    }
+
+    fn open_file(&self, path: &str) -> Result<std::fs::File, pbi_session::MError> {
+        let checked = self
+            .policy
+            .check_read(Path::new(path))
+            .map_err(|e| pbi_session::MError::expression(format!("Access denied: {e}")))?;
+        std::fs::File::open(&checked)
+            .map_err(|e| pbi_session::MError::expression(format!("Cannot open '{path}': {e}")))
+    }
 }
 
 impl fmt::Debug for Workspace {
@@ -503,7 +692,56 @@ impl Workspace {
             open_hook: RwLock::new(None),
             recovery: RwLock::new(None),
             clipboard: Mutex::new(None),
+            recent_sources: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Lists up to [`MAX_RECENT_SOURCES`] recent data sources (most recent first).
+    #[must_use]
+    pub fn recent_sources(&self) -> Vec<RecentSourceEntry> {
+        lock(&self.recent_sources).clone()
+    }
+
+    /// Records a data source in the recent sources list (deduped by id, max 15, truncated).
+    pub fn record_recent_source(
+        &self,
+        kind: &str,
+        path: &str,
+        title: &str,
+        tooltip: &str,
+        item: Option<String>,
+    ) -> RecentSourceEntry {
+        let id = match &item {
+            Some(i) => format!("{kind}::{path}::{i}"),
+            None => format!("{kind}::{path}"),
+        };
+        let entry = RecentSourceEntry {
+            id: id.clone(),
+            kind: kind.to_owned(),
+            path: path.to_owned(),
+            title: truncate_utf16(title, MAX_RECENT_TITLE_UTF16),
+            tooltip: truncate_utf16(tooltip, MAX_RECENT_TOOLTIP_UTF16),
+            last_used_rfc3339: chrono::Utc::now().to_rfc3339(),
+            item,
+        };
+        let mut list = lock(&self.recent_sources);
+        list.retain(|e| e.id != id);
+        list.insert(0, entry.clone());
+        list.truncate(MAX_RECENT_SOURCES);
+        entry
+    }
+
+    /// Removes one recent source by `id`.
+    pub fn remove_recent_source(&self, id: &str) -> bool {
+        let mut list = lock(&self.recent_sources);
+        let before = list.len();
+        list.retain(|e| e.id != id);
+        list.len() < before
+    }
+
+    /// Clears all recent sources.
+    pub fn clear_recent_sources(&self) {
+        lock(&self.recent_sources).clear();
     }
 
     /// Current structured visual clipboard payload, if any.

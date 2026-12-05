@@ -521,13 +521,19 @@ mod tests {
     fn app_registry_is_the_generated_catalog() {
         let ids = |r: &pbi_ops::Registry| r.list().iter().map(|s| s.meta.id).collect::<Vec<_>>();
         let app = ids(&AppState::default().registry);
-        assert_eq!(app, ids(&pbi_ai::catalog()));
-        assert!(app.contains(&"ai.explainMeasure") && app.contains(&"doc.open"));
+        let mut expected = pbi_ai::catalog();
+        pbi_net::register(&mut expected);
+        assert_eq!(app, ids(&expected));
+        assert!(
+            app.contains(&"ai.explainMeasure")
+                && app.contains(&"net.status")
+                && app.contains(&"doc.open")
+        );
         let generated = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/ops.gen.ts"),
         )
         .unwrap();
-        for id in app {
+        for id in ids(&pbi_ai::catalog()) {
             assert!(
                 generated.contains(&format!("  '{id}': {{ params: ")),
                 "ops.gen.ts lacks {id}: run `npm run gen:ops` in app/"

@@ -1354,6 +1354,7 @@ dependencies = [
  "pbi-core",
  "pbi-m",
  "pbi-model",
+ "pbi-net",
  "pbi-ops",
  "pbi-session",
  "pbi-tmdl",
@@ -1382,6 +1383,7 @@ dependencies = [
  "pbi-ai",
  "pbi-core",
  "pbi-model",
+ "pbi-net",
  "pbi-ops",
  "pbi-render",
  "pbi-session",
@@ -4614,11 +4616,14 @@ dependencies = [
  "csv",
  "encoding_rs",
  "indexmap 2.14.2",
+ "parquet",
  "pretty_assertions",
  "regex",
+ "roxmltree 0.21.2",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "zip",
 ]
 
 [[package]]
@@ -4630,6 +4635,29 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pbi-net"
+version = "0.3.0"
+dependencies = [
+ "chrono",
+ "keyring",
+ "pbi-core",
+ "pbi-m",
+ "pbi-model",
+ "pbi-ops",
+ "pbi-session",
+ "pretty_assertions",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

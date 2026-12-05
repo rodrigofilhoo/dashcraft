@@ -76,7 +76,7 @@ pub const LAYERS: &[Layer] = &[
     Layer {
         level: 5,
         name: "operations",
-        crates: &["pbi-ops", "pbi-ai"],
+        crates: &["pbi-ops", "pbi-ai", "pbi-net"],
     },
     Layer {
         level: 6,
@@ -96,6 +96,11 @@ pub const INTRA_LAYER: &[Edge] = &[
         from: "pbi-ai",
         to: "pbi-ops",
         why: "registers the opt-in ai.* commands into the command registry",
+    },
+    Edge {
+        from: "pbi-net",
+        to: "pbi-ops",
+        why: "registers the opt-in net.* commands into the command registry",
     },
 ];
 
@@ -130,7 +135,7 @@ pub const ISOLATED: &[&str] = &["pbi-model", "pbi-m"];
 
 /// The only crates that may use an HTTP/TLS client or the OS keychain; crates that depend on
 /// them (the front ends that opt in) may too.
-pub const NETWORK_CRATES: &[&str] = &["pbi-ai"];
+pub const NETWORK_CRATES: &[&str] = &["pbi-ai", "pbi-net"];
 
 /// HTTP/TLS client and keychain crates (`*` matches any suffix, or any prefix when leading).
 pub const NETWORK_CLIENT: &[&str] = &[

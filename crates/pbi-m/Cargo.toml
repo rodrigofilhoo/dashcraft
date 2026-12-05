@@ -20,6 +20,9 @@ encoding_rs = { workspace = true }
 regex = { workspace = true }
 tracing = { workspace = true }
 serde_json = { workspace = true }
+zip = { workspace = true }
+roxmltree = { workspace = true }
+parquet = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

@@ -101,7 +101,8 @@ fn ai_commands_have_metadata_schemas_and_valid_examples() {
             "ai.status",
             "ai.preview",
             "ai.explainMeasure",
-            "ai.generateMeasure"
+            "ai.generateMeasure",
+            "ai.assist"
         ]
     );
     for id in [

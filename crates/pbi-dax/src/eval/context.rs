@@ -63,6 +63,10 @@ impl RowContext {
         self.head.is_none()
     }
 
+    pub fn innermost(&self) -> Option<&RowFrame> {
+        self.head.as_deref().map(|n| &n.frame)
+    }
+
     /// A new context with `frame` as the innermost row.
     pub fn push(&self, frame: RowFrame) -> RowContext {
         RowContext {
@@ -448,6 +452,36 @@ pub(crate) struct Env {
     /// The measure `SELECTEDMEASURE()` stands for (in calculation item and
     /// format string expressions).
     pub selected: Option<Arc<MeasureRef>>,
+    /// Visual calculation grid + current row index when evaluating a visual calculation.
+    pub visual_calc: Option<(Arc<VisualCalcGrid>, usize)>,
+}
+
+/// Visual calculation grid/matrix context: rows of named columns/measures
+/// evaluated in a visual's DataView, plus hierarchy levels and parent links.
+#[derive(Debug, Clone, Default)]
+pub struct VisualCalcGrid {
+    /// Column/field names (matched case-insensitively).
+    pub columns: Vec<String>,
+    /// Row values (one `Vec<Value>` per row in the visual's axis order).
+    pub rows: Vec<Vec<Value>>,
+    /// Hierarchy level of each row (0 = root/total, 1 = first group, ...).
+    pub levels: Vec<usize>,
+    /// Parent row index of each row (`None` for root).
+    pub parents: Vec<Option<usize>>,
+}
+
+impl VisualCalcGrid {
+    /// Looks up the column index for `name` (case-insensitive).
+    pub fn column_index(&self, name: &str) -> Option<usize> {
+        let key = name_key(name);
+        self.columns.iter().position(|c| name_key(c) == key)
+    }
+
+    /// Returns the cell value at `(row, column)` if both exist.
+    pub fn get(&self, row: usize, column: &str) -> Option<&Value> {
+        let col = self.column_index(column)?;
+        self.rows.get(row)?.get(col)
+    }
 }
 
 impl Env {
@@ -463,6 +497,14 @@ impl Env {
             scope: Arc::from(Vec::new()),
             applied: Applied::default(),
             selected: None,
+            visual_calc: None,
+        }
+    }
+
+    pub fn with_visual_calc(&self, grid: Arc<VisualCalcGrid>, row: usize) -> Env {
+        Env {
+            visual_calc: Some((grid, row)),
+            ..self.clone()
         }
     }
 

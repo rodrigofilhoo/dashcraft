@@ -163,8 +163,10 @@ pub mod persist;
 mod plan;
 pub mod reduction;
 pub mod relative;
-mod semantic;
+pub mod semantic;
+pub mod sparkline;
 pub mod tooltip;
+pub mod visual_calc;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -485,7 +487,20 @@ impl QueryEnv {
             _ => std::borrow::Cow::Borrowed(visual),
         };
         let drilled = drill::drilled_visual(&sorted, state);
-        exec::run_visual(self, report, page, &drilled, state, limits)
+        let dv = exec::run_visual(self, report, page, &drilled, state, limits)?;
+        let dv = visual_calc::apply(self, &drilled, dv);
+        if !sparkline::specs_of(&drilled).is_empty() {
+            let (base_filter, _) = self.page_filter_context(report, page, &drilled, state);
+            return Ok(sparkline::apply(
+                self,
+                report,
+                page,
+                &drilled,
+                &base_filter,
+                dv,
+            ));
+        }
+        Ok(dv)
     }
 
     /// See [`query_page`].

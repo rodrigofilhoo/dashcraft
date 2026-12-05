@@ -117,8 +117,11 @@ fn every_command_has_metadata_schemas_and_valid_examples() {
         }
     }
     // Every category is used, except opt-in ones that front ends register themselves (`ai`,
-    // `pbi_ai::register`).
-    for c in Category::ALL.into_iter().filter(|c| c.as_str() != "ai") {
+    // `pbi_ai::register`; `net`, `pbi_net::register`).
+    for c in Category::ALL
+        .into_iter()
+        .filter(|c| !matches!(c.as_str(), "ai" | "net"))
+    {
         assert!(
             registry.list().iter().any(|s| s.meta.category == c),
             "no command in {c}"

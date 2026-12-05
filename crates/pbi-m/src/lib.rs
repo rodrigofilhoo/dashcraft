@@ -100,10 +100,13 @@ pub use printer::{print_document, print_expr, print_type};
 pub use refs::{FreeCall, FreeNames, RenameError, free_names, rename_query, section_free_names};
 pub use span::{Span, line_col};
 
-pub use connectors::{BlobEntry, BlobResolver, MapBlobResolver, NoBlobResolver};
+pub use connectors::{
+    BlobEntry, BlobResolver, LocalFileEntry, LocalFileResolver, MapBlobResolver, NoBlobResolver,
+};
 pub use eval::arrow::table_to_record_batch;
 pub use eval::{Clock, Engine, EvalOptions, FixedClock, Limits, SystemClock};
 pub use merror::{ErrorFields, LimitKind, Location, MError, ResolverError, ResolverErrorKind};
+pub use stdlib::binary::compress_deflate_base64;
 pub use stdlib::library_names;
 pub use value::{
     BinarySource, BinaryValue, FunctionValue, Lazy, ListValue, RecordValue, TableValue, TypeValue,

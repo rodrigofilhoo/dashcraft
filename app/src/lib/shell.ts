@@ -52,7 +52,7 @@ export interface RibbonStack {
   items: RibbonButton[]
 }
 
-/** Read-only property box of the contextual tabs (Name, Format, Data type, …). */
+/** Property box of the contextual tabs (Name, Format, Data type, …); editable when `editable: true`. */
 export interface RibbonField {
   kind: 'field'
   id: string
@@ -61,6 +61,11 @@ export interface RibbonField {
   icon?: IconName
   width?: number
   title?: string
+  editable?: boolean
+  disabled?: boolean
+  options?: { value: string; label: string }[]
+  oninput?: (value: string) => void
+  onchange?: (value: string) => void
 }
 
 /** Design → Themes gallery (read-only: the report's theme is highlighted). */

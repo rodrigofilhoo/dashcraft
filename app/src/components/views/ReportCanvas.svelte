@@ -64,12 +64,17 @@
     formatPainterSourceVisual = null,
     canPasteVisual = false,
     canEditReport = false,
+    gridlines = false,
+    snapToGrid = false,
+    lockObjects = false,
     onrendered,
     onaction,
     onerror,
     onformatpainterapply,
     onformatpaintercancel,
     onvisualcontextaction,
+    onmovevisual,
+    onresizevisual,
   }: {
     report: ReportDto
     page: PageDto
@@ -84,12 +89,17 @@
     formatPainterSourceVisual?: string | null
     canPasteVisual?: boolean
     canEditReport?: boolean
+    gridlines?: boolean
+    snapToGrid?: boolean
+    lockObjects?: boolean
     onrendered?: (page: RenderedPage) => void
     onaction?: (action: CanvasAction) => void
     onerror?: (message: string) => void
     onformatpainterapply?: (visual: VisualDto) => void
     onformatpaintercancel?: () => void
     onvisualcontextaction?: (action: 'cut' | 'copy' | 'paste' | 'formatPainter' | 'delete', visual: VisualDto | null) => void
+    onmovevisual?: (visualName: string, x: number, y: number) => void
+    onresizevisual?: (visualName: string, x: number, y: number, width: number, height: number) => void
   } = $props()
 
   const wireframe = !backend.hasBackend
@@ -110,6 +120,82 @@
   const px = (v: number) => `${Math.round(v * zoom * 100) / 100}px`
   const byName = $derived(new Map(page.visuals.map((v) => [v.name, v])))
   const selectedName = $derived(page.visuals.find((v) => v.id === selectedVisualId)?.name ?? null)
+
+  type BoxDragMode = 'move' | 'tl' | 't' | 'tr' | 'r' | 'br' | 'b' | 'bl' | 'l'
+  let boxDrag = $state<{
+    visualName: string
+    mode: BoxDragMode
+    startX: number
+    startY: number
+    orig: { x: number; y: number; width: number; height: number }
+    preview: { x: number; y: number; width: number; height: number }
+  } | null>(null)
+
+  function snapVal(v: number): number {
+    return snapToGrid ? Math.round(v / 8) * 8 : Math.round(v * 10) / 10
+  }
+
+  function startBoxDrag(e: PointerEvent, mode: BoxDragMode) {
+    if (!canEditReport || lockObjects || !selectedRect || !selectedName) return
+    e.stopPropagation()
+    e.preventDefault()
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    boxDrag = {
+      visualName: selectedName,
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      orig: { ...selectedRect },
+      preview: { ...selectedRect },
+    }
+  }
+
+  function moveBoxDrag(e: PointerEvent) {
+    if (!boxDrag) return
+    const dx = (e.clientX - boxDrag.startX) / Math.max(zoom, 0.1)
+    const dy = (e.clientY - boxDrag.startY) / Math.max(zoom, 0.1)
+    const o = boxDrag.orig
+    const minSize = 24
+    let x = o.x
+    let y = o.y
+    let w = o.width
+    let h = o.height
+
+    if (boxDrag.mode === 'move') {
+      x = snapVal(o.x + dx)
+      y = snapVal(o.y + dy)
+    } else {
+      if (boxDrag.mode.includes('l')) {
+        const nx = snapVal(Math.min(o.x + dx, o.x + o.width - minSize))
+        w = Math.max(minSize, o.width - (nx - o.x))
+        x = nx
+      }
+      if (boxDrag.mode.includes('r')) {
+        w = Math.max(minSize, snapVal(o.width + dx))
+      }
+      if (boxDrag.mode.includes('t')) {
+        const ny = snapVal(Math.min(o.y + dy, o.y + o.height - minSize))
+        h = Math.max(minSize, o.height - (ny - o.y))
+        y = ny
+      }
+      if (boxDrag.mode.includes('b')) {
+        h = Math.max(minSize, snapVal(o.height + dy))
+      }
+    }
+    boxDrag = { ...boxDrag, preview: { x, y, width: w, height: h } }
+  }
+
+  function endBoxDrag() {
+    if (!boxDrag) return
+    const d = boxDrag
+    boxDrag = null
+    const p = d.preview
+    if (d.mode === 'move') {
+      if (p.x !== d.orig.x || p.y !== d.orig.y) onmovevisual?.(d.visualName, p.x, p.y)
+    } else if (p.x !== d.orig.x || p.y !== d.orig.y || p.width !== d.orig.width || p.height !== d.orig.height) {
+      onresizevisual?.(d.visualName, p.x, p.y, p.width, p.height)
+    }
+  }
   const visualInfo = $derived(new Map((rendered?.visuals ?? []).map((v) => [v.name, v])))
 
   // ---------------------------------------------------------------------------------------------
@@ -969,12 +1055,39 @@
     {/each}
   {:else}
     <div class="svg-layer" bind:this={svgHost}></div>
+    {#if gridlines}
+      <div class="gridlines-layer" aria-hidden="true"></div>
+    {/if}
     <div class="overlay-layer" bind:this={overlayHost}></div>
 
     <div class="chrome-layer">
       {#if selectedRect}
-        <div class="selected-outline" style:left={px(selectedRect.x)} style:top={px(selectedRect.y)} style:width={px(selectedRect.width)} style:height={px(selectedRect.height)}>
-          <span class="handle tl"></span><span class="handle tr"></span><span class="handle bl"></span><span class="handle br"></span>
+        {@const activeRect = boxDrag?.preview ?? selectedRect}
+        <div
+          class="selected-outline"
+          class:editable={canEditReport && !lockObjects}
+          style:left={px(activeRect.x)}
+          style:top={px(activeRect.y)}
+          style:width={px(activeRect.width)}
+          style:height={px(activeRect.height)}
+          onpointerdown={(e) => startBoxDrag(e, 'move')}
+          onpointermove={moveBoxDrag}
+          onpointerup={endBoxDrag}
+          onpointercancel={() => (boxDrag = null)}
+        >
+          {#if canEditReport && !lockObjects}
+            {#each ['tl', 't', 'tr', 'r', 'br', 'b', 'bl', 'l'] as const as h (h)}
+              <span
+                class={`handle ${h}`}
+                onpointerdown={(e) => startBoxDrag(e, h)}
+                onpointermove={moveBoxDrag}
+                onpointerup={endBoxDrag}
+                onpointercancel={() => (boxDrag = null)}
+              ></span>
+            {/each}
+          {:else}
+            <span class="handle tl"></span><span class="handle tr"></span><span class="handle bl"></span><span class="handle br"></span>
+          {/if}
         </div>
       {/if}
       {#if painterTargetRect}
@@ -1372,6 +1485,67 @@
   .br {
     right: var(--dc-const-handle-offset);
     bottom: var(--dc-const-handle-offset);
+    cursor: nwse-resize;
+  }
+
+  .t {
+    top: var(--dc-const-handle-offset);
+    left: 50%;
+    transform: translateX(-50%);
+    cursor: ns-resize;
+  }
+
+  .b {
+    bottom: var(--dc-const-handle-offset);
+    left: 50%;
+    transform: translateX(-50%);
+    cursor: ns-resize;
+  }
+
+  .l {
+    top: 50%;
+    left: var(--dc-const-handle-offset);
+    transform: translateY(-50%);
+    cursor: ew-resize;
+  }
+
+  .r {
+    top: 50%;
+    right: var(--dc-const-handle-offset);
+    transform: translateY(-50%);
+    cursor: ew-resize;
+  }
+
+  .selected-outline.editable {
+    pointer-events: auto;
+    cursor: move;
+  }
+
+  .selected-outline.editable .handle {
+    pointer-events: auto;
+  }
+
+  .selected-outline.editable .tl {
+    cursor: nwse-resize;
+  }
+
+  .selected-outline.editable .tr {
+    cursor: nesw-resize;
+  }
+
+  .selected-outline.editable .bl {
+    cursor: nesw-resize;
+  }
+
+  .gridlines-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, var(--dc-line-border) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--dc-line-border) 1px, transparent 1px);
+    background-size: calc(16px * var(--dc-zoom, 1)) calc(16px * var(--dc-zoom, 1));
+    opacity: 0.45;
   }
 
   /* Keyboard focus only (reading view shows no outline on click). */

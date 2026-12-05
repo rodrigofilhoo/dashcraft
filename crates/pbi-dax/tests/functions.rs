@@ -819,6 +819,23 @@ fn misc_cases() -> Vec<(&'static str, Value)> {
 /// and `SUMMARIZECOLUMNS` subtotals.
 fn visual_cases() -> Vec<(&'static str, Value)> {
     vec![
+        ("SUMX(VALUES(Product[Category]), RUNNINGSUM(1))", i(6)),
+        (
+            "MAXX(VALUES(Product[Category]), MOVINGAVERAGE(10, 2))",
+            d(10.0),
+        ),
+        ("MINX(VALUES(Product[Category]), PREVIOUS(1))", i(1)),
+        ("MINX(VALUES(Product[Category]), NEXT(1))", i(1)),
+        ("MINX(VALUES(Product[Category]), FIRST(5))", i(5)),
+        ("MINX(VALUES(Product[Category]), LAST(7))", i(7)),
+        ("MINX(VALUES(Product[Category]), COLLAPSE(1))", i(3)),
+        ("MINX(VALUES(Product[Category]), COLLAPSEALL(1))", i(3)),
+        ("MINX(VALUES(Product[Category]), EXPAND(4))", i(4)),
+        ("MINX(VALUES(Product[Category]), EXPANDALL(4))", i(4)),
+        (
+            "MINX(VALUES(Product[Category]), LOOKUP(9, Product[Category], \"Fruit\"))",
+            i(9),
+        ),
         (
             "MAXX(SUMMARIZECOLUMNS(Product[Category], TREATAS({\"Fruit\", \"Veg\"}, Product[Category]), \"Pct\", DIVIDE([Total Qty], CALCULATE([Total Qty], ALLSELECTED()))), [Pct])",
             d(10.0 / 11.0),

@@ -228,7 +228,8 @@ fn read_batch(path: &Path) -> anyhow::Result<(Vec<BatchStep>, Option<bool>)> {
 }
 
 pub fn run(args: &RunArgs, ctx: &Context) -> anyhow::Result<RunStatus> {
-    let registry = pbi_ai::catalog();
+    let mut registry = pbi_ai::catalog();
+    pbi_net::register(&mut registry);
     let ws = Workspace::new();
     if let Some(map) = &args.blob_map {
         ws.set_default_blob_map(Some(map))

@@ -6,7 +6,7 @@ use pbi_model::{
     AggregationFunction, DataType, FieldExpr, Model, Projection, SortDirection, SummarizeBy, Visual,
 };
 
-use crate::conditional::{CfSpec, input_key, meta_matches};
+use crate::conditional::{CfSpec, ExtendedCfSpec, input_key, meta_matches};
 use crate::dataview::{ColumnMeta, FieldRef, FieldRefKind};
 
 use super::filter::{ColumnRef, FilterBuilder};
@@ -161,6 +161,139 @@ pub(crate) fn active_projections(visual: &Visual) -> Vec<&Projection> {
     out
 }
 
+#[derive(Debug, Clone)]
+struct FieldParamEntry {
+    label: String,
+    table: String,
+    field: String,
+}
+
+fn parse_nameof_target(s: &str) -> Option<(String, String)> {
+    let idx = s.find('[')?;
+    let table_raw = s[..idx].trim();
+    let rest = s[idx + 1..].trim();
+    let end = rest.rfind(']')?;
+    let field_raw = &rest[..end];
+    let table = if table_raw.starts_with('\'') && table_raw.ends_with('\'') && table_raw.len() >= 2
+    {
+        table_raw[1..table_raw.len() - 1].replace("''", "'")
+    } else {
+        table_raw.to_owned()
+    };
+    let field = field_raw.replace("]]", "]");
+    Some((table, field))
+}
+
+fn parse_field_param_entries(dax: &str) -> Vec<FieldParamEntry> {
+    let mut entries = Vec::new();
+    let upper = dax.to_ascii_uppercase();
+    let mut search_from = 0usize;
+    while let Some(rel) = upper[search_from..].find("NAMEOF") {
+        let pos = search_from + rel;
+        let after_kw = &dax[pos + "NAMEOF".len()..];
+        let trimmed = after_kw.trim_start();
+        let Some(inner) = trimmed.strip_prefix('(') else {
+            search_from = pos + 6;
+            continue;
+        };
+        let Some(close) = inner.find(')') else {
+            break;
+        };
+        let arg = inner[..close].trim();
+        let Some((table, field)) = parse_nameof_target(arg) else {
+            search_from = pos + 6;
+            continue;
+        };
+        // Find the preceding quoted string label inside the same tuple `("Label", NAMEOF(...), 0)`.
+        let before = &dax[..pos];
+        let label = before
+            .rfind('"')
+            .and_then(|end_q| {
+                let prefix = &before[..end_q];
+                prefix
+                    .rfind('"')
+                    .map(|start_q| prefix[start_q + 1..].replace("\"\"", "\""))
+            })
+            .unwrap_or_else(|| field.clone());
+        entries.push(FieldParamEntry {
+            label,
+            table,
+            field,
+        });
+        search_from = pos + 6 + (after_kw.len() - trimmed.len()) + 1 + close + 1;
+    }
+    entries
+}
+
+fn is_field_parameter_table(
+    model: &Model,
+    table_name: &str,
+    col_name: &str,
+) -> Vec<FieldParamEntry> {
+    let Some(table) = model.table(table_name) else {
+        return Vec::new();
+    };
+    let has_param_meta = table.column(col_name).is_some_and(|c| {
+        c.extra.contains_key("parameterMetadata")
+            || c.annotations.iter().any(|a| a.name == "ParameterMetadata")
+    }) || table
+        .columns
+        .iter()
+        .any(|c| c.extra.contains_key("parameterMetadata"));
+    if !has_param_meta {
+        return Vec::new();
+    }
+    for part in &table.partitions {
+        if let pbi_model::PartitionSource::Calculated { expression } = &part.source {
+            let entries = parse_field_param_entries(expression);
+            if !entries.is_empty() {
+                return entries;
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn resolve_field_parameter_projections(
+    model: &Model,
+    visual: &Visual,
+    shape: Shape,
+) -> Vec<Projection> {
+    let raw = active_projections(visual);
+    if shape == Shape::Slicer {
+        return raw.into_iter().cloned().collect();
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    for p in raw {
+        if let FieldExpr::Column { entity, property } = &p.field {
+            let entries = is_field_parameter_table(model, entity, property);
+            if let Some(first) = entries.first() {
+                let target_field = if model.measure(&first.table, &first.field).is_some() {
+                    FieldExpr::Measure {
+                        entity: first.table.clone(),
+                        property: first.field.clone(),
+                    }
+                } else {
+                    FieldExpr::Column {
+                        entity: first.table.clone(),
+                        property: first.field.clone(),
+                    }
+                };
+                let mut resolved = p.clone();
+                resolved.query_ref = target_field
+                    .query_ref()
+                    .unwrap_or_else(|| format!("{}.{}", first.table, first.field));
+                resolved.display_name = Some(first.label.clone());
+                resolved.field = target_field;
+                out.push(resolved);
+                continue;
+            }
+        }
+        out.push(p.clone());
+    }
+    out
+}
+
 /// Plans every projection; the same field in several roles gives one
 /// field with several roles.
 pub(crate) fn plan_fields(
@@ -170,7 +303,8 @@ pub(crate) fn plan_fields(
     shape: Shape,
 ) -> Result<Vec<PlannedField>, FieldError> {
     let mut out: Vec<PlannedField> = Vec::new();
-    for p in active_projections(visual) {
+    let projections = resolve_field_parameter_projections(model, visual, shape);
+    for p in &projections {
         let is_column = matches!(
             p.field,
             FieldExpr::Column { .. } | FieldExpr::HierarchyLevel { .. }
@@ -262,10 +396,17 @@ pub(crate) fn plan_cf_inputs(
     model: &Model,
     builder: &FilterBuilder<'_>,
     spec: &CfSpec,
+    extended: &ExtendedCfSpec,
     fields: &mut Vec<PlannedField>,
 ) -> Vec<String> {
     let mut problems = Vec::new();
-    for input in spec.field_inputs() {
+    let mut inputs = spec.field_inputs();
+    for ext in extended.query_field_inputs() {
+        if !inputs.contains(&ext) {
+            inputs.push(ext);
+        }
+    }
+    for input in inputs {
         let key = input_key(input);
         let known = fields.iter().any(|f| {
             f.kind == RoleKind::Value

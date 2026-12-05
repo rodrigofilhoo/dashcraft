@@ -54,10 +54,12 @@
 //! category row and series value; columns that stand for a category only
 //! (waterfall pillars, "Other") use `series = ChartData::series.len()`.
 
+pub mod analytics;
 pub mod axis;
 pub mod bar;
 pub mod cartesian;
 pub mod colors;
+pub mod extra_charts;
 pub mod format;
 pub mod funnel;
 pub mod gauge;
@@ -114,6 +116,11 @@ pub enum ChartKind {
     Line,
     Area,
     StackedArea,
+    PercentArea,
+    RealTimeLine,
+    Ribbon,
+    Gantt,
+    HeatMap,
     /// Columns (`Y`) + lines (`Y2`).
     Combo(Stacking),
     /// Scatter / bubble chart (`X`, `Y`, `Size`).
@@ -140,8 +147,13 @@ impl ChartKind {
             "columnChart" | "stackedColumnChart" => ChartKind::Column(Stacked),
             "hundredPercentStackedColumnChart" => ChartKind::Column(Percent),
             "lineChart" => ChartKind::Line,
+            "realTimeLineChart" => ChartKind::RealTimeLine,
             "areaChart" => ChartKind::Area,
             "stackedAreaChart" => ChartKind::StackedArea,
+            "hundredPercentStackedAreaChart" => ChartKind::PercentArea,
+            "ribbonChart" => ChartKind::Ribbon,
+            "ganttChart" => ChartKind::Gantt,
+            "heatMap" => ChartKind::HeatMap,
             "lineClusteredColumnComboChart" => ChartKind::Combo(Clustered),
             "lineStackedColumnComboChart" => ChartKind::Combo(Stacked),
             "scatterChart" => ChartKind::Scatter,
@@ -670,17 +682,32 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
         kind,
         area,
     };
-    let mut g = match kind {
-        ChartKind::Pie | ChartKind::Donut => pie::render(&cc),
-        ChartKind::Bar(stacking) => bar::render_bar(&cc, stacking),
-        ChartKind::Column(stacking) => bar::render_column(&cc, stacking, false),
-        ChartKind::Combo(stacking) => bar::render_column(&cc, stacking, true),
-        ChartKind::Line | ChartKind::Area | ChartKind::StackedArea => line::render(&cc),
-        ChartKind::Scatter => scatter::render(&cc),
-        ChartKind::Funnel => funnel::render(&cc),
-        ChartKind::Gauge => gauge::render(&cc),
-        ChartKind::Treemap => treemap::render(&cc),
-        ChartKind::Waterfall => waterfall::render(&cc),
+    let mut g = if analytics::has_small_multiples(ctx.visual, dv) {
+        analytics::render_small_multiples(&cc, dv).unwrap_or_default()
+    } else {
+        let mut inner = match kind {
+            ChartKind::Pie | ChartKind::Donut => pie::render(&cc),
+            ChartKind::Bar(stacking) => bar::render_bar(&cc, stacking),
+            ChartKind::Column(stacking) => bar::render_column(&cc, stacking, false),
+            ChartKind::Combo(stacking) => bar::render_column(&cc, stacking, true),
+            ChartKind::Line
+            | ChartKind::Area
+            | ChartKind::StackedArea
+            | ChartKind::RealTimeLine => line::render(&cc),
+            ChartKind::PercentArea => extra_charts::render_percent_area(&cc),
+            ChartKind::Ribbon => extra_charts::render_ribbon(&cc),
+            ChartKind::Gantt => extra_charts::render_gantt(&cc),
+            ChartKind::HeatMap => extra_charts::render_heatmap(&cc),
+            ChartKind::Scatter => scatter::render(&cc),
+            ChartKind::Funnel => funnel::render(&cc),
+            ChartKind::Gauge => gauge::render(&cc),
+            ChartKind::Treemap => treemap::render(&cc),
+            ChartKind::Waterfall => waterfall::render(&cc),
+        };
+        if let Some(overlays) = analytics::render_overlays(&cc) {
+            inner.push(overlays);
+        }
+        inner
     };
     if data.truncated {
         data_reduced_hint(&mut g, area, ctx.theme);

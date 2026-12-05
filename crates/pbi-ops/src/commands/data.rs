@@ -133,6 +133,28 @@ pub(crate) fn rows(
 #[derive(Debug)]
 pub struct DataRefresh;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum RefreshModeParam {
+    /// Update schema and reload data (default).
+    #[default]
+    SchemaAndData,
+    /// Validate/refresh schema only (0 rows loaded).
+    SchemaOnly,
+    /// Reload data into the existing schema.
+    DataOnly,
+}
+
+impl From<RefreshModeParam> for pbi_session::RefreshMode {
+    fn from(m: RefreshModeParam) -> Self {
+        match m {
+            RefreshModeParam::SchemaAndData => Self::SchemaAndData,
+            RefreshModeParam::SchemaOnly => Self::SchemaOnly,
+            RefreshModeParam::DataOnly => Self::DataOnly,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DataRefreshParams {
@@ -145,6 +167,9 @@ pub struct DataRefreshParams {
     /// Data source (default: the one given to `doc.open`).
     #[serde(default)]
     pub source: Option<SourceParam>,
+    /// Triple refresh mode: `schemaAndData`, `schemaOnly`, or `dataOnly`.
+    #[serde(default)]
+    pub mode: Option<RefreshModeParam>,
 }
 
 impl Command for DataRefresh {
@@ -183,7 +208,10 @@ impl Command for DataRefresh {
             })
             .transpose()?;
         let source = p.source.map_or(entry.options().source, Into::into);
-        let report = entry.refresh(tables, source, ctx).await?;
+        let mode = p
+            .mode
+            .map_or(pbi_session::RefreshMode::SchemaAndData, Into::into);
+        let report = entry.refresh_with_mode(tables, source, mode, ctx).await?;
         Ok(RefreshOut::of(
             &report,
             source_name(source),

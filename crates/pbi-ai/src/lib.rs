@@ -49,6 +49,7 @@
 //! # Ok(()) }
 //! ```
 
+pub mod assist;
 pub mod capability;
 pub mod commands;
 mod context;
@@ -92,7 +93,8 @@ pub fn register(registry: &mut Registry) {
         .register::<commands::AiConsentRevoke>()
         .register::<commands::AiSettingsSet>()
         .register::<commands::AiApiKeySet>()
-        .register::<commands::AiApiKeyClear>();
+        .register::<commands::AiApiKeyClear>()
+        .register::<assist::AiAssist>();
 }
 
 /// `Registry::default_catalog()` plus the `ai.*` commands.

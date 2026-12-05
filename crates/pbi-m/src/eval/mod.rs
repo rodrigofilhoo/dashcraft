@@ -53,7 +53,7 @@ use chrono::{DateTime, FixedOffset, Offset, Utc};
 use indexmap::IndexMap;
 
 use crate::ast::Document;
-use crate::connectors::{BlobResolver, NoBlobResolver};
+use crate::connectors::{BlobResolver, LocalFileResolver, NoBlobResolver};
 use crate::eval::interp::Interp;
 use crate::eval::ir::{Compiler, SourceText};
 use crate::merror::MError;
@@ -148,6 +148,8 @@ impl Default for Limits {
 pub struct EvalOptions {
     /// Resolves `AzureStorage.Blobs` containers (offline: [`crate::MapBlobResolver`]).
     pub resolver: Arc<dyn BlobResolver>,
+    /// Resolves local files for `File.Contents` / `Folder.Files` when explicitly authorized.
+    pub local_files: Option<Arc<dyn LocalFileResolver>>,
     pub clock: Arc<dyn Clock>,
     pub limits: Limits,
     /// Set to `true` to stop a running evaluation with [`MError::Cancelled`].
@@ -158,6 +160,7 @@ impl Default for EvalOptions {
     fn default() -> Self {
         Self {
             resolver: Arc::new(NoBlobResolver),
+            local_files: None,
             clock: Arc::new(SystemClock),
             limits: Limits::default(),
             cancel: Arc::new(AtomicBool::new(false)),

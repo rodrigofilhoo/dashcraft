@@ -9,12 +9,16 @@
 //! re-queries because its cached results are keyed by the engine snapshot,
 //! which the view replaces.
 
-use pbi_model::{PropValue, Role};
+use pbi_model::names::names_eq;
+use pbi_model::{
+    CreateRole, DeleteRole, PropValue, PropertyBag, Role, TablePermission, UpdateRole,
+};
 use pbi_session::{Session, ViewAs};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::edit::DocumentEditOut;
 use super::{BASE, DocParams, doc};
 use crate::command::{Category, Command, CommandMeta};
 use crate::ctx::Ctx;
@@ -350,6 +354,235 @@ impl Command for SecurityViewAs {
             tables,
             generation: entry.generation(),
         })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// security.role.create / security.role.update / security.role.delete
+// ---------------------------------------------------------------------------
+
+/// Table-level RLS/OLS permission for a role.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoleTablePermissionIn {
+    pub table: String,
+    #[serde(default)]
+    pub filter_expression: Option<String>,
+    /// OLS metadata permission on the table (`none` or `read`).
+    #[serde(default)]
+    pub metadata_permission: Option<String>,
+    /// OLS column permissions (`columnName` -> `none` | `read`).
+    #[serde(default)]
+    pub column_permissions: std::collections::BTreeMap<String, String>,
+}
+
+fn build_table_permissions(perms: Vec<RoleTablePermissionIn>) -> Vec<TablePermission> {
+    perms
+        .into_iter()
+        .map(|p| {
+            let mut extra = PropertyBag::new();
+            if let Some(mp) = p.metadata_permission.filter(|s| !s.trim().is_empty()) {
+                extra.insert("metadataPermission".to_owned(), PropValue::Text(mp));
+            }
+            if !p.column_permissions.is_empty() {
+                let cols_json = serde_json::Value::Object(
+                    p.column_permissions
+                        .into_iter()
+                        .map(|(k, v)| (k, json!({ "metadataPermission": v })))
+                        .collect(),
+                );
+                extra.insert("columnPermissions".to_owned(), PropValue::Json(cols_json));
+            }
+            TablePermission {
+                table: p.table,
+                filter_expression: p.filter_expression.filter(|s| !s.trim().is_empty()),
+                extra,
+                ..TablePermission::default()
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecurityRoleCreateParams {
+    pub doc_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub model_permission: Option<String>,
+    #[serde(default)]
+    pub table_permissions: Vec<RoleTablePermissionIn>,
+}
+
+/// `security.role.create`.
+#[derive(Debug)]
+pub struct SecurityRoleCreate;
+
+impl Command for SecurityRoleCreate {
+    type Params = SecurityRoleCreateParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "security.role.create",
+            title: "Create security role",
+            summary: "Creates a row-level / object-level security role in the model.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Create a role filtering Stores",
+                r#"{"docId": "d1", "name": "West", "modelPermission": "read", "tablePermissions": [{"table": "Stores", "filterExpression": "[Region] = \"West\""}]}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, params: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &params.doc_id)?;
+        resolve::require_model(&entry)?;
+        let role = Role {
+            name: params.name.trim().to_owned(),
+            description: params.description.filter(|s| !s.trim().is_empty()),
+            model_permission: Some(
+                params
+                    .model_permission
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "read".to_owned()),
+            ),
+            table_permissions: build_table_permissions(params.table_permissions),
+            ..Role::default()
+        };
+        let result = entry
+            .session()
+            .execute_document_command(CreateRole { role, index: None })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecurityRoleUpdateParams {
+    pub doc_id: String,
+    /// Current role name.
+    pub role: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub model_permission: Option<String>,
+    #[serde(default)]
+    pub table_permissions: Option<Vec<RoleTablePermissionIn>>,
+}
+
+/// `security.role.update`.
+#[derive(Debug)]
+pub struct SecurityRoleUpdate;
+
+impl Command for SecurityRoleUpdate {
+    type Params = SecurityRoleUpdateParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "security.role.update",
+            title: "Update security role",
+            summary: "Updates a security role's name, permissions, and RLS/OLS filters.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Update role filter",
+                r#"{"docId": "d1", "role": "West", "tablePermissions": [{"table": "Stores", "filterExpression": "[Region] = \"East\""}]}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, params: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &params.doc_id)?;
+        resolve::require_model(&entry)?;
+        let session = entry.session();
+        let document = session.document();
+        let model = document
+            .model
+            .as_ref()
+            .ok_or_else(|| OpError::no_document("the document has no semantic model"))?;
+        let existing = model
+            .roles
+            .iter()
+            .find(|r| names_eq(&r.name, &params.role))
+            .ok_or_else(|| OpError::not_found(format!("role '{}' not found", params.role)))?;
+
+        let cmd = UpdateRole {
+            id: existing.id,
+            name: params
+                .name
+                .map(|n| n.trim().to_owned())
+                .unwrap_or_else(|| existing.name.clone()),
+            description: params.description.or_else(|| existing.description.clone()),
+            model_permission: params
+                .model_permission
+                .or_else(|| existing.model_permission.clone()),
+            table_permissions: params
+                .table_permissions
+                .map(build_table_permissions)
+                .unwrap_or_else(|| existing.table_permissions.clone()),
+            extra: existing.extra.clone(),
+        };
+        let result = entry.session().execute_document_command(cmd).await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecurityRoleDeleteParams {
+    pub doc_id: String,
+    pub role: String,
+}
+
+/// `security.role.delete`.
+#[derive(Debug)]
+pub struct SecurityRoleDelete;
+
+impl Command for SecurityRoleDelete {
+    type Params = SecurityRoleDeleteParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "security.role.delete",
+            title: "Delete security role",
+            summary: "Removes a security role from the model.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[("Delete a role", r#"{"docId": "d1", "role": "West"}"#)],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, params: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &params.doc_id)?;
+        resolve::require_model(&entry)?;
+        let session = entry.session();
+        let document = session.document();
+        let model = document
+            .model
+            .as_ref()
+            .ok_or_else(|| OpError::no_document("the document has no semantic model"))?;
+        let existing = model
+            .roles
+            .iter()
+            .find(|r| names_eq(&r.name, &params.role))
+            .ok_or_else(|| OpError::not_found(format!("role '{}' not found", params.role)))?;
+        let result = entry
+            .session()
+            .execute_document_command(DeleteRole { id: existing.id })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
     }
 }
 

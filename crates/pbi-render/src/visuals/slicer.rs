@@ -650,7 +650,9 @@ impl Slicer {
             select_all: o
                 .bool("selection", "selectAllCheckboxEnabled")
                 .unwrap_or(false),
-            search_enabled: o.bool("general", "selfFilterEnabled").unwrap_or(false),
+            search_enabled: o
+                .bool("general", "selfFilterEnabled")
+                .unwrap_or(ctx.visual.visual_type == "textSlicer"),
             item_padding: o
                 .number("items", "padding")
                 .filter(|p| *p >= 0.0)

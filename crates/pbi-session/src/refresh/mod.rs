@@ -27,7 +27,7 @@ use self::plan::{Node, Plan, Source, node_label};
 use crate::cache::CacheData;
 use crate::derived::{Applied, reapply};
 use crate::error::SessionError;
-use crate::options::{ProgressFn, RefreshOptions, RefreshSource};
+use crate::options::{ProgressFn, RefreshMode, RefreshOptions, RefreshSource};
 use crate::report::{
     ColumnRefresh, DAX_UNSUPPORTED_HINT, LOAD_MANUALLY_HINT, OFFLINE_HINT, RefreshEvent,
     RefreshKind, RefreshReport, TableRefresh, TableStatus,
@@ -170,6 +170,7 @@ pub(crate) struct Run {
     cancel: CancellationToken,
     _cancel_on_drop: DropGuard,
     progress: Option<ProgressFn>,
+    mode: RefreshMode,
     start: Instant,
 }
 
@@ -222,6 +223,7 @@ impl Run {
             _cancel_on_drop: cancel.clone().drop_guard(),
             cancel,
             progress,
+            mode: RefreshMode::SchemaAndData,
             start: Instant::now(),
         })
     }
@@ -296,6 +298,11 @@ impl Run {
     /// Stores a loaded batch, turning a storage error into a step error.
     fn store(&mut self, i: usize, batch: RecordBatch) -> TableStatus {
         let name = self.table_name(i);
+        let batch = if self.mode == RefreshMode::SchemaOnly {
+            batch.slice(0, 0)
+        } else {
+            batch
+        };
         match self.engine.load_table(&name, batch) {
             Ok(()) => TableStatus::Ok,
             Err(e) => plain_error(format!("cannot store the table: {e}"), true),
@@ -461,6 +468,7 @@ impl Run {
         let _bridge = CancelBridge::new(&self.handle, &self.cancel, &flag);
         let engine = pbi_m::Engine::new(EvalOptions {
             resolver: session.resolver(),
+            local_files: session.local_files(),
             clock: session.clock(),
             limits: session.limits().m,
             cancel: Arc::clone(&flag),
@@ -955,6 +963,7 @@ impl Session {
             opts.progress.clone(),
         )?;
         run.start = start;
+        run.mode = opts.mode;
         if let Some(cache) = cache {
             run.set_cache(cache);
         }

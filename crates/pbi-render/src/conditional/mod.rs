@@ -503,5 +503,157 @@ pub fn evaluate_cells(
     out
 }
 
+/// Extended conditional-formatting targets beyond cell/bar values:
+/// container chrome (titles, subtitles, background, border), headers, totals,
+/// cards, gauges, KPIs, and chart legend series overrides.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ExtendedCfTarget {
+    Container {
+        object: String,
+        property: String,
+    },
+    Visual {
+        object: String,
+        property: String,
+        selector_metadata: Option<String>,
+    },
+}
+
+/// One extended conditional-formatting rule.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtendedCfRule {
+    pub target: ExtendedCfTarget,
+    pub inputs: Vec<Input>,
+    pub color: ColorRule,
+}
+
+/// Extended conditional formats parsed from `containerObjects` and `objects`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExtendedCfSpec {
+    pub rules: Vec<ExtendedCfRule>,
+}
+
+impl ExtendedCfSpec {
+    /// Parses extended conditional formats (titles, headers, totals, cards,
+    /// gauges, KPIs, and legend-series fills) from `visual`.
+    pub fn parse(visual: &Visual) -> Self {
+        parse::parse_extended(visual)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
+
+    /// The distinct model fields referenced by extended rules.
+    pub fn field_inputs(&self) -> Vec<&FieldExpr> {
+        let mut out: Vec<&FieldExpr> = Vec::new();
+        for rule in &self.rules {
+            for input in &rule.inputs {
+                if let Input::Field(f) = input
+                    && !out.iter().any(|o| same_input(o, f))
+                {
+                    out.push(f);
+                }
+            }
+        }
+        out
+    }
+
+    /// Extended field inputs that should be planned as hidden query fields
+    /// (container chrome, cards, gauges, KPIs; excludes grid header/total
+    /// overrides until grid header/total renderers consume them).
+    pub fn query_field_inputs(&self) -> Vec<&FieldExpr> {
+        let mut out: Vec<&FieldExpr> = Vec::new();
+        for rule in &self.rules {
+            let include = match &rule.target {
+                ExtendedCfTarget::Container { .. } => true,
+                ExtendedCfTarget::Visual { object, .. } => !matches!(
+                    object.as_str(),
+                    "columnHeaders" | "rowHeaders" | "total" | "subTotals" | "dataPoint"
+                ),
+            };
+            if !include {
+                continue;
+            }
+            for input in &rule.inputs {
+                if let Input::Field(f) = input
+                    && !out.iter().any(|o| same_input(o, f))
+                {
+                    out.push(f);
+                }
+            }
+        }
+        out
+    }
+
+    /// Finds a container rule for `(object, property)`.
+    pub fn container_rule(&self, object: &str, property: &str) -> Option<&ExtendedCfRule> {
+        self.rules.iter().find(|r| match &r.target {
+            ExtendedCfTarget::Container {
+                object: o,
+                property: p,
+            } => o == object && p == property,
+            _ => false,
+        })
+    }
+
+    /// Finds a visual rule for `(object, property)` with optional `metadata`.
+    pub fn visual_rule(
+        &self,
+        object: &str,
+        property: &str,
+        metadata: Option<&str>,
+    ) -> Option<&ExtendedCfRule> {
+        self.rules.iter().find(|r| match &r.target {
+            ExtendedCfTarget::Visual {
+                object: o,
+                property: p,
+                selector_metadata,
+            } => {
+                o == object
+                    && p == property
+                    && match (metadata, selector_metadata.as_deref()) {
+                        (Some(m), Some(sm)) => m == sm,
+                        (None, None) => true,
+                        (Some(_), None) => true,
+                        (None, Some(_)) => false,
+                    }
+            }
+            _ => false,
+        })
+    }
+}
+
+/// Evaluates a scalar [`ExtendedCfRule`] over `source` (using row 0 by default)
+/// and returns the resolved [`Paint`].
+pub fn evaluate_scalar_paint(
+    rule: &ExtendedCfRule,
+    source: &dyn CellSource,
+    theme: &ThemeResolver,
+) -> Option<Paint> {
+    let n = source.cell_count();
+    if n == 0 {
+        return None;
+    }
+    let cols: Vec<usize> = rule
+        .inputs
+        .iter()
+        .filter_map(|inp| source.bind(inp))
+        .collect();
+    if cols.len() != rule.inputs.len() {
+        return None;
+    }
+    let temp_rule = CfRule {
+        target: None,
+        apply: ApplyTo::Values,
+        inputs: rule.inputs.clone(),
+        action: Action::Fill(rule.color.clone()),
+        origin: String::new(),
+    };
+    let stats = Stats::collect(&cols, source, &temp_rule);
+    let values: Vec<Value> = cols.iter().map(|&c| source.value(c, 0)).collect();
+    rule.color.paint(&values, &stats, theme)
+}
+
 #[cfg(test)]
 mod tests;

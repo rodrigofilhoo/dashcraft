@@ -88,6 +88,12 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`commands.list`](#commandslist) | Lists every command with its metadata (and JSON Schemas with `schemas`). | A |
 | [`commands.describe`](#commandsdescribe) | One command's metadata, examples and parameter/result JSON Schemas. | A |
 | [`commands.batch`](#commandsbatch) | Runs ordered steps on the shared workspace; strings like "${d.docId}" reference earlier results named with "as". | A |
+| [`help.samples`](#helpsamples) | Discovers the synthetic Acme Outfitters example and MIT Microsoft sample reports available locally. | A |
+| [`ai.prep.get`](#aiprepget) | Reads AI preparation instructions and table scope from the model. | A |
+| [`ai.prep.set`](#aiprepset) | Saves AI instructions and table allow/exclude filters to the model as a reversible edit. | M A |
+| [`ai.verifiedAnswers.list`](#aiverifiedanswerslist) | Lists verified Q&A/AI answers stored on the model. | A |
+| [`ai.verifiedAnswers.upsert`](#aiverifiedanswersupsert) | Creates or updates a verified answer on the model as a reversible edit. | M A |
+| [`ai.verifiedAnswers.remove`](#aiverifiedanswersremove) | Removes a verified answer from the model as a reversible edit. | M A |
 | [`doc.detect`](#docdetect) | Content-based format detection of a file or folder (signals, models, reports) without reading it fully. | A |
 | [`doc.open`](#docopen) | Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. | A |
 | [`doc.close`](#docclose) | Closes an open document and frees its data; unsaved edits require explicit discardChanges. | M A |
@@ -127,6 +133,36 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`model.hierarchy.create`](#modelhierarchycreate) | Adds a user hierarchy over columns of a table as one undoable edit; levels are listed top first and named after their columns unless named. | M A |
 | [`model.hierarchy.delete`](#modelhierarchydelete) | Deletes a user hierarchy with its levels as one undoable edit and lists the report fields that used it; dryRun only lists them. | M A |
 | [`model.dependencies`](#modeldependencies) | Lists what refers to a table, column, measure or relationship: DAX, relationships, hierarchies, sort-by columns, roles and report fields. | A |
+| [`model.measure.move`](#modelmeasuremove) | Moves a measure to a different home table while preserving its ObjectId and lineageTag. | M A |
+| [`model.column.setDataType`](#modelcolumnsetdatatype) | Changes a column's data type. | M A |
+| [`model.column.setSortByColumn`](#modelcolumnsetsortbycolumn) | Sets or clears a column's sort-by column, validating against cycles. | M A |
+| [`model.object.setFormat`](#modelobjectsetformat) | Applies a structured format (currency, percentage, comma, decimal digits, or custom) to a column or measure. | M A |
+| [`model.object.setDataCategory`](#modelobjectsetdatacategory) | Sets or clears the data category of a column, measure, or table. | M A |
+| [`model.column.setSummarizeBy`](#modelcolumnsetsummarizeby) | Sets or clears a column's default summarization. | M A |
+| [`model.table.markAsDateTable`](#modeltablemarkasdatetable) | Marks or unmarks a table as a date table with an optional date key column and calendar options. | M A |
+| [`model.table.createDateTable`](#modeltablecreatedatetable) | Creates a calculated date table marked with dataCategory = Time. | M A |
+| [`model.table.updateDateTable`](#modeltableupdatedatetable) | Updates a date table's date key column and calendar options. | M A |
+| [`model.dataGroup.create`](#modeldatagroupcreate) | Creates a new grouped or binned calculated column from a source column. | M A |
+| [`model.dataGroup.update`](#modeldatagroupupdate) | Updates an existing data-group calculated column's bins or list buckets. | M A |
+| [`model.relationship.autodetect`](#modelrelationshipautodetect) | Scans model tables for matching key columns and optionally creates non-conflicting relationships. | M A |
+| [`model.parameter.createNumericRange`](#modelparametercreatenumericrange) | Creates a What-if numeric range parameter table (GENERATESERIES), SELECTEDVALUE measure, and optional slicer. | M A |
+| [`model.parameter.createFields`](#modelparametercreatefields) | Creates a Field Parameter calculated table using NAMEOF and ParameterMetadata. | M A |
+| [`model.calcGroup.create`](#modelcalcgroupcreate) | Creates a calculation group table with calculation items. | M A |
+| [`model.calcGroup.update`](#modelcalcgroupupdate) | Updates calculation items, precedence, and selection expressions of a calculation group. | M A |
+| [`model.measure.quickTemplates`](#modelmeasurequicktemplates) | Returns the catalog of 30 standardized DAX quick-measure templates. | A |
+| [`model.measure.createQuick`](#modelmeasurecreatequick) | Generates a standardized DAX quick measure from a template and adds it to the model. | M A |
+| [`qna.schema.get`](#qnaschemaget) | Reads Q&A synonyms and reviewed terms from the model's culture linguistic metadata. | A |
+| [`qna.schema.update`](#qnaschemaupdate) | Updates Q&A synonyms and reviewed terms in the model's culture linguistic metadata. | M A |
+| [`qna.schema.importYaml`](#qnaschemaimportyaml) | Parses a YAML linguistic schema (Entities & Words) and saves it to the model. | M A |
+| [`qna.schema.exportYaml`](#qnaschemaexportyaml) | Exports the model's Q&A synonyms as a YAML linguistic schema. | A |
+| [`security.role.create`](#securityrolecreate) | Creates a row-level / object-level security role in the model. | M A |
+| [`security.role.update`](#securityroleupdate) | Updates a security role's name, permissions, and RLS/OLS filters. | M A |
+| [`security.role.delete`](#securityroledelete) | Removes a security role from the model. | M A |
+| [`model.sensitivity.get`](#modelsensitivityget) | Reads the Microsoft Purview sensitivity label metadata from the model. | A |
+| [`model.sensitivity.set`](#modelsensitivityset) | Assigns or clears the sensitivity label on the model as a reversible edit. | M A |
+| [`model.changeDetection.get`](#modelchangedetectionget) | Reads automatic page refresh change-detection settings from the model. | A |
+| [`model.changeDetection.set`](#modelchangedetectionset) | Configures automatic change detection (DirectQuery/composite) as a reversible edit. | M A |
+| [`model.enableLocalModeling`](#modelenablelocalmodeling) | Converts a live-connected (byConnection) report into a local editable composite model. | M A |
 | [`report.visual.move`](#reportvisualmove) | Moves a visual or a visual group (with the visuals in it) on its page as one undoable edit. | M A |
 | [`report.visual.resize`](#reportvisualresize) | Resizes a visual or a visual group (top-left corner fixed; the visuals in a group scale with it unless it scrolls) as one undoable edit. | M A |
 | [`report.visual.delete`](#reportvisualdelete) | Deletes one or more visuals or visual groups (and their internal interactions) as one undoable edit. | M A |
@@ -134,6 +170,51 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`report.clipboard.cut`](#reportclipboardcut) | Copies one or more visuals or visual groups to the clipboard and deletes them as one undoable edit. | M A |
 | [`report.clipboard.paste`](#reportclipboardpaste) | Pastes visuals from the workspace clipboard or a payload onto a report page as one undoable edit. | M A |
 | [`report.formatPainter.apply`](#reportformatpainterapply) | Copies formatting from a source visual onto a target visual or visual group (cascading to group members) in one undoable edit. | M A |
+| [`report.page.create`](#reportpagecreate) | Adds a new blank page to a report as an undoable edit. | M A |
+| [`report.page.duplicate`](#reportpageduplicate) | Duplicates an existing report page and all its visuals. | M A |
+| [`report.page.rename`](#reportpagerename) | Renames a report page's display name. | M A |
+| [`report.page.delete`](#reportpagedelete) | Deletes a report page (refuses to delete the last remaining page). | M A |
+| [`report.page.reorder`](#reportpagereorder) | Reorders pages in a report using a full permutation of page IDs. | M A |
+| [`report.page.setVisibility`](#reportpagesetvisibility) | Shows or hides a report page in reading view. | M A |
+| [`report.visual.capabilities`](#reportvisualcapabilities) | Returns typed dataRoles, conditions, mappings, and flags for built-in visuals. | A |
+| [`report.visual.create`](#reportvisualcreate) | Adds a visual, button, navigator, shape, textbox, image, or custom visual metadata container to a page. | M A |
+| [`report.resource.addImage`](#reportresourceaddimage) | Adds an image asset to the report's RegisteredResources package. | M A |
+| [`report.visual.setType`](#reportvisualsettype) | Changes a visual's type and migrates compatible field projections. | M A |
+| [`report.visual.projection.add`](#reportvisualprojectionadd) | Validates dataRole constraints and adds a column or measure projection to a visual. | M A |
+| [`report.visual.projection.remove`](#reportvisualprojectionremove) | Removes a projection from a visual's data role. | M A |
+| [`report.visual.projection.move`](#reportvisualprojectionmove) | Moves a field projection within a role or to another compatible role. | M A |
+| [`report.visual.projection.setAggregation`](#reportvisualprojectionsetaggregation) | Changes or clears the implicit aggregation of a column projection. | M A |
+| [`report.visual.projection.rename`](#reportvisualprojectionrename) | Sets or clears the display name of a field projection on a visual. | M A |
+| [`report.theme.listBuiltIn`](#reportthemelistbuiltin) | Returns the CY26SU08 base theme and all 23 built-in Power BI report themes. | A |
+| [`report.theme.setBuiltIn`](#reportthemesetbuiltin) | Applies one of the 23 built-in report themes over the CY26SU08 base theme. | M A |
+| [`report.theme.import`](#reportthemeimport) | Imports a Power BI theme JSON file or object into the report. | M A |
+| [`report.theme.export`](#reportthemeexport) | Returns the report's active merged theme JSON and optionally writes it to disk. | A W |
+| [`report.theme.customize`](#reportthemecustomize) | Applies a JSON patch (colors, textClasses, visualStyles) to the active report theme. | M A |
+| [`report.theme.exportSchema`](#reportthemeexportschema) | Returns the Power BI report theme JSON Schema and optionally writes it to disk. | A W |
+| [`report.settings.setOptimizationPreset`](#reportsettingssetoptimizationpreset) | Applies an Optimize tab preset (Interactivity, Query reduction, or Customize) to the report's slowDataSourceSettings. | M A |
+| [`report.visual.calc.set`](#reportvisualcalcset) | Sets the ordered list of visual calculations on a visual (newVisualCalc). | M A |
+| [`report.visual.sparkline.set`](#reportvisualsparklineset) | Configures sparkline columns on a table or matrix visual (insertSparklines). | M A |
+| [`report.visual.format.catalog`](#reportvisualformatcatalog) | Returns the typed formatting cards and properties (Visual, General, and Page) for a visual type. | A |
+| [`report.visual.format.set`](#reportvisualformatset) | Sets or resets a formatting property on a visual's objects or containerObjects. | M A |
+| [`report.visual.format.reset`](#reportvisualformatreset) | Resets a formatting property on a visual back to its theme default. | M A |
+| [`report.visual.format.setConditional`](#reportvisualformatsetconditional) | Applies Gradient, Rules, Field Value, or Data Bars conditional formatting (`fx`) to a visual property. | M A |
+| [`report.visual.format.clearConditional`](#reportvisualformatclearconditional) | Removes conditional formatting (`fx`) from a visual property. | M A |
+| [`report.page.format.set`](#reportpageformatset) | Sets or resets a page formatting property (canvas size, background, wallpaper). | M A |
+| [`report.interactions.set`](#reportinteractionsset) | Sets or clears the cross-filter interaction mode (filter, highlight, none, default) between two visuals. | M A |
+| [`report.visual.setDrillFilterOtherVisuals`](#reportvisualsetdrillfilterothervisuals) | Toggles whether drilling in a visual filters other visuals on the page. | M A |
+| [`report.visual.reorderZ`](#reportvisualreorderz) | Brings forward, brings to front, sends backward, or sends to back selected visuals. | M A |
+| [`report.visual.align`](#reportvisualalign) | Aligns selected visuals to the page (when 1 visual) or selection bounds (when 2+ visuals). | M A |
+| [`report.visual.distribute`](#reportvisualdistribute) | Evenly distributes 3 or more selected visuals horizontally or vertically. | M A |
+| [`report.visual.group`](#reportvisualgroup) | Groups 2 or more visuals into a visual group. | M A |
+| [`report.visual.ungroup`](#reportvisualungroup) | Dissolves a visual group, returning its direct children to the page. | M A |
+| [`report.visual.mergeGroups`](#reportvisualmergegroups) | Merges 2 or more visual groups into the first group. | M A |
+| [`report.page.setMobileLayout`](#reportpagesetmobilelayout) | Saves or clears the 9:16 mobile layout configuration for a report page. | M A |
+| [`report.bookmark.create`](#reportbookmarkcreate) | Adds a new bookmark to the report. | M A |
+| [`report.bookmark.update`](#reportbookmarkupdate) | Updates an existing bookmark's options or captured exploration state. | M A |
+| [`report.bookmark.rename`](#reportbookmarkrename) | Renames a bookmark or bookmark group. | M A |
+| [`report.bookmark.delete`](#reportbookmarkdelete) | Deletes a bookmark or bookmark group from the report. | M A |
+| [`report.bookmark.group`](#reportbookmarkgroup) | Groups one or more bookmarks into a bookmark group. | M A |
+| [`report.slicer.setSyncGroup`](#reportslicersetsyncgroup) | Assigns or clears a slicer's sync group across pages. | M A |
 | [`report.state.persist`](#reportstatepersist) | Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. | M A |
 | [`doc.applyEdits`](#docapplyedits) | Applies a group of document edits atomically as one undoable history step. | M A |
 | [`doc.undo`](#docundo) | Undoes the latest document edit. | M A |
@@ -165,10 +246,24 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`m.signatureHelp`](#msignaturehelp) | The M function call around a cursor: library function, #date-style constructor, function step or function query, its parameters and the one the cursor is in; works on unparsed text. | A |
 | [`m.complete`](#mcomplete) | The M names that fit at a cursor, best match first, with the text to insert: steps and parameters in scope, the model's queries, keywords, library names, or types after as. | A |
 | [`m.format`](#mformat) | Lays out an M query or section within a line width, one let step per line, keeping comments and meaning (only whitespace changes); idempotent, nothing is evaluated. | A |
+| [`query.list`](#querylist) | Lists all M-partitioned tables and named M expressions/parameters with their parsed let-steps. | A |
+| [`query.create`](#querycreate) | Creates a new named M query or Power Query parameter as an undoable edit. | M A |
+| [`query.update`](#queryupdate) | Updates a table's M partition or a named M expression/parameter as an undoable edit. | M A |
+| [`query.delete`](#querydelete) | Deletes a named M expression/parameter or M-partitioned table as an undoable edit. | M A |
+| [`query.steps`](#querysteps) | Parses an M expression into its top-level let-steps. | A |
+| [`query.preview`](#querypreview) | Evaluates an M query (or an intermediate let-step) and returns preview rows, schema, and optional column quality/distribution profiles. | A |
+| [`query.applyTransform`](#queryapplytransform) | Applies a structured Power Query transformation (promote headers, filter, sort, group, rename, replace, etc.) to an M expression. | A |
+| [`query.enterData`](#queryenterdata) | Creates a new model table from inline grid data using Power BI Desktop's compressed Table.FromRows M pattern and loads it into the engine. | M A |
+| [`data.previewLocalSource`](#datapreviewlocalsource) | Inspects a local CSV, Excel, JSON, XML, Parquet, or Folder source through PathPolicy and returns Navigator items with preview rows and M queries. | A |
+| [`data.importLocalSource`](#dataimportlocalsource) | Imports a local CSV, Excel, JSON, XML, Parquet, or Folder source into a new model table and loads its data. | M A |
+| [`data.recentSources.list`](#datarecentsourceslist) | Lists up to 15 recently used data sources with UTF-16 truncated titles (100) and tooltips (512). | A |
+| [`data.recentSources.remove`](#datarecentsourcesremove) | Removes an entry from the recent data sources list. | A |
+| [`data.recentSources.clear`](#datarecentsourcesclear) | Clears all entries from the recent data sources list. | A |
 | [`tmdl.diagnostics`](#tmdldiagnostics) | What Microsoft's TMDL reader rejects in TMDL files: unknown keywords, wrong forms and values, levels, duplicates and unresolved references, with the closest name. | A |
 | [`tmdl.complete`](#tmdlcomplete) | The TMDL keywords, values and object names that fit at a cursor, as Microsoft's TMDL reader accepts them there, best match first, with the text to insert. | A |
 | [`tmdl.hover`](#tmdlhover) | Describes the TMDL word at a cursor: a keyword's forms, value and level, an enumeration value, or the object a reference names and where it is declared. | A |
 | [`tmdl.format`](#tmdlformat) | Lays out a TMDL file as Power BI Desktop writes it: indentation, spacing, blank lines, expression blocks; only white space changes, checked by reading the result back. | A |
+| [`tmdl.apply`](#tmdlapply) | Parses edited TMDL scripts and atomically replaces the semantic model as a single undoable transaction. | M A |
 | [`render.page`](#renderpage) | Renders a report page to SVG or PNG (inline, base64 for PNG, or to outputPath) with per-visual status; loads the data on first use. | L A W |
 | [`render.visual`](#rendervisual) | Renders one visual of a page, cropped to its container, to SVG or PNG (with the page's filters, slicers and interactions). | L A W |
 | [`canvas.render`](#canvasrender) | Renders a page with its current interaction state: SVG, hit regions, visuals, slicer/cross-filter selections and effective filters. | M L A |
@@ -195,6 +290,8 @@ Flags: **M** mutates an open document (ordered per document) · **L** long-runni
 | [`canvas.drillthroughTargets`](#canvasdrillthroughtargets) | The drillthrough pages a data point hit can drill through to (the "Drill through" menu). | A |
 | [`canvas.drillthrough`](#canvasdrillthrough) | Drills through from a data point (or the page's selection) to a drillthrough page (also of another report): filters it on the point's values, keeps the source's filters if set and renders it. | M L A |
 | [`canvas.state`](#canvasstate) | The page's current interaction state (slicer selections, cross-filter) and view state, as JSON. | A |
+| [`canvas.setPaused`](#canvassetpaused) | Pauses or resumes visual query execution on the report canvas (Optimize → Pause visuals). | A |
+| [`canvas.refreshVisuals`](#canvasrefreshvisuals) | Forces a fresh query and render of every visible visual on the page, even when visuals are paused. | L A |
 | [`export.table`](#exporttable) | Writes one table's data as CSV or Parquet (with model metadata); loads the data on first use. | L A W |
 | [`export.visualData`](#exportvisualdata) | Exports a visual's summarized data or its underlying rows as CSV, with the page's filters, slicers and selections applied. | L A W |
 | [`export.model`](#exportmodel) | The model documentation as JSON (model doc) or a Markdown data dictionary, inline or to a file; no data needed. | A W |
@@ -216,7 +313,7 @@ Parameters:
 | Field | Type | Description |
 |---|---|---|
 | `schemas` (optional) | boolean | Include each command's parameter and result JSON Schemas. |
-| `category` (optional) | `"meta"` \| `"workspace"` \| `"inspect"` \| `"lint"` \| `"data"` \| `"dax"` \| `"m"` \| `"tmdl"` \| `"render"` \| `"canvas"` \| `"export"` \| `"convert"` \| `"transform"` \| `"edit"` \| `"ai"` \| null | Only this category. |
+| `category` (optional) | `"meta"` \| `"workspace"` \| `"inspect"` \| `"lint"` \| `"data"` \| `"dax"` \| `"m"` \| `"tmdl"` \| `"render"` \| `"canvas"` \| `"export"` \| `"convert"` \| `"transform"` \| `"edit"` \| `"ai"` \| `"net"` \| null | Only this category. |
 | `agentSafe` (optional) | boolean | Only the commands offered to agents. |
 
 Result:
@@ -250,7 +347,7 @@ Result:
 | `id` | string | Stable dotted id (`doc.open`); the JSON-RPC method name. |
 | `title` | string |  |
 | `summary` | string | One line: what it does and returns. |
-| `category` | `"meta"` \| `"workspace"` \| `"inspect"` \| `"lint"` \| `"data"` \| `"dax"` \| `"m"` \| `"tmdl"` \| `"render"` \| `"canvas"` \| `"export"` \| `"convert"` \| `"transform"` \| `"edit"` \| `"ai"` | What a command is about; groups the catalog. |
+| `category` | `"meta"` \| `"workspace"` \| `"inspect"` \| `"lint"` \| `"data"` \| `"dax"` \| `"m"` \| `"tmdl"` \| `"render"` \| `"canvas"` \| `"export"` \| `"convert"` \| `"transform"` \| `"edit"` \| `"ai"` \| `"net"` | What a command is about; groups the catalog. |
 | `mutatesDocument` | boolean | Changes the in-memory state of an open document (ordered per document). |
 | `longRunning` | boolean | Reports progress and can take a while. |
 | `agentSafe` | boolean | Offered to AI agents (MCP) by default. |
@@ -287,6 +384,27 @@ Result:
 Examples:
 
 - Open, then list pages: `{"steps":[{"id":"doc.open","params":{"path":"examples/acme-outfitters/AcmeOutfitters.pbip"},"as":"d"},{"id":"report.pages","params":{"docId":"${d.docId}"}}]}`
+
+### `help.samples`
+
+**List local sample reports.** Discovers the synthetic Acme Outfitters example and MIT Microsoft sample reports available locally.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+object
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `referenceRoot` | string \| null |  |
+| `samples` | SampleReportItem[] |  |
+
+Examples:
+
+- List samples: `{}`
 
 ## Workspace
 
@@ -602,6 +720,57 @@ Examples:
 
 ## Inspect
 
+### `ai.prep.get`
+
+**Get AI preparation settings.** Reads AI preparation instructions and table scope from the model.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `instructions` | string |  |
+| `allowedTables` | string[] |  |
+| `excludedTables` | string[] |  |
+| `availableTables` | string[] |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- Get AI prep: `{"docId":"d1"}`
+
+### `ai.verifiedAnswers.list`
+
+**List verified answers.** Lists verified Q&A/AI answers stored on the model.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `answers` | VerifiedAnswer[] |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- List verified answers: `{"docId":"d1"}`
+
 ### `doc.inspect`
 
 **Inspect a document.** The full model, reports and reader diagnostics: the `dashcraft inspect --json` schema (schemaVersion 1).
@@ -889,6 +1058,174 @@ Examples:
 - What uses a measure: `{"docId":"d1","table":"Orders","measure":"Total Sales"}`
 - What uses a column: `{"docId":"d1","table":"Orders","column":"Line Amount"}`
 
+### `model.measure.quickTemplates`
+
+**List quick measure templates.** Returns the catalog of 30 standardized DAX quick-measure templates.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `templates` | QuickTemplateOut[] |  |
+
+Examples:
+
+- List templates: `{}`
+
+### `qna.schema.get`
+
+**Get Q&A linguistic schema.** Reads Q&A synonyms and reviewed terms from the model's culture linguistic metadata.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `culture` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `culture` | string |  |
+| `synonyms` | QnaSynonymEntry[] |  |
+| `reviewedTerms` | QnaReviewedTerm[] |  |
+| `rawMetadata`? | string \| null |  |
+
+Examples:
+
+- Get Q&A schema: `{"docId":"d1"}`
+
+### `model.sensitivity.get`
+
+**Get sensitivity label.** Reads the Microsoft Purview sensitivity label metadata from the model.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `labelId`? | string \| null |  |
+| `labelName`? | string \| null |  |
+| `description`? | string \| null |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- Read sensitivity label: `{"docId":"d1"}`
+
+### `model.changeDetection.get`
+
+**Get change detection.** Reads automatic page refresh change-detection settings from the model.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `enabled` | boolean |  |
+| `measure`? | string \| null |  |
+| `refreshIntervalSeconds`? | integer \| null |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- Read change detection: `{"docId":"d1"}`
+
+### `report.visual.capabilities`
+
+**List visual capabilities.** Returns typed dataRoles, conditions, mappings, and flags for built-in visuals.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `visualType` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `visuals` | any |  |
+
+Examples:
+
+- Inspect clusteredBarChart capabilities: `{"visualType":"clusteredBarChart"}`
+
+### `report.theme.listBuiltIn`
+
+**List built-in report themes.** Returns the CY26SU08 base theme and all 23 built-in Power BI report themes.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+object
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `baseTheme` | any |  |
+| `builtIn` | any |  |
+
+Examples:
+
+- List built-in themes: `{}`
+
+### `report.visual.format.catalog`
+
+**Visual Format Catalog.** Returns the typed formatting cards and properties (Visual, General, and Page) for a visual type.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `visualType` | string | Visual type id (e.g. `"clusteredBarChart"`, `"tableEx"`). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `visualType` | string |  |
+| `visual` | FormatCardCatalogOut[] |  |
+| `general` | FormatCardCatalogOut[] |  |
+| `page` | FormatCardCatalogOut[] |  |
+
+Examples:
+
+- Get format catalog for clusteredBarChart: `{"visualType":"clusteredBarChart"}`
+
 ## Lint
 
 ### `doc.lint`
@@ -938,6 +1275,7 @@ Parameters:
 | `docId` | string | The document id from `doc.open` (`d1`, …). |
 | `tables` (optional) | string[] \| null | Tables to refresh (what depends on them is recomputed too). Default: every table. |
 | `source` (optional) | `"auto"` \| `"query"` \| `"cache"` \| null | Data source (default: the one given to `doc.open`). |
+| `mode` (optional) | `"schemaAndData"` \| `"schemaOnly"` \| `"dataOnly"` \| null | Triple refresh mode: `schemaAndData`, `schemaOnly`, or `dataOnly`. |
 
 Result:
 
@@ -1174,6 +1512,126 @@ Examples:
 - One role: `{"docId":"d1","roles":["East"]}`
 - A dynamic role as a user: `{"docId":"d1","roles":["Managers"],"userName":"ann@contoso.com"}`
 - Stop viewing as: `{"docId":"d1","roles":[]}`
+
+### `data.previewLocalSource`
+
+**Preview local data source (Navigator).** Inspects a local CSV, Excel, JSON, XML, Parquet, or Folder source through PathPolicy and returns Navigator items with preview rows and M queries.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `kind` | string | `csv`, `excel`, `json`, `xml`, `parquet`, `folder`. |
+| `path` | string |  |
+| `maxRows` (optional) | integer \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `kind` | string |  |
+| `path` | string |  |
+| `items` | NavigatorItemOut[] |  |
+
+Examples:
+
+- Preview CSV: `{"docId":"d1","kind":"csv","path":"data/sales.csv"}`
+
+### `data.importLocalSource`
+
+**Import local data source.** Imports a local CSV, Excel, JSON, XML, Parquet, or Folder source into a new model table and loads its data.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `kind` | string |  |
+| `path` | string |  |
+| `tableName` | string |  |
+| `item` (optional) | string \| null |  |
+| `mExpression` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `table` | string |  |
+| `rows` | integer |  |
+| `mExpression` | string |  |
+| `revision` | integer |  |
+
+Examples:
+
+- Import CSV: `{"docId":"d1","kind":"csv","path":"data/sales.csv","tableName":"Sales"}`
+
+### `data.recentSources.list`
+
+**List recent data sources.** Lists up to 15 recently used data sources with UTF-16 truncated titles (100) and tooltips (512).
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+object
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `sources` | RecentSourceEntry[] |  |
+
+Examples:
+
+- List recent sources: `{}`
+
+### `data.recentSources.remove`
+
+**Remove a recent data source.** Removes an entry from the recent data sources list.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `removed` | boolean |  |
+| `sources` | RecentSourceEntry[] |  |
+
+Examples:
+
+- Remove source: `{"id":"csv::data/sales.csv"}`
+
+### `data.recentSources.clear`
+
+**Clear recent data sources.** Clears all entries from the recent data sources list.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+object
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `sources` | RecentSourceEntry[] |  |
+
+Examples:
+
+- Clear recent sources: `{}`
 
 ## Dax
 
@@ -1602,6 +2060,217 @@ Examples:
 - A query: `{"text":"let Source = Csv.Document(File.Contents(\"orders.csv\"),[Delimiter=\",\"]), Rows = Table.RowCount(Source) in Rows"}`
 - Narrow, two-space indentation: `{"text":"Table.SelectRows(Orders, each [Quantity] > 1 and [Channel] = \"Online\")","maxWidth":40,"indentWidth":2}`
 
+### `query.list`
+
+**List Power Query queries.** Lists all M-partitioned tables and named M expressions/parameters with their parsed let-steps.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `queries` | QueryEntryOut[] |  |
+
+Examples:
+
+- List queries: `{"docId":"d1"}`
+
+### `query.create`
+
+**Create Power Query expression.** Creates a new named M query or Power Query parameter as an undoable edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `name` | string |  |
+| `mExpression` (optional) | string \| null |  |
+| `isParameter` (optional) | boolean |  |
+| `parameterType` (optional) | string \| null |  |
+| `description` (optional) | string \| null |  |
+| `queryGroup` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | integer |  |
+| `name` | string |  |
+| `revision` | integer |  |
+
+Examples:
+
+- Create blank query: `{"docId":"d1","name":"Query1"}`
+
+### `query.update`
+
+**Update Power Query M expression.** Updates a table's M partition or a named M expression/parameter as an undoable edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `name` | string |  |
+| `mExpression` | string |  |
+| `meta` (optional) | string \| null |  |
+| `description` (optional) | string \| null |  |
+| `queryGroup` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string |  |
+| `revision` | integer |  |
+
+Examples:
+
+- Update query: `{"docId":"d1","name":"Query1","mExpression":"42"}`
+
+### `query.delete`
+
+**Delete Power Query query.** Deletes a named M expression/parameter or M-partitioned table as an undoable edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `name` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string |  |
+| `revision` | integer |  |
+
+Examples:
+
+- Delete query: `{"docId":"d1","name":"Query1"}`
+
+### `query.steps`
+
+**Parse M query steps.** Parses an M expression into its top-level let-steps.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `mExpression` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `steps` | QueryStepOut[] |  |
+
+Examples:
+
+- Parse steps: `{"mExpression":"let Source = 1 in Source"}`
+
+### `query.preview`
+
+**Preview M query or step.** Evaluates an M query (or an intermediate let-step) and returns preview rows, schema, and optional column quality/distribution profiles.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `mExpression` | string |  |
+| `stepName` (optional) | string \| null |  |
+| `maxRows` (optional) | integer \| null |  |
+| `includeProfiles` (optional) | boolean |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `valueKind` | string |  |
+| `columns` | QueryColumnOut[] |  |
+| `rows` | any[][] |  |
+| `totalRowsSeen` | integer |  |
+| `truncated` | boolean |  |
+| `profiles` | QueryColumnProfileOut[] |  |
+| `scalarText`? | string \| null |  |
+| `evaluatedM` | string |  |
+
+Examples:
+
+- Preview query: `{"docId":"d1","mExpression":"let Source = #table({\"a\"}, {{1}}) in Source"}`
+
+### `query.applyTransform`
+
+**Apply Power Query transform step.** Applies a structured Power Query transformation (promote headers, filter, sort, group, rename, replace, etc.) to an M expression.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `mExpression` | string |  |
+| `transform` | any |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `mExpression` | string |  |
+| `steps` | QueryStepOut[] |  |
+
+Examples:
+
+- Promote headers: `{"mExpression":"let Source = #table({\"a\"}, {{1}}) in Source","transform":{"kind":"promoteHeaders"}}`
+
+### `query.enterData`
+
+**Enter data into a new table.** Creates a new model table from inline grid data using Power BI Desktop's compressed Table.FromRows M pattern and loads it into the engine.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `tableName` | string |  |
+| `columns` | EnterDataColumnParam[] |  |
+| `rows` | any[][] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `table` | string |  |
+| `rows` | integer |  |
+| `mExpression` | string |  |
+| `revision` | integer |  |
+
+Examples:
+
+- Create inline table: `{"docId":"d1","tableName":"Regions","columns":[{"name":"Region","dataType":"text"}],"rows":[["North"]]}`
+
 ## TMDL
 
 ### `tmdl.diagnostics`
@@ -1712,6 +2381,35 @@ Examples:
 
 - A table file: `{"text":"table Stores\n  lineageTag:s1\n  column  Region\n    dataType :string\n  measure Count=COUNTROWS(Stores)\n"}`
 - Two-space indentation, CRLF: `{"text":"table Stores\n\tcolumn Region\n\t\tdataType: string\n","indentWidth":2,"lineEnding":"crlf"}`
+
+### `tmdl.apply`
+
+**Apply TMDL scripts.** Parses edited TMDL scripts and atomically replaces the semantic model as a single undoable transaction.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `files` | TmdlFileIn[] | Modified TMDL files (relative paths like `tables/Orders.tmdl` or `model.tmdl`). Files not listed here are preserved from the current model. |
+| `label` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Apply an edited table script: `{"docId":"d1","files":[{"path":"tables/Stores.tmdl","text":"table Stores\n\tcolumn Region\n\t\tdataType: string\n"}]}`
 
 ## Render
 
@@ -1848,6 +2546,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -1958,6 +2658,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2007,6 +2709,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2058,6 +2762,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2105,6 +2811,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2151,6 +2859,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2196,6 +2906,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2244,6 +2956,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2290,6 +3004,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2336,6 +3052,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2383,6 +3101,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2428,6 +3148,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2499,6 +3221,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2654,6 +3378,8 @@ Result:
 | `durationMs` | integer | Query + render wall time. |
 | `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
 | `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
 
 Examples:
 
@@ -2744,7 +3470,152 @@ Examples:
 
 - State of the active page: `{"docId":"d1"}`
 
+### `canvas.setPaused`
+
+**Pause or resume visuals.** Pauses or resumes visual query execution on the report canvas (Optimize → Pause visuals).
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `paused` | boolean |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `paused` | boolean |  |
+
+Examples:
+
+- Pause visuals: `{"docId":"d1","paused":true}`
+
+### `canvas.refreshVisuals`
+
+**Refresh visuals.** Forces a fresh query and render of every visible visual on the page, even when visuals are paused.
+
+_long-running, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string | The document id from `doc.open` (`d1`, …). |
+| `report` (optional) | string \| null | Report (default: the first). |
+| `page` (optional) | string \| null | Page (default: the active page). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` | string | Report name. |
+| `page` | string | Page internal name. |
+| `pageDisplayName` | string |  |
+| `generation` | integer | Render number of this page (increasing): drop older responses. |
+| `documentRevision` | integer | The semantic document revision the report, the page and its data were read at (one revision, even while edits commit). |
+| `svg` | string | The page as a standalone SVG document (deterministic; `data-hit` attributes on interactive groups). |
+| `overlaySvg` | string \| null | Open slicer dropdown popups, drawn above the page; `null` when none is open. |
+| `width` | number |  |
+| `height` | number |  |
+| `hitRegions` | HitRegionOut[] | Hit regions in paint order (hit-test from the end). |
+| `overlayHitRegions` | HitRegionOut[] | Hit regions of the overlay (above every page region). |
+| `visuals` | CanvasVisualOut[] | Every visual of the page (hidden ones included), in page order. |
+| `interactions` | CanvasInteractionOut[] |  |
+| `selections` | SelectionOut[] | Slicer selections and the cross-filter. |
+| `effectiveFilters` | FilterSpecOut | Report + page filters + selections as a filter spec (what cards are evaluated in, ignoring per-visual interactions). |
+| `isDefault` | boolean | The state equals the report's saved state. |
+| `warnings` | string[] | Unreadable saved slicer selections. |
+| `durationMs` | integer | Query + render wall time. |
+| `focus`? | FocusOut \| null | The visual in focus mode (`canvas.focus`). |
+| `spotlight`? | string \| null | The spotlighted visual (`canvas.setSpotlight`, bookmarks). |
+| `paused` | boolean | Whether visual queries are paused on this report (`Optimize → Pause visuals`). |
+| `optimizationPreset` | string | Active optimization preset (`interactivity`, `queryReduction`, `customize`). |
+
+Examples:
+
+- Refresh active page: `{"docId":"d1"}`
+
 ## Export
+
+### `qna.schema.exportYaml`
+
+**Export Q&A linguistic schema (YAML).** Exports the model's Q&A synonyms as a YAML linguistic schema.
+
+_agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `culture` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `culture` | string |  |
+| `yaml` | string |  |
+
+Examples:
+
+- Export YAML: `{"docId":"d1"}`
+
+### `report.theme.export`
+
+**Export current report theme.** Returns the report's active merged theme JSON and optionally writes it to disk.
+
+_agent-safe, writes files; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `outputPath` (optional) | string \| null |  |
+| `overwrite` (optional) | boolean |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `themeName` | string |  |
+| `themeJson` | any |  |
+| `writtenPath`? | string \| null |  |
+
+Examples:
+
+- Export current theme: `{"docId":"d1"}`
+
+### `report.theme.exportSchema`
+
+**Export report theme JSON Schema.** Returns the Power BI report theme JSON Schema and optionally writes it to disk.
+
+_agent-safe, writes files; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `outputPath` (optional) | string \| null |  |
+| `overwrite` (optional) | boolean |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `schema` | any |  |
+| `writtenPath`? | string \| null |  |
+
+Examples:
+
+- Get theme JSON Schema: `{}`
 
 ### `export.table`
 
@@ -2968,6 +3839,86 @@ Examples:
 - Account managers: `{"docId":"d1","table":"Customers","column":"Account Managers","limit":20}`
 
 ## Edit
+
+### `ai.prep.set`
+
+**Update AI preparation settings.** Saves AI instructions and table allow/exclude filters to the model as a reversible edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `instructions` (optional) | string |  |
+| `allowedTables` (optional) | string[] |  |
+| `excludedTables` (optional) | string[] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `instructions` | string |  |
+| `allowedTables` | string[] |  |
+| `excludedTables` | string[] |  |
+| `availableTables` | string[] |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- Set AI instructions: `{"docId":"d1","instructions":"Focus on net revenue and store margin.","allowedTables":["Sales","Stores"]}`
+
+### `ai.verifiedAnswers.upsert`
+
+**Save verified answer.** Creates or updates a verified answer on the model as a reversible edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `answer` | VerifiedAnswer |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `answers` | VerifiedAnswer[] |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- Add a verified answer: `{"docId":"d1","answer":{"id":"va-1","phrases":["total sales","revenue"],"table":"Sales","measure":"Total Sales"}}`
+
+### `ai.verifiedAnswers.remove`
+
+**Remove verified answer.** Removes a verified answer from the model as a reversible edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `id` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `answers` | VerifiedAnswer[] |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- Remove a verified answer: `{"docId":"d1","id":"va-1"}`
 
 ### `model.setMeasureExpression`
 
@@ -3627,6 +4578,778 @@ Examples:
 - What uses a hierarchy: `{"docId":"d1","table":"Stores","hierarchy":"Geography","dryRun":true}`
 - Delete by id: `{"docId":"d1","hierarchyId":57}`
 
+### `model.measure.move`
+
+**Move measure.** Moves a measure to a different home table while preserving its ObjectId and lineageTag.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `measureId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `measure` (optional) | string \| null |  |
+| `toTable` (optional) | string \| null | Destination home table name or `toTableId`. |
+| `toTableId` (optional) | integer \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Move a measure to another table: `{"docId":"d1","table":"Orders","measure":"Total Sales","toTable":"Stores"}`
+
+### `model.column.setDataType`
+
+**Set column data type.** Changes a column's data type.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `columnId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `column` (optional) | string \| null |  |
+| `dataType` | `"string"` \| `"int64"` \| `"double"` \| `"decimal"` \| `"dateTime"` \| `"boolean"` | A column data type. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Change a column data type to decimal: `{"docId":"d1","table":"Orders","column":"Amount","dataType":"decimal"}`
+
+### `model.column.setSortByColumn`
+
+**Set sort-by column.** Sets or clears a column's sort-by column, validating against cycles.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `columnId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `column` (optional) | string \| null |  |
+| `sortByColumn` (optional) | string \| null | Target column name in the same table, or `null` to clear. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Sort Region by Region Rank: `{"docId":"d1","table":"Stores","column":"Region","sortByColumn":"Region Rank"}`
+
+### `model.object.setFormat`
+
+**Set object format.** Applies a structured format (currency, percentage, comma, decimal digits, or custom) to a column or measure.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `objectId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `column` (optional) | string \| null |  |
+| `measure` (optional) | string \| null |  |
+| `format` | StructuredFormatParam | Structured format specification (`model.object.setFormat`). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Format a measure as percentage with 1 decimal: `{"docId":"d1","table":"Orders","measure":"Margin %","format":{"kind":"percentage","decimals":1}}`
+
+### `model.object.setDataCategory`
+
+**Set data category.** Sets or clears the data category of a column, measure, or table.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `objectId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `column` (optional) | string \| null |  |
+| `measure` (optional) | string \| null |  |
+| `dataCategory` (optional) | string \| null | Data category (e.g. `WebUrl`, `City`, `Country`, `Time`) or `null` to clear. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Set a column's data category to Country: `{"docId":"d1","table":"Stores","column":"Country","dataCategory":"Country"}`
+
+### `model.column.setSummarizeBy`
+
+**Set column summarization.** Sets or clears a column's default summarization.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `columnId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `column` (optional) | string \| null |  |
+| `summarizeBy` (optional) | `"default"` \| `"none"` \| `"sum"` \| `"min"` \| `"max"` \| `"count"` \| `"average"` \| `"distinctCount"` \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Set default summarization to None: `{"docId":"d1","table":"Orders","column":"Order ID","summarizeBy":"none"}`
+
+### `model.table.markAsDateTable`
+
+**Mark as date table.** Marks or unmarks a table as a date table with an optional date key column and calendar options.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `tableId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `dateColumn` (optional) | string \| null | DateTime column name to mark as the date key, or `null` to unmark. |
+| `calendarOptions` (optional) | CalendarOptionsParam \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Mark Calendar as a date table on Date: `{"docId":"d1","table":"Calendar","dateColumn":"Date"}`
+
+### `model.table.createDateTable`
+
+**Create date table.** Creates a calculated date table marked with dataCategory = Time.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `name` (optional) | string \| null | Table name (default `Date`). |
+| `startYear` (optional) | integer \| null | Inclusive start year (when omitted, uses `CALENDARAUTO`). |
+| `endYear` (optional) | integer \| null | Inclusive end year (used with `startYear`). |
+| `calendarOptions` (optional) | CalendarOptionsParam \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Create a Date table from 2020 to 2026: `{"docId":"d1","name":"Date","startYear":2020,"endYear":2026}`
+
+### `model.table.updateDateTable`
+
+**Update date table.** Updates a date table's date key column and calendar options.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `tableId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `dateColumn` (optional) | string \| null |  |
+| `calendarOptions` (optional) | CalendarOptionsParam \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Update calendar options on Date: `{"docId":"d1","table":"Date","calendarOptions":{"calendarType":"Gregorian","startMonth":7}}`
+
+### `model.dataGroup.create`
+
+**Create data group.** Creates a new grouped or binned calculated column from a source column.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `columnId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `column` (optional) | string \| null |  |
+| `name` (optional) | string \| null |  |
+| `spec` | DataGroupSpecParam | Data group specification (`model.dataGroup.create`, `model.dataGroup.update`). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Create numeric bins of size 50 on Amount: `{"docId":"d1","table":"Orders","column":"Amount","spec":{"kind":"bins","binSize":50.0}}`
+
+### `model.dataGroup.update`
+
+**Update data group.** Updates an existing data-group calculated column's bins or list buckets.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `columnId` (optional) | integer \| null |  |
+| `table` (optional) | string \| null |  |
+| `column` (optional) | string \| null |  |
+| `name` (optional) | string \| null |  |
+| `spec` | DataGroupSpecParam | Data group specification (`model.dataGroup.create`, `model.dataGroup.update`). |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Update bin size to 100: `{"docId":"d1","table":"Orders","column":"Amount (bins)","spec":{"kind":"bins","binSize":100.0}}`
+
+### `model.relationship.autodetect`
+
+**Autodetect relationships.** Scans model tables for matching key columns and optionally creates non-conflicting relationships.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `apply` (optional) | boolean | When `true` (default), creates the detected non-conflicting relationships. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `candidates` | DetectedRelationshipOut[] |  |
+| `createdCount` | integer |  |
+| `edit`? | DocumentEditOut \| null |  |
+
+Examples:
+
+- Detect and create relationships: `{"docId":"d1","apply":true}`
+
+### `model.parameter.createNumericRange`
+
+**Create numeric range parameter.** Creates a What-if numeric range parameter table (GENERATESERIES), SELECTEDVALUE measure, and optional slicer.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `name` | string |  |
+| `dataType` (optional) | `"int64"` \| `"double"` \| `"decimal"` \| null |  |
+| `min` | number |  |
+| `max` | number |  |
+| `increment` | number |  |
+| `defaultValue` (optional) | number \| null |  |
+| `addSlicer` (optional) | boolean |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Create a discount parameter 0..50 by 5: `{"docId":"d1","name":"Discount Pct","min":0,"max":50,"increment":5,"defaultValue":10}`
+
+### `model.parameter.createFields`
+
+**Create fields parameter.** Creates a Field Parameter calculated table using NAMEOF and ParameterMetadata.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `name` | string |  |
+| `fields` | FieldParamItemIn[] |  |
+| `addSlicer` (optional) | boolean |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Create a field parameter over Region and Category: `{"docId":"d1","name":"Dimension Choice","fields":[{"table":"Stores","field":"Region"}]}`
+
+### `model.calcGroup.create`
+
+**Create calculation group.** Creates a calculation group table with calculation items.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `name` | string |  |
+| `columnName` (optional) | string \| null |  |
+| `precedence` (optional) | integer \| null |  |
+| `items` (optional) | CalcItemIn[] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Create a Time Intelligence calculation group: `{"docId":"d1","name":"Time Intelligence","items":[{"name":"Current","expression":"SELECTEDMEASURE()"}]}`
+
+### `model.calcGroup.update`
+
+**Update calculation group.** Updates calculation items, precedence, and selection expressions of a calculation group.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `table` | string |  |
+| `precedence` (optional) | integer \| null |  |
+| `noSelectionExpression` (optional) | string \| null |  |
+| `multipleOrEmptySelectionExpression` (optional) | string \| null |  |
+| `items` | CalcItemIn[] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Update items: `{"docId":"d1","table":"Time Intelligence","items":[{"name":"Current","expression":"SELECTEDMEASURE()"}]}`
+
+### `model.measure.createQuick`
+
+**Create quick measure.** Generates a standardized DAX quick measure from a template and adds it to the model.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `templateId` | string |  |
+| `table` | string |  |
+| `name` | string |  |
+| `base` | FieldRefIn |  |
+| `category` (optional) | FieldRefIn \| null |  |
+| `date` (optional) | FieldRefIn \| null |  |
+| `second` (optional) | FieldRefIn \| null |  |
+| `filterValue` (optional) | string \| null |  |
+| `periods` (optional) | integer \| null |  |
+| `displayFolder` (optional) | string \| null |  |
+| `previewOnly` (optional) | boolean | When `true`, returns the generated DAX without creating the measure. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `expression` | string |  |
+| `formatString`? | string \| null |  |
+| `edit`? | DocumentEditOut \| null |  |
+
+Examples:
+
+- Create YoY % change: `{"docId":"d1","templateId":"yoyPct","table":"Orders","name":"Sales YoY %","base":{"table":"Orders","field":"Total Sales"},"date":{"table":"Date","field":"Date"}}`
+
+### `qna.schema.update`
+
+**Update Q&A linguistic schema.** Updates Q&A synonyms and reviewed terms in the model's culture linguistic metadata.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `culture` (optional) | string \| null |  |
+| `synonyms` (optional) | QnaSynonymEntry[] |  |
+| `reviewedTerms` (optional) | QnaReviewedTerm[] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Add synonyms: `{"docId":"d1","culture":"en-US","synonyms":[{"table":"Stores","terms":["Shop","Branch"]}]}`
+
+### `qna.schema.importYaml`
+
+**Import Q&A linguistic schema (YAML).** Parses a YAML linguistic schema (Entities & Words) and saves it to the model.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `culture` (optional) | string \| null |  |
+| `yaml` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Import YAML schema: `{"docId":"d1","yaml":"version: 2.0.0\nentities:\n  Stores:\n    words:\n      - Shop\n"}`
+
+### `security.role.create`
+
+**Create security role.** Creates a row-level / object-level security role in the model.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `name` | string |  |
+| `description` (optional) | string \| null |  |
+| `modelPermission` (optional) | string \| null |  |
+| `tablePermissions` (optional) | RoleTablePermissionIn[] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Create a role filtering Stores: `{"docId":"d1","name":"West","modelPermission":"read","tablePermissions":[{"table":"Stores","filterExpression":"[Region] = \"West\""}]}`
+
+### `security.role.update`
+
+**Update security role.** Updates a security role's name, permissions, and RLS/OLS filters.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `role` | string | Current role name. |
+| `name` (optional) | string \| null |  |
+| `description` (optional) | string \| null |  |
+| `modelPermission` (optional) | string \| null |  |
+| `tablePermissions` (optional) | RoleTablePermissionIn[] \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Update role filter: `{"docId":"d1","role":"West","tablePermissions":[{"table":"Stores","filterExpression":"[Region] = \"East\""}]}`
+
+### `security.role.delete`
+
+**Delete security role.** Removes a security role from the model.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `role` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Delete a role: `{"docId":"d1","role":"West"}`
+
+### `model.sensitivity.set`
+
+**Set sensitivity label.** Assigns or clears the sensitivity label on the model as a reversible edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `labelId` (optional) | string \| null |  |
+| `labelName` (optional) | string \| null |  |
+| `description` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `labelId`? | string \| null |  |
+| `labelName`? | string \| null |  |
+| `description`? | string \| null |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- Set Confidential label: `{"docId":"d1","labelId":"confidential","labelName":"Confidential"}`
+
+### `model.changeDetection.set`
+
+**Set change detection.** Configures automatic change detection (DirectQuery/composite) as a reversible edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `enabled` | boolean |  |
+| `measure` (optional) | string \| null |  |
+| `refreshIntervalSeconds` (optional) | integer \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `enabled` | boolean |  |
+| `measure`? | string \| null |  |
+| `refreshIntervalSeconds`? | integer \| null |  |
+| `revision`? | integer \| null |  |
+
+Examples:
+
+- Enable change detection: `{"docId":"d1","enabled":true,"refreshIntervalSeconds":60}`
+
+### `model.enableLocalModeling`
+
+**Make changes to this model.** Converts a live-connected (byConnection) report into a local editable composite model.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `modelName` (optional) | string \| null |  |
+| `datasetPath` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `hasLocalModel` | boolean |  |
+| `convertedReports` | integer |  |
+| `revision` | integer |  |
+
+Examples:
+
+- Enable local modeling: `{"docId":"d1"}`
+
 ### `report.visual.move`
 
 **Move a visual.** Moves a visual or a visual group (with the visuals in it) on its page as one undoable edit.
@@ -3841,6 +5564,1373 @@ Result:
 Examples:
 
 - Copy formatting between visuals: `{"docId":"d1","sourcePage":"1","sourceVisual":"f7a9c9413fef68532313","targetPage":"1","targetVisual":"569b9ae1b4cfad5aa48d"}`
+
+### `report.page.create`
+
+**Create report page.** Adds a new blank page to a report as an undoable edit.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `displayName` (optional) | string \| null |  |
+| `width` (optional) | number \| null |  |
+| `height` (optional) | number \| null |  |
+| `index` (optional) | integer \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `pageId` | integer |  |
+| `pageName` | string |  |
+| `displayName` | string |  |
+
+Examples:
+
+- Create a blank page: `{"docId":"d1","displayName":"Summary"}`
+
+### `report.page.duplicate`
+
+**Duplicate report page.** Duplicates an existing report page and all its visuals.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `displayName` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `pageId` | integer |  |
+| `pageName` | string |  |
+| `displayName` | string |  |
+
+Examples:
+
+- Duplicate the first page: `{"docId":"d1","page":"1"}`
+
+### `report.page.rename`
+
+**Rename report page.** Renames a report page's display name.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `displayName` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `pageId` | integer |  |
+| `pageName` | string |  |
+| `displayName` | string |  |
+
+Examples:
+
+- Rename page 1: `{"docId":"d1","page":"1","displayName":"Overview"}`
+
+### `report.page.delete`
+
+**Delete report page.** Deletes a report page (refuses to delete the last remaining page).
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Delete page 2: `{"docId":"d1","page":"2"}`
+
+### `report.page.reorder`
+
+**Reorder report pages.** Reorders pages in a report using a full permutation of page IDs.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `pageOrder` | integer[] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Reorder pages: `{"docId":"d1","pageOrder":[2,1]}`
+
+### `report.page.setVisibility`
+
+**Set page visibility.** Shows or hides a report page in reading view.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `hidden` | boolean |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `pageId` | integer |  |
+| `pageName` | string |  |
+| `displayName` | string |  |
+
+Examples:
+
+- Hide page 2: `{"docId":"d1","page":"2","hidden":true}`
+
+### `report.visual.create`
+
+**Create visual on page.** Adds a visual, button, navigator, shape, textbox, image, or custom visual metadata container to a page.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visualType` | string |  |
+| `x` (optional) | number \| null |  |
+| `y` (optional) | number \| null |  |
+| `width` (optional) | number \| null |  |
+| `height` (optional) | number \| null |  |
+| `displayName` (optional) | string \| null |  |
+| `buttonType` (optional) | string \| null |  |
+| `shapeType` (optional) | string \| null |  |
+| `text` (optional) | string \| null |  |
+| `resourceName` (optional) | string \| null |  |
+| `pbivizPath` (optional) | string \| null |  |
+| `objects` (optional) | any |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `visualId` | integer |  |
+| `visualName` | string |  |
+| `visualType` | string |  |
+
+Examples:
+
+- Add a clustered bar chart: `{"docId":"d1","page":"1","visualType":"clusteredBarChart"}`
+
+### `report.resource.addImage`
+
+**Add image resource.** Adds an image asset to the report's RegisteredResources package.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `path` (optional) | string \| null |  |
+| `dataBase64` (optional) | string \| null |  |
+| `name` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `resourceName` | string |  |
+| `resourcePath` | string |  |
+
+Examples:
+
+- Add an image from disk: `{"docId":"d1","path":"logo.png"}`
+
+### `report.visual.setType`
+
+**Switch visual type.** Changes a visual's type and migrates compatible field projections.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `visualType` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `visualId` | integer |  |
+| `visualType` | string |  |
+| `projectionCount` | integer |  |
+| `activeMapping`? | string \| null |  |
+
+Examples:
+
+- Switch visual to lineChart: `{"docId":"d1","visualId":10,"visualType":"lineChart"}`
+
+### `report.visual.projection.add`
+
+**Add field to visual bucket.** Validates dataRole constraints and adds a column or measure projection to a visual.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `role` | string |  |
+| `table` | string |  |
+| `field` | string |  |
+| `isMeasure` (optional) | boolean \| null |  |
+| `aggregation` (optional) | `"sum"` \| `"avg"` \| `"distinctCount"` \| `"min"` \| `"max"` \| `"countNonNull"` \| `"median"` \| `"stdDev"` \| `"var"` \| null |  |
+| `displayName` (optional) | string \| null |  |
+| `index` (optional) | integer \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `visualId` | integer |  |
+| `visualType` | string |  |
+| `projectionCount` | integer |  |
+| `activeMapping`? | string \| null |  |
+
+Examples:
+
+- Add Sales[Amount] to Y: `{"docId":"d1","visualId":10,"role":"Y","table":"Sales","field":"Amount"}`
+
+### `report.visual.projection.remove`
+
+**Remove field from visual bucket.** Removes a projection from a visual's data role.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `role` | string |  |
+| `index` (optional) | integer \| null |  |
+| `queryRef` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `visualId` | integer |  |
+| `visualType` | string |  |
+| `projectionCount` | integer |  |
+| `activeMapping`? | string \| null |  |
+
+Examples:
+
+- Remove first field from Y: `{"docId":"d1","visualId":10,"role":"Y","index":0}`
+
+### `report.visual.projection.move`
+
+**Move projection between or within buckets.** Moves a field projection within a role or to another compatible role.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `fromRole` | string |  |
+| `fromIndex` | integer |  |
+| `toRole` | string |  |
+| `toIndex` (optional) | integer \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `visualId` | integer |  |
+| `visualType` | string |  |
+| `projectionCount` | integer |  |
+| `activeMapping`? | string \| null |  |
+
+Examples:
+
+- Move projection from Y to Tooltips: `{"docId":"d1","visualId":10,"fromRole":"Y","fromIndex":0,"toRole":"Tooltips"}`
+
+### `report.visual.projection.setAggregation`
+
+**Set projection aggregation.** Changes or clears the implicit aggregation of a column projection.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `role` | string |  |
+| `index` | integer |  |
+| `aggregation` (optional) | `"sum"` \| `"avg"` \| `"distinctCount"` \| `"min"` \| `"max"` \| `"countNonNull"` \| `"median"` \| `"stdDev"` \| `"var"` \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `visualId` | integer |  |
+| `visualType` | string |  |
+| `projectionCount` | integer |  |
+| `activeMapping`? | string \| null |  |
+
+Examples:
+
+- Set aggregation to avg: `{"docId":"d1","visualId":10,"role":"Y","index":0,"aggregation":"avg"}`
+
+### `report.visual.projection.rename`
+
+**Rename visual projection.** Sets or clears the display name of a field projection on a visual.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `role` | string |  |
+| `index` | integer |  |
+| `displayName` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `visualId` | integer |  |
+| `visualType` | string |  |
+| `projectionCount` | integer |  |
+| `activeMapping`? | string \| null |  |
+
+Examples:
+
+- Rename projection: `{"docId":"d1","visualId":10,"role":"Y","index":0,"displayName":"Total Revenue"}`
+
+### `report.theme.setBuiltIn`
+
+**Apply built-in report theme.** Applies one of the 23 built-in report themes over the CY26SU08 base theme.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `themeId` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `themeName` | string |  |
+| `themeJson` | any |  |
+
+Examples:
+
+- Apply Bloom theme: `{"docId":"d1","themeId":"Bloom"}`
+
+### `report.theme.import`
+
+**Import custom report theme.** Imports a Power BI theme JSON file or object into the report.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `path` (optional) | string \| null |  |
+| `themeJson` (optional) | any |  |
+| `name` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `themeName` | string |  |
+| `themeJson` | any |  |
+
+Examples:
+
+- Import theme from JSON: `{"docId":"d1","themeJson":{"name":"Brand","dataColors":["#118DFF"]}}`
+
+### `report.theme.customize`
+
+**Customize current report theme.** Applies a JSON patch (colors, textClasses, visualStyles) to the active report theme.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `name` (optional) | string \| null |  |
+| `patch` | any |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+| `themeName` | string |  |
+| `themeJson` | any |  |
+
+Examples:
+
+- Update dataColors: `{"docId":"d1","patch":{"dataColors":["#118DFF","#12239E"]}}`
+
+### `report.settings.setOptimizationPreset`
+
+**Set optimization preset.** Applies an Optimize tab preset (Interactivity, Query reduction, or Customize) to the report's slowDataSourceSettings.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `preset` | `"interactivity"` \| `"queryReduction"` \| `"customize"` | Optimization preset mode (`Optimize → Optimization presets`). |
+| `crossHighlightingDisabled` (optional) | boolean \| null |  |
+| `slicerApplyButton` (optional) | boolean \| null |  |
+| `filterApplyButton` (optional) | boolean \| null |  |
+| `filterPaneApplyAll` (optional) | boolean \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `edit` | DocumentEditOut | Result of a document edit or history operation. |
+| `preset` | `"interactivity"` \| `"queryReduction"` \| `"customize"` | Optimization preset mode (`Optimize → Optimization presets`). |
+| `crossHighlightingDisabled` | boolean |  |
+| `slicerApplyButton` | boolean |  |
+| `filterApplyButton` | boolean |  |
+| `filterPaneApplyAll` | boolean |  |
+
+Examples:
+
+- Enable Query reduction preset: `{"docId":"d1","preset":"queryReduction"}`
+
+### `report.visual.calc.set`
+
+**Set visual calculations.** Sets the ordered list of visual calculations on a visual (newVisualCalc).
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` | string |  |
+| `calculations` | VisualCalcItemParam[] | Full ordered list of visual calculations for this visual. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `edit` | DocumentEditOut | Result of a document edit or history operation. |
+| `visual` | string |  |
+| `calculations` | VisualCalcItemOut[] |  |
+
+Examples:
+
+- Add a running sum visual calculation: `{"docId":"d1","visual":"v1","calculations":[{"name":"Running Sales","expression":"RUNNINGSUM([Sales])"}]}`
+
+### `report.visual.sparkline.set`
+
+**Set visual sparklines.** Configures sparkline columns on a table or matrix visual (insertSparklines).
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `visual` | string |  |
+| `sparklines` | SparklineParam[] | Full ordered list of sparklines on this table or matrix visual. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `edit` | DocumentEditOut | Result of a document edit or history operation. |
+| `visual` | string |  |
+| `sparklines` | SparklineOut[] |  |
+
+Examples:
+
+- Add a line sparkline to a table: `{"docId":"d1","visual":"v1","sparklines":[{"name":"Sales Trend","yField":"Sales.Total","xField":"Date.Month","chartType":"line"}]}`
+
+### `report.visual.format.set`
+
+**Set Visual Format Property.** Sets or resets a formatting property on a visual's objects or containerObjects.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `container` (optional) | boolean | True for `containerObjects` (General tab), false for `objects` (Visual tab). |
+| `card` | string |  |
+| `property` | string |  |
+| `selectorMetadata` (optional) | string \| null |  |
+| `value` (optional) | any | New property value (scalar, PBIR expr, or null to reset). |
+| `isColor` (optional) | boolean | Hint that string values should be wrapped as PBIR solid colors. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Set title color: `{"docId":"d1","visual":"v1","container":true,"card":"title","property":"fontColor","value":"#112233","isColor":true}`
+
+### `report.visual.format.reset`
+
+**Reset Visual Format Property.** Resets a formatting property on a visual back to its theme default.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `container` (optional) | boolean |  |
+| `card` | string |  |
+| `property` | string |  |
+| `selectorMetadata` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Reset title fontColor: `{"docId":"d1","visual":"v1","container":true,"card":"title","property":"fontColor"}`
+
+### `report.visual.format.setConditional`
+
+**Set Conditional Formatting.** Applies Gradient, Rules, Field Value, or Data Bars conditional formatting (`fx`) to a visual property.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `container` (optional) | boolean |  |
+| `card` | string |  |
+| `property` | string |  |
+| `selectorMetadata` (optional) | string \| null |  |
+| `mode` | `"gradient"` \| `"rules"` \| `"fieldValue"` \| `"dataBars"` |  |
+| `table` (optional) | string \| null | Table name for field/measure reference. |
+| `field` (optional) | string \| null | Field or measure name. |
+| `isMeasure` (optional) | boolean |  |
+| `min` (optional) | GradientStopParam \| null |  |
+| `mid` (optional) | GradientStopParam \| null |  |
+| `max` (optional) | GradientStopParam \| null |  |
+| `nullStrategy` (optional) | string \| null |  |
+| `nullColor` (optional) | string \| null |  |
+| `cases` (optional) | ConditionalRuleCaseParam[] |  |
+| `defaultValue` (optional) | string \| null |  |
+| `positiveColor` (optional) | string \| null |  |
+| `negativeColor` (optional) | string \| null |  |
+| `axisColor` (optional) | string \| null |  |
+| `reverseDirection` (optional) | boolean |  |
+| `hideText` (optional) | boolean |  |
+| `minValue` (optional) | number \| null |  |
+| `maxValue` (optional) | number \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Apply gradient conditional formatting: `{"docId":"d1","visual":"v1","card":"values","property":"backColor","selectorMetadata":"Sum(Sales.Amount)","mode":"gradient","table":"Sales","field":"Amount","min":{"color":"#F8696B"},"max":{"color":"#63BE7B"}}`
+
+### `report.visual.format.clearConditional`
+
+**Clear Conditional Formatting.** Removes conditional formatting (`fx`) from a visual property.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `container` (optional) | boolean |  |
+| `card` | string |  |
+| `property` | string |  |
+| `selectorMetadata` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Clear conditional formatting: `{"docId":"d1","visual":"v1","card":"values","property":"backColor"}`
+
+### `report.page.format.set`
+
+**Set Page Format Property.** Sets or resets a page formatting property (canvas size, background, wallpaper).
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `card` | string |  |
+| `property` | string |  |
+| `value` (optional) | any |  |
+| `isColor` (optional) | boolean |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Set page background color: `{"docId":"d1","card":"background","property":"color","value":"#FFFFFF","isColor":true}`
+
+### `report.interactions.set`
+
+**Set Visual Interaction.** Sets or clears the cross-filter interaction mode (filter, highlight, none, default) between two visuals.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `sourceVisual` | string |  |
+| `targetVisual` | string |  |
+| `mode` | `"filter"` \| `"highlight"` \| `"none"` \| `"default"` |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Disable interaction from slicer to chart: `{"docId":"d1","sourceVisual":"s1","targetVisual":"c1","mode":"none"}`
+
+### `report.visual.setDrillFilterOtherVisuals`
+
+**Set Drill Filters Other Visuals.** Toggles whether drilling in a visual filters other visuals on the page.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `enabled` | boolean |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Enable drill filtering other visuals: `{"docId":"d1","visual":"c1","enabled":true}`
+
+### `report.visual.reorderZ`
+
+**Reorder Visual Layer (Z-Order).** Brings forward, brings to front, sends backward, or sends to back selected visuals.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visuals` (optional) | string[] |  |
+| `visualIds` (optional) | integer[] |  |
+| `mode` | `"forward"` \| `"front"` \| `"backward"` \| `"back"` |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Bring visual to front: `{"docId":"d1","visuals":["v1"],"mode":"front"}`
+
+### `report.visual.align`
+
+**Align Visuals.** Aligns selected visuals to the page (when 1 visual) or selection bounds (when 2+ visuals).
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visuals` (optional) | string[] |  |
+| `visualIds` (optional) | integer[] |  |
+| `direction` | `"left"` \| `"center"` \| `"right"` \| `"top"` \| `"middle"` \| `"bottom"` |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Align visuals left: `{"docId":"d1","visuals":["v1","v2"],"direction":"left"}`
+
+### `report.visual.distribute`
+
+**Distribute Visuals.** Evenly distributes 3 or more selected visuals horizontally or vertically.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visuals` (optional) | string[] |  |
+| `visualIds` (optional) | integer[] |  |
+| `axis` | `"horizontal"` \| `"vertical"` |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Distribute horizontally: `{"docId":"d1","visuals":["v1","v2","v3"],"axis":"horizontal"}`
+
+### `report.visual.group`
+
+**Group Visuals.** Groups 2 or more visuals into a visual group.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visuals` (optional) | string[] |  |
+| `visualIds` (optional) | integer[] |  |
+| `groupName` (optional) | string \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Group two visuals: `{"docId":"d1","visuals":["v1","v2"]}`
+
+### `report.visual.ungroup`
+
+**Ungroup Visuals.** Dissolves a visual group, returning its direct children to the page.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `group` (optional) | string \| null |  |
+| `groupId` (optional) | integer \| null |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Ungroup a group: `{"docId":"d1","group":"group_1"}`
+
+### `report.visual.mergeGroups`
+
+**Merge Visual Groups.** Merges 2 or more visual groups into the first group.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `groups` (optional) | string[] |  |
+| `groupIds` (optional) | integer[] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Merge two groups: `{"docId":"d1","groups":["group_1","group_2"]}`
+
+### `report.page.setMobileLayout`
+
+**Set Page Mobile Layout.** Saves or clears the 9:16 mobile layout configuration for a report page.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `layout` (optional) | any | Mobile layout JSON (`{ visuals: [{ name, x, y, width, height, hidden }] }`), or null to clear. |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Set mobile layout: `{"docId":"d1","layout":{"visuals":[{"name":"v1","x":0,"y":0,"width":324,"height":200}]}}`
+
+### `report.bookmark.create`
+
+**Create Bookmark.** Adds a new bookmark to the report.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `displayName` | string |  |
+| `options` (optional) | any |  |
+| `explorationState` (optional) | any |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Create a bookmark: `{"docId":"d1","displayName":"Q1 Overview"}`
+
+### `report.bookmark.update`
+
+**Update Bookmark.** Updates an existing bookmark's options or captured exploration state.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `bookmark` | string |  |
+| `options` (optional) | any |  |
+| `explorationState` (optional) | any |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Update bookmark: `{"docId":"d1","bookmark":"Q1 Overview","options":{"suppressData":false}}`
+
+### `report.bookmark.rename`
+
+**Rename Bookmark.** Renames a bookmark or bookmark group.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `bookmark` | string |  |
+| `newName` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Rename bookmark: `{"docId":"d1","bookmark":"Bookmark 1","newName":"Executive Summary"}`
+
+### `report.bookmark.delete`
+
+**Delete Bookmark.** Deletes a bookmark or bookmark group from the report.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `bookmark` | string |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Delete bookmark: `{"docId":"d1","bookmark":"Bookmark 1"}`
+
+### `report.bookmark.group`
+
+**Group Bookmarks.** Groups one or more bookmarks into a bookmark group.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `groupName` | string |  |
+| `bookmarks` | string[] |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Group bookmarks: `{"docId":"d1","groupName":"Views","bookmarks":["Overview","Details"]}`
+
+### `report.slicer.setSyncGroup`
+
+**Set Slicer Sync Group.** Assigns or clears a slicer's sync group across pages.
+
+_mutates the document, agent-safe; since 0.3.0._
+
+Parameters:
+
+| Field | Type | Description |
+|---|---|---|
+| `docId` | string |  |
+| `report` (optional) | string \| null |  |
+| `page` (optional) | string \| null |  |
+| `pageId` (optional) | integer \| null |  |
+| `visual` (optional) | string \| null |  |
+| `visualId` (optional) | integer \| null |  |
+| `groupName` (optional) | string \| null | Sync group name, or null to unsync. |
+| `syncFilter` (optional) | boolean |  |
+| `syncVisible` (optional) | boolean |  |
+
+Result:
+
+| Field | Type | Description |
+|---|---|---|
+| `changed` | boolean |  |
+| `revision` | integer |  |
+| `dirty` | boolean |  |
+| `changedObjectIds` | integer[] |  |
+| `recalculated`? | RecalculatedOut[] | The calculated tables and columns the edit recomputed over the loaded data, in order (absent when none); a failed one has no values until an edit or a refresh computes it again. |
+| `warnings`? | string[] | `doc.applyEdits`: problems that did not stop the edits (a measure's DAX that does not parse); absent when none. |
+
+Examples:
+
+- Sync slicer: `{"docId":"d1","visual":"slicer1","groupName":"RegionSync","syncFilter":true,"syncVisible":false}`
 
 ### `report.state.persist`
 

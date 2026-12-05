@@ -323,6 +323,7 @@ fn report() -> Report {
                 ..ResourceRef::default()
             }),
             custom_theme: None,
+            ..ThemeRef::default()
         },
         filters: vec![region_filter("regionWest")],
         pages: vec![main, unknown],

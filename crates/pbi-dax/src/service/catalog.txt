@@ -337,3 +337,16 @@ USERNAME() {0..*} -> text | The signed-in user's name (domain\user in Desktop).
 USEROBJECTID() -> text | The signed-in user's object ID.
 CUSTOMDATA() -> text | The CustomData value of the connection, if any.
 NAMEOF(reference, [component]) -> text | The fully qualified name of a column, measure or table, as DAX text.
+
+## Visual calculations
+RUNNINGSUM(expression, [axis], [blanks], [reset]) {1..4} -> any | Cumulative sum of expression along the visual axis.
+MOVINGAVERAGE(expression, windowSize, [includeCurrent], [axis], [blanks], [reset]) {2..6} -> number | Moving average over the last windowSize rows along the visual axis.
+PREVIOUS(expression, [steps], [axis], [blanks], [reset]) {1..5} -> any | Evaluates expression on the row steps before the current row.
+NEXT(expression, [steps], [axis], [blanks], [reset]) {1..5} -> any | Evaluates expression on the row steps after the current row.
+FIRST(expression, [axis], [blanks], [reset]) {1..4} -> any | Evaluates expression on the first row of the visual axis.
+LAST(expression, [axis], [blanks], [reset]) {1..4} -> any | Evaluates expression on the last row of the visual axis.
+COLLAPSE(expression, [axis]) {1..2} -> any | Evaluates expression at the parent hierarchy level.
+COLLAPSEALL(expression, [axis]) {1..2} -> any | Evaluates expression at the grand-total level.
+EXPAND(expression, [axis]) {1..2} -> any | Evaluates expression across child rows one level deeper.
+EXPANDALL(expression, [axis]) {1..2} -> any | Evaluates expression across leaf descendant rows.
+LOOKUP(expression, [column, value]...) {1..*} -> any | Evaluates expression on the first visual row matching the given column/value pairs.

@@ -101,6 +101,7 @@ struct Inner {
     opened: RwLock<Arc<OpenedState>>,
     history: Mutex<History>,
     resolver: Arc<dyn BlobResolver>,
+    local_files: Option<Arc<dyn pbi_m::LocalFileResolver>>,
     blob_map: bool,
     clock: Arc<dyn Clock>,
     identifiers: Arc<dyn IdentifierGenerator>,
@@ -317,6 +318,7 @@ impl Session {
                 opened: RwLock::new(Arc::new(OpenedState { opened, document })),
                 history: Mutex::new(History::new()),
                 resolver,
+                local_files: options.local_files,
                 blob_map,
                 clock: options.clock.unwrap_or_else(|| Arc::new(SystemClock)),
                 identifiers: options
@@ -1147,6 +1149,10 @@ impl Session {
 
     pub(crate) fn resolver(&self) -> Arc<dyn BlobResolver> {
         Arc::clone(&self.inner.resolver)
+    }
+
+    pub fn local_files(&self) -> Option<Arc<dyn pbi_m::LocalFileResolver>> {
+        self.inner.local_files.as_ref().map(Arc::clone)
     }
 
     pub(crate) fn clock(&self) -> Arc<dyn Clock> {

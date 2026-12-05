@@ -26,6 +26,7 @@ pbi-session = { workspace = true }
 pbi-render = { workspace = true }
 pbi-ops = { workspace = true }
 pbi-ai = { workspace = true }
+pbi-net = { workspace = true }
 rpassword = { workspace = true }
 chrono = { workspace = true }
 tokio = { workspace = true, features = ["io-std", "io-util"] }

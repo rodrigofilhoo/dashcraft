@@ -14,8 +14,13 @@
 //! - Report what changed as [`ChangeEvent`]s so a UI can refresh.
 
 mod edit;
+mod expression;
+mod format;
 mod history;
+mod modeling;
+mod modeling_adv;
 mod rename;
+mod report;
 mod snapshot;
 mod structure;
 
@@ -31,8 +36,29 @@ pub use edit::{
     MoveVisual, SetColumnProperties, SetDescription, SetFilterDefinition, SetMeasureExpression,
     SetMeasureProperties, SetVisualFormatting, SetVisualObjects, SetVisualPosition,
 };
+pub use expression::{CreateExpression, DeleteExpression, SetExpression};
+pub use format::{
+    AlignDirection, AlignVisuals, CreateBookmark, DeleteBookmark, DistributeAxis,
+    DistributeVisuals, GroupBookmarks, GroupVisuals, MergeVisualGroups, RenameBookmark,
+    ReorderVisualZ, SetPageExtraProp, SetPageFormat, SetVisualExtraProp, SetVisualFormat,
+    SetVisualInteractions, UngroupVisuals, UpdateBookmark, ZOrderMode,
+};
 pub use history::{History, HistoryResult};
+pub use modeling::{
+    CALENDAR_OPTIONS_KEY, CalendarOptions, CreateDataGroup, DATA_GROUP_ANNOTATION, DataGroupBucket,
+    DataGroupSpec, MoveMeasure, SetColumnDataType, SetColumnSummarizeBy, SetDataCategory,
+    SetDateTable, SetSortByColumn, SetStructuredFormat, StructuredFormat, UpdateDataGroup,
+    order_model_changes,
+};
+pub use modeling_adv::{
+    CreateCalculationGroup, CreateRole, DeleteRole, EnableLocalModeling, ReplaceModel,
+    SetCalculationGroup, SetLinguisticMetadata, SetModelAnnotation, UpdateRole,
+};
 pub use rename::{RenameColumn, RenameExpression, RenameMeasure, RenameTable};
+pub use report::{
+    AddResourceItem, CreatePage, DeletePage, DuplicatePage, RenamePage, ReorderPages,
+    SetPageVisibility, SetReportExtra, SetReportTheme, SetVisualProjections, SetVisualType,
+};
 pub use snapshot::{ReplaceObjects, Snapshot};
 pub use structure::{
     AddVisuals, CreateColumn, CreateHierarchy, CreateMeasure, CreateRelationship, CreateTable,

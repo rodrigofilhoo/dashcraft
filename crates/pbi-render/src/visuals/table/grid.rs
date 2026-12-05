@@ -1293,6 +1293,17 @@ impl<'m, 'f> Grid<'m, 'f> {
             if x > view.right() || x + w < view.x {
                 continue;
             }
+            if cell
+                .text
+                .starts_with(crate::visuals::sparkline::SPARKLINE_PREFIX)
+            {
+                if let Some(sg) =
+                    crate::visuals::sparkline::render_cell(Rect::new(x, y, w, h), &cell.text)
+                {
+                    g.push(sg);
+                }
+                continue;
+            }
             let column = model.columns.get(c);
             let id = Self::cell_style(row.kind, cell);
             let mut text_style = self.style.text(id).clone();

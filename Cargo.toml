@@ -39,6 +39,7 @@ pbi-session = { path = "crates/pbi-session" }
 pbi-render = { path = "crates/pbi-render" }
 pbi-ops = { path = "crates/pbi-ops" }
 pbi-ai = { path = "crates/pbi-ai" }
+pbi-net = { path = "crates/pbi-net" }
 # serialization / utils
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip", "arbitrary_precision"] }

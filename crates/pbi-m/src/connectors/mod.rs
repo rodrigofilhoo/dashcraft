@@ -13,6 +13,7 @@
 //! [`MError::Unsupported`].
 
 mod azure;
+mod local;
 mod map;
 
 use std::fmt;
@@ -20,6 +21,10 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 
 pub(crate) use azure::azure_storage_blobs;
+pub(crate) use local::{
+    excel_workbook, file_contents, folder_contents, folder_files, parquet_document, xml_document,
+    xml_tables,
+};
 pub use map::MapBlobResolver;
 
 use crate::merror::{LimitKind, MError, ResolverError, ResolverErrorKind};
@@ -54,6 +59,32 @@ pub trait BlobResolver: Send + Sync + fmt::Debug {
             return Err(MError::limit(LimitKind::Bytes, max_bytes));
         }
         Ok(bytes)
+    }
+}
+
+/// An entry returned by [`LocalFileResolver::list_folder`] (`Folder.Files` / `Folder.Contents`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalFileEntry {
+    pub name: String,
+    pub extension: String,
+    pub folder_path: String,
+    pub full_path: String,
+    pub date_accessed: Option<DateTime<Utc>>,
+    pub date_modified: Option<DateTime<Utc>>,
+    pub date_created: Option<DateTime<Utc>>,
+    pub size: Option<u64>,
+    pub hidden: bool,
+}
+
+/// Resolves local files and folders for `File.Contents`, `Folder.Files`, and `Folder.Contents`
+/// when explicitly enabled (for example through `PathPolicy` in `pbi-ops`).
+pub trait LocalFileResolver: Send + Sync + fmt::Debug {
+    fn read_file(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, MError>;
+    fn list_folder(&self, path: &str, recursive: bool) -> Result<Vec<LocalFileEntry>, MError>;
+    fn open_file(&self, _path: &str) -> Result<std::fs::File, MError> {
+        Err(MError::expression(
+            "Direct file handle opening is not supported by this resolver.",
+        ))
     }
 }
 

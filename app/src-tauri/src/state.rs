@@ -50,7 +50,9 @@ impl fmt::Debug for ProgressSink {
 /// (`pbi_ai::catalog()`, off until enabled in Options). `app/src/lib/ops.gen.ts` is generated
 /// from exactly this catalog (`npm run gen:ops`).
 pub fn app_registry() -> Registry {
-    pbi_ai::catalog()
+    let mut registry = pbi_ai::catalog();
+    pbi_net::register(&mut registry);
+    registry
 }
 
 /// The app's state. Documents live in [`AppState::workspace`] (keyed by `docId`); the UI shows

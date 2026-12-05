@@ -120,7 +120,7 @@ use pbi_engine::{EngineSnapshot, FilterContext, RowSet, Value};
 use pbi_model::Model;
 
 pub use calc::{compute_calculated_column, compute_calculated_table};
-pub use context::{Cancel, EvalContext, RowContext, RowFrame, VarScope, VarValue};
+pub use context::{Cancel, EvalContext, RowContext, RowFrame, VarScope, VarValue, VisualCalcGrid};
 pub use deps::{
     Dependency, dependencies, dependencies_in, refers_to_table, transitive_dependencies,
 };
@@ -400,6 +400,27 @@ pub fn evaluate_scalar(
     filter: &FilterContext,
 ) -> Result<Value> {
     evaluate_scalar_with(snapshot, model, dax_src, &EvalOptions::with_filter(filter))
+}
+
+/// Evaluates a visual calculation DAX expression for every row of `grid`.
+pub fn evaluate_visual_calc(
+    snapshot: &EngineSnapshot,
+    model: &Model,
+    dax_src: &str,
+    grid: &std::sync::Arc<VisualCalcGrid>,
+) -> Result<Vec<Value>> {
+    let expr = parse(dax_src)?;
+    let opts = EvalOptions::default();
+    let base_env = opts.env();
+    on_eval_thread(|| {
+        let interp = Interp::with_options(snapshot, model, &opts);
+        let mut out = Vec::with_capacity(grid.rows.len());
+        for row in 0..grid.rows.len() {
+            let env = base_env.with_visual_calc(std::sync::Arc::clone(grid), row);
+            out.push(interp.scalar(&env, &expr)?);
+        }
+        Ok(out)
+    })
 }
 
 pub(crate) fn evaluate_scalar_with(

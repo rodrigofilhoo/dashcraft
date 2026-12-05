@@ -7,6 +7,48 @@
 /** Any JSON value (`serde_json::Value`). */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 
+/** Aggregation function for column projections. */
+export type AggregationParam = 'sum' | 'avg' | 'distinctCount' | 'min' | 'max' | 'countNonNull' | 'median' | 'stdDev' | 'var'
+
+export type AiAssistMode = 'local'
+
+export interface AiAssistOut {
+  docId: string
+  mode: AiAssistMode
+  answer: string
+  matchedVerifiedAnswer?: VerifiedAnswer | null
+  suggestedVisual?: AiSuggestedVisual | null
+  suggestedMeasure?: AiSuggestedMeasure | null
+  usedTables: string[]
+}
+
+export interface AiAssistParams {
+  docId: string
+  prompt: string
+  mode?: AiAssistMode
+  pageName?: string | null
+}
+
+export interface AiPrepGetParams {
+  docId: string
+}
+
+export interface AiPrepOut {
+  docId: string
+  instructions: string
+  allowedTables: string[]
+  excludedTables: string[]
+  availableTables: string[]
+  revision?: number | null
+}
+
+export interface AiPrepSetParams {
+  docId: string
+  instructions?: string
+  allowedTables?: string[]
+  excludedTables?: string[]
+}
+
 export interface AiPreviewOut {
   capability: Capability
   /** What the request contains. */
@@ -96,6 +138,27 @@ export interface AiStatusOut {
   settings: AiSettings
 }
 
+export interface AiSuggestedField {
+  role: string
+  table: string
+  field: string
+  isMeasure: boolean
+}
+
+export interface AiSuggestedMeasure {
+  table: string
+  name: string
+  expression: string
+}
+
+export interface AiSuggestedVisual {
+  visualType: string
+  title: string
+  fields: AiSuggestedField[]
+}
+
+export type AlignDirectionParam = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'
+
 export interface ApiKeyClearParams {
   /** Provider id. */
   provider: string
@@ -162,6 +225,27 @@ export interface BatchStepResult {
   error?: OpError | null
 }
 
+export interface BookmarkCreateParams {
+  docId: string
+  report?: string | null
+  displayName: string
+  options?: JsonValue
+  explorationState?: JsonValue
+}
+
+export interface BookmarkDeleteParams {
+  docId: string
+  report?: string | null
+  bookmark: string
+}
+
+export interface BookmarkGroupParams {
+  docId: string
+  report?: string | null
+  groupName: string
+  bookmarks: string[]
+}
+
 /** A bookmark of a report. */
 export interface BookmarkOut {
   /** Internal name (bookmark buttons and `canvas.applyBookmark` use it). */
@@ -178,6 +262,21 @@ export interface BookmarkOut {
   display: boolean
   /** Visuals it applies to ("Selected visuals"); empty: all visuals. */
   targetVisuals: string[]
+}
+
+export interface BookmarkRenameParams {
+  docId: string
+  report?: string | null
+  bookmark: string
+  newName: string
+}
+
+export interface BookmarkUpdateParams {
+  docId: string
+  report?: string | null
+  bookmark: string
+  options?: JsonValue
+  explorationState?: JsonValue
 }
 
 /** Schema summary of a PBIP local data cache (`.pbi/cache.abf`). */
@@ -202,6 +301,19 @@ export interface CacheOut {
   size: number
   /** Last modification (Power BI Desktop's last refresh), RFC 3339. */
   modified?: string | null
+}
+
+export interface CalcItemIn {
+  name: string
+  expression: string
+  ordinal?: number | null
+  formatStringDefinition?: string | null
+}
+
+/** Calendar options (`model.table.markAsDateTable`, `createDateTable`, `updateDateTable`). */
+export interface CalendarOptionsParam {
+  calendarType?: string | null
+  startMonth?: number | null
 }
 
 /** What was called (part of every capability result). */
@@ -528,6 +640,10 @@ export interface CanvasPageOut {
   focus?: FocusOut | null
   /** The spotlighted visual (`canvas.setSpotlight`, bookmarks). */
   spotlight?: string | null
+  /** Whether visual queries are paused on this report (`Optimize → Pause visuals`). */
+  paused: boolean
+  /** Active optimization preset (`interactivity`, `queryReduction`, `customize`). */
+  optimizationPreset: string
 }
 
 /** The page of a canvas command. */
@@ -579,6 +695,16 @@ export interface CanvasSearchParams {
   visual: string
   /** Search text (at most 256 characters; empty clears it). */
   text: string
+}
+
+export interface CanvasSetPausedOut {
+  paused: boolean
+}
+
+export interface CanvasSetPausedParams {
+  docId: string
+  report?: string | null
+  paused: boolean
 }
 
 export interface CanvasSetRangeParams {
@@ -718,6 +844,10 @@ export interface CanvasVisualOut {
    * (`canvas.sortVisual`); absent for visuals that do not sort.
    */
   sort?: VisualSortOut | null
+  /** Query wall time in microseconds (Performance Analyzer). */
+  queryMicros: number
+  /** Render wall time in microseconds (Performance Analyzer). */
+  renderMicros: number
 }
 
 export interface CanvasVisualParams {
@@ -764,7 +894,7 @@ export interface CapabilityLimits {
 export type CardinalityParam = 'one' | 'many'
 
 /** What a command is about; groups the catalog. */
-export type Category = 'meta' | 'workspace' | 'inspect' | 'lint' | 'data' | 'dax' | 'm' | 'tmdl' | 'render' | 'canvas' | 'export' | 'convert' | 'transform' | 'edit' | 'ai'
+export type Category = 'meta' | 'workspace' | 'inspect' | 'lint' | 'data' | 'dax' | 'm' | 'tmdl' | 'render' | 'canvas' | 'export' | 'convert' | 'transform' | 'edit' | 'ai' | 'net'
 
 /** One chat message. */
 export interface ChatMessage {
@@ -1039,6 +1169,15 @@ export interface CommandsListParams {
 
 /** Parquet compression. */
 export type CompressionParam = 'zstd' | 'snappy' | 'none'
+
+export type ConditionalModeParam = 'gradient' | 'rules' | 'fieldValue' | 'dataBars'
+
+export interface ConditionalRuleCaseParam {
+  operator: string
+  value: JsonValue
+  color?: string | null
+  icon?: string | null
+}
 
 export interface ConnectorMemberOut {
   name: string
@@ -1362,6 +1501,24 @@ export interface DataAddDerivedColumnParams {
  */
 export type DataExposure = 'metadata' | 'sample' | 'full'
 
+/** A named bucket of values in a list data group. */
+export interface DataGroupBucketParam {
+  name: string
+  values: string[]
+}
+
+/** Data group specification (`model.dataGroup.create`, `model.dataGroup.update`). */
+export type DataGroupSpecParam = {
+  kind: 'list'
+  groups: DataGroupBucketParam[]
+  otherLabel?: string | null
+} | {
+  kind: 'bins'
+  binSize: number
+  binCount?: number | null
+  unit?: string | null
+}
+
 export interface DataLoadCsvParams {
   /** The document id from `doc.open` (`d1`, …). */
   docId: string
@@ -1423,6 +1580,8 @@ export interface DataRefreshParams {
   tables?: string[] | null
   /** Data source (default: the one given to `doc.open`). */
   source?: SourceParam | null
+  /** Triple refresh mode: `schemaAndData`, `schemaOnly`, or `dataOnly`. */
+  mode?: RefreshModeParam | null
 }
 
 /** Data status of one table. */
@@ -2113,6 +2272,15 @@ export interface DetectOut {
   items: ItemsOut
 }
 
+export interface DetectedRelationshipOut {
+  fromTable: string
+  fromColumn: string
+  toTable: string
+  toColumn: string
+  alreadyExists: boolean
+  created: boolean
+}
+
 export interface DetectionOut {
   /**
    * Detected format kind: `pbip`, `pbipSemanticModelFolder`,
@@ -2152,6 +2320,8 @@ export type DiffChangeOut = 'added' | 'removed' | 'changed'
 
 /** The kind of a compared object. */
 export type DiffKindOut = 'model' | 'database' | 'table' | 'column' | 'measure' | 'partition' | 'hierarchy' | 'calculationItem' | 'relationship' | 'expression' | 'queryGroup' | 'role' | 'culture' | 'perspective' | 'report' | 'reportMeasure' | 'page' | 'visual'
+
+export type DistributeAxisParam = 'horizontal' | 'vertical'
 
 export interface DocCloseOut {
   /** The document id. */
@@ -2671,6 +2841,15 @@ export interface EffectiveLimits {
   maxInputChars: number
 }
 
+export interface EmptyParams {
+  docId?: string | null
+}
+
+export interface EnterDataColumnParam {
+  name: string
+  dataType?: string | null
+}
+
 export interface EvaluateMeasureOut {
   /** Semantic document revision captured with the query engine snapshot. */
   documentRevision: number
@@ -2887,6 +3066,18 @@ export interface FieldOut {
   displayName?: string | null
 }
 
+export interface FieldParamItemIn {
+  table: string
+  field: string
+  label?: string | null
+}
+
+export interface FieldRefIn {
+  table: string
+  field: string
+  aggregation?: string | null
+}
+
 /** A field reference (column, measure, aggregation, hierarchy level, …). */
 export interface FieldRefOut {
   /**
@@ -2973,6 +3164,12 @@ export interface FocusOut {
   showAsTable: boolean
 }
 
+export interface FormatCardCatalogOut {
+  name: string
+  label: string
+  properties: FormatPropertyCatalogOut[]
+}
+
 export interface FormatPainterApplyOut {
   changed: boolean
   revision: number
@@ -2997,6 +3194,14 @@ export interface FormatPainterApplyParams {
   targetPage?: string | null
   /** Target visual or visual group name (a group formats all member visuals in one undo step). */
   targetVisual: string
+}
+
+export interface FormatPropertyCatalogOut {
+  name: string
+  label: string
+  kind: string
+  supportsFx: boolean
+  suppressFormatPainter: boolean
 }
 
 export interface GenerateMeasureOut {
@@ -3042,11 +3247,22 @@ export interface GenerateMeasureParams {
   sampleRows?: number | null
 }
 
+export interface GradientStopParam {
+  color: string
+  value?: number | null
+}
+
 /** One header of a preview. */
 export interface HeaderPreview {
   name: string
   /** The value, with keys replaced by `[redacted]`. */
   value: string
+}
+
+/** Output of `help.samples`. */
+export interface HelpSamplesOut {
+  referenceRoot: string | null
+  samples: SampleReportItem[]
 }
 
 /** Result of `model.hierarchy.create`. */
@@ -3087,6 +3303,22 @@ export interface HttpPreview {
   bodyBytes: number
 }
 
+export interface ImportLocalSourceOut {
+  table: string
+  rows: number
+  mExpression: string
+  revision: number
+}
+
+export interface ImportLocalSourceParams {
+  docId: string
+  kind: string
+  path: string
+  tableName: string
+  item?: string | null
+  mExpression?: string | null
+}
+
 /** Root object of `inspect --json`. */
 export interface Inspect {
   schemaVersion: number
@@ -3109,6 +3341,18 @@ export interface Inspect {
   customVisual?: CustomVisualOut | null
   /** Custom connector listing (`.mez`/`.pqx`; never executed). */
   connector?: ConnectorOut | null
+}
+
+export type InteractionModeParam = 'filter' | 'highlight' | 'none' | 'default'
+
+export interface InteractionsSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  sourceVisual: string
+  targetVisual: string
+  mode: InteractionModeParam
 }
 
 /**
@@ -3582,6 +3826,98 @@ export interface MemberPositionOut {
   position: PositionOut
 }
 
+export interface ModelCalcGroupCreateParams {
+  docId: string
+  name: string
+  columnName?: string | null
+  precedence?: number | null
+  items?: CalcItemIn[]
+}
+
+export interface ModelCalcGroupUpdateParams {
+  docId: string
+  table: string
+  precedence?: number | null
+  noSelectionExpression?: string | null
+  multipleOrEmptySelectionExpression?: string | null
+  items: CalcItemIn[]
+}
+
+export interface ModelChangeDetectionGetParams {
+  docId: string
+}
+
+export interface ModelChangeDetectionOut {
+  docId: string
+  enabled: boolean
+  measure?: string | null
+  refreshIntervalSeconds?: number | null
+  revision?: number | null
+}
+
+export interface ModelChangeDetectionSetParams {
+  docId: string
+  enabled: boolean
+  measure?: string | null
+  refreshIntervalSeconds?: number | null
+}
+
+export interface ModelColumnSetDataTypeParams {
+  docId: string
+  columnId?: number | null
+  table?: string | null
+  column?: string | null
+  dataType: DataTypeParam
+}
+
+export interface ModelColumnSetSortByColumnParams {
+  docId: string
+  columnId?: number | null
+  table?: string | null
+  column?: string | null
+  /** Target column name in the same table, or `null` to clear. */
+  sortByColumn?: string | null
+}
+
+export interface ModelColumnSetSummarizeByParams {
+  docId: string
+  columnId?: number | null
+  table?: string | null
+  column?: string | null
+  summarizeBy?: SummarizeByParam | null
+}
+
+export interface ModelDataGroupCreateParams {
+  docId: string
+  columnId?: number | null
+  table?: string | null
+  column?: string | null
+  name?: string | null
+  spec: DataGroupSpecParam
+}
+
+export interface ModelDataGroupUpdateParams {
+  docId: string
+  columnId?: number | null
+  table?: string | null
+  column?: string | null
+  name?: string | null
+  spec: DataGroupSpecParam
+}
+
+export interface ModelEnableLocalModelingOut {
+  docId: string
+  hasLocalModel: boolean
+  convertedReports: number
+  revision: number
+}
+
+export interface ModelEnableLocalModelingParams {
+  docId: string
+  modelName?: string | null
+  datasetPath?: string | null
+}
+
 /** Model documentation format. */
 export type ModelFormat = 'json' | 'markdown'
 
@@ -3593,6 +3929,38 @@ export interface ModelItemOut {
   displayName?: string | null
 }
 
+export interface ModelMeasureCreateQuickOut {
+  expression: string
+  formatString?: string | null
+  edit?: DocumentEditOut | null
+}
+
+export interface ModelMeasureCreateQuickParams {
+  docId: string
+  templateId: string
+  table: string
+  name: string
+  base: FieldRefIn
+  category?: FieldRefIn | null
+  date?: FieldRefIn | null
+  second?: FieldRefIn | null
+  filterValue?: string | null
+  periods?: number | null
+  displayFolder?: string | null
+  /** When `true`, returns the generated DAX without creating the measure. */
+  previewOnly?: boolean
+}
+
+export interface ModelMeasureMoveParams {
+  docId: string
+  measureId?: number | null
+  table?: string | null
+  measure?: string | null
+  /** Destination home table name or `toTableId`. */
+  toTable?: string | null
+  toTableId?: number | null
+}
+
 export interface ModelMeasuresOut {
   measures: MeasureDefOut[]
 }
@@ -3602,6 +3970,25 @@ export interface ModelMeasuresParams {
   docId: string
   /** Only the measures of this table. */
   table?: string | null
+}
+
+export interface ModelObjectSetDataCategoryParams {
+  docId: string
+  objectId?: number | null
+  table?: string | null
+  column?: string | null
+  measure?: string | null
+  /** Data category (e.g. `WebUrl`, `City`, `Country`, `Time`) or `null` to clear. */
+  dataCategory?: string | null
+}
+
+export interface ModelObjectSetFormatParams {
+  docId: string
+  objectId?: number | null
+  table?: string | null
+  column?: string | null
+  measure?: string | null
+  format: StructuredFormatParam
 }
 
 export interface ModelOut {
@@ -3620,11 +4007,45 @@ export interface ModelOut {
   cacheAbf?: CacheAbfOut | null
 }
 
+export interface ModelParameterCreateFieldsParams {
+  docId: string
+  name: string
+  fields: FieldParamItemIn[]
+  addSlicer?: boolean
+  report?: string | null
+  page?: string | null
+}
+
+export interface ModelParameterCreateNumericRangeParams {
+  docId: string
+  name: string
+  dataType?: NumericParamType | null
+  min: number
+  max: number
+  increment: number
+  defaultValue?: number | null
+  addSlicer?: boolean
+  report?: string | null
+  page?: string | null
+}
+
 export interface ModelParams {
   /** The document id from `doc.open` (`d1`, …). */
   docId: string
   /** Include DAX and M text (default `true`). */
   includeExpressions?: boolean | null
+}
+
+export interface ModelRelationshipAutodetectOut {
+  candidates: DetectedRelationshipOut[]
+  createdCount: number
+  edit?: DocumentEditOut | null
+}
+
+export interface ModelRelationshipAutodetectParams {
+  docId: string
+  /** When `true` (default), creates the detected non-conflicting relationships. */
+  apply?: boolean
 }
 
 /**
@@ -3653,6 +4074,25 @@ export interface ModelRelationshipsOut {
   relationships: ModelRelationshipOut[]
 }
 
+export interface ModelSensitivityGetParams {
+  docId: string
+}
+
+export interface ModelSensitivityOut {
+  docId: string
+  labelId?: string | null
+  labelName?: string | null
+  description?: string | null
+  revision?: number | null
+}
+
+export interface ModelSensitivitySetParams {
+  docId: string
+  labelId?: string | null
+  labelName?: string | null
+  description?: string | null
+}
+
 export interface ModelSourceOut {
   /** `tmdl`, `tmsl` or `abf`. */
   kind: string
@@ -3664,6 +4104,26 @@ export interface ModelStatusOut {
   /** `local`, `remote` (e.g. `byConnection`) or `missing`. */
   status: string
   description?: string | null
+}
+
+export interface ModelTableCreateDateTableParams {
+  docId: string
+  /** Table name (default `Date`). */
+  name?: string | null
+  /** Inclusive start year (when omitted, uses `CALENDARAUTO`). */
+  startYear?: number | null
+  /** Inclusive end year (used with `startYear`). */
+  endYear?: number | null
+  calendarOptions?: CalendarOptionsParam | null
+}
+
+export interface ModelTableMarkAsDateTableParams {
+  docId: string
+  tableId?: number | null
+  table?: string | null
+  /** DateTime column name to mark as the date key, or `null` to unmark. */
+  dateColumn?: string | null
+  calendarOptions?: CalendarOptionsParam | null
 }
 
 /** A model table with its loaded data. */
@@ -3685,6 +4145,14 @@ export interface ModelTableOut {
   loaded: boolean
 }
 
+export interface ModelTableUpdateDateTableParams {
+  docId: string
+  tableId?: number | null
+  table?: string | null
+  dateColumn?: string | null
+  calendarOptions?: CalendarOptionsParam | null
+}
+
 export interface ModelTablesOut {
   tables: ModelTableOut[]
 }
@@ -3704,7 +4172,17 @@ export interface MoveVisualParams {
   y?: number | null
 }
 
+export interface NavigatorItemOut {
+  name: string
+  kind: string
+  columns: QueryColumnOut[]
+  rows: JsonValue[][]
+  mExpression: string
+}
+
 export type NoParams = { [key: string]: never }
+
+export type NumericParamType = 'int64' | 'double' | 'decimal'
 
 /**
  * Result of `model.column.delete`, `model.table.delete` and
@@ -3797,6 +4275,18 @@ export interface OpError {
  */
 export type OpErrorCode = 'invalidParams' | 'unknownCommand' | 'notFound' | 'noDocument' | 'unsupported' | 'pathDenied' | 'io' | 'query' | 'cancelled' | 'busy' | 'internal' | 'conflict'
 
+/** Optimization preset mode (`Optimize → Optimization presets`). */
+export type OptimizationPreset = 'interactivity' | 'queryReduction' | 'customize'
+
+export interface OptimizationPresetOut {
+  edit: DocumentEditOut
+  preset: OptimizationPreset
+  crossHighlightingDisabled: boolean
+  slicerApplyButton: boolean
+  filterApplyButton: boolean
+  filterPaneApplyAll: boolean
+}
+
 export interface OriginOut {
   /** File relative to the opened folder/archive. */
   path: string
@@ -3808,6 +4298,63 @@ export interface OriginOut {
 export interface OtherItemOut {
   path: string
   itemType: string
+}
+
+export interface PageCreateParams {
+  docId: string
+  report?: string | null
+  displayName?: string | null
+  width?: number | null
+  height?: number | null
+  index?: number | null
+}
+
+export interface PageDeleteParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+}
+
+export interface PageDuplicateParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  displayName?: string | null
+}
+
+/** Result of a document edit or history operation. */
+export interface PageEditOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /**
+   * The calculated tables and columns the edit recomputed over the
+   * loaded data, in order (absent when none); a failed one has no values
+   * until an edit or a refresh computes it again.
+   */
+  recalculated?: RecalculatedOut[]
+  /**
+   * `doc.applyEdits`: problems that did not stop the edits (a measure's
+   * DAX that does not parse); absent when none.
+   */
+  warnings?: string[]
+  pageId: number
+  pageName: string
+  displayName: string
+}
+
+export interface PageFormatSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  card: string
+  property: string
+  value?: JsonValue
+  isColor?: boolean
 }
 
 /** A page of a report. */
@@ -3850,6 +4397,37 @@ export interface PageParams {
    * the display name. Default: the active page.
    */
   page?: string | null
+}
+
+export interface PageRenameParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  displayName: string
+}
+
+export interface PageReorderParams {
+  docId: string
+  report?: string | null
+  pageOrder: number[]
+}
+
+export interface PageSetMobileLayoutParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  /** Mobile layout JSON (`{ visuals: [{ name, x, y, width, height, hidden }] }`), or null to clear. */
+  layout?: JsonValue
+}
+
+export interface PageSetVisibilityParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  hidden: boolean
 }
 
 export interface PaginatedReportOut {
@@ -3989,6 +4567,20 @@ export interface PositionOut {
   tabOrder?: number | null
 }
 
+export interface PreviewLocalSourceOut {
+  kind: string
+  path: string
+  items: NavigatorItemOut[]
+}
+
+export interface PreviewLocalSourceParams {
+  docId: string
+  /** `csv`, `excel`, `json`, `xml`, `parquet`, `folder`. */
+  kind: string
+  path: string
+  maxRows?: number | null
+}
+
 export interface PreviewPeopleParams {
   /** The document id from `doc.open` (`d1`, …). */
   docId: string
@@ -3998,6 +4590,66 @@ export interface PreviewPeopleParams {
   column: string
   /** Distinct samples returned (default 50, at most 200). */
   limit?: number
+}
+
+export interface ProjectionAddParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  role: string
+  table: string
+  field: string
+  isMeasure?: boolean | null
+  aggregation?: AggregationParam | null
+  displayName?: string | null
+  index?: number | null
+}
+
+export interface ProjectionMoveParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  fromRole: string
+  fromIndex: number
+  toRole: string
+  toIndex?: number | null
+}
+
+export interface ProjectionRemoveParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  role: string
+  index?: number | null
+  queryRef?: string | null
+}
+
+export interface ProjectionRenameParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  role: string
+  index: number
+  displayName?: string | null
+}
+
+export interface ProjectionSetAggregationParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  role: string
+  index: number
+  aggregation?: AggregationParam | null
 }
 
 /**
@@ -4065,6 +4717,208 @@ export interface ProviderStatus {
   isDefault: boolean
   /** Capabilities with a consent for this provider and endpoint. */
   consented: Capability[]
+}
+
+export interface QnaReviewedTerm {
+  phrase: string
+  targetTable: string
+  targetField: string
+}
+
+export interface QnaSchemaExportYamlOut {
+  culture: string
+  yaml: string
+}
+
+export interface QnaSchemaGetParams {
+  docId: string
+  culture?: string | null
+}
+
+export interface QnaSchemaImportYamlParams {
+  docId: string
+  culture?: string | null
+  yaml: string
+}
+
+export interface QnaSchemaOut {
+  culture: string
+  synonyms: QnaSynonymEntry[]
+  reviewedTerms: QnaReviewedTerm[]
+  rawMetadata?: string | null
+}
+
+export interface QnaSchemaUpdateParams {
+  docId: string
+  culture?: string | null
+  synonyms?: QnaSynonymEntry[]
+  reviewedTerms?: QnaReviewedTerm[]
+}
+
+export interface QnaSynonymEntry {
+  table: string
+  field?: string | null
+  terms: string[]
+}
+
+export interface QueryApplyTransformOut {
+  mExpression: string
+  steps: QueryStepOut[]
+}
+
+export interface QueryApplyTransformParams {
+  mExpression: string
+  transform: JsonValue
+}
+
+export interface QueryColumnOut {
+  name: string
+  dataType: string
+}
+
+export interface QueryColumnProfileOut {
+  name: string
+  dataType: string
+  totalRows: number
+  validCount: number
+  errorCount: number
+  emptyCount: number
+  distinctCount: number
+  uniqueCount: number
+  min?: string | null
+  max?: string | null
+  average?: number | null
+  topValues: QueryValueCountOut[]
+}
+
+export interface QueryCreateOut {
+  id: number
+  name: string
+  revision: number
+}
+
+export interface QueryCreateParams {
+  docId: string
+  name: string
+  mExpression?: string | null
+  isParameter?: boolean
+  parameterType?: string | null
+  description?: string | null
+  queryGroup?: string | null
+}
+
+export interface QueryDeleteOut {
+  name: string
+  revision: number
+}
+
+export interface QueryDeleteParams {
+  docId: string
+  name: string
+}
+
+export interface QueryEnterDataOut {
+  table: string
+  rows: number
+  mExpression: string
+  revision: number
+}
+
+export interface QueryEnterDataParams {
+  docId: string
+  tableName: string
+  columns: EnterDataColumnParam[]
+  rows: JsonValue[][]
+}
+
+export interface QueryEntryOut {
+  id: number
+  name: string
+  /** `table` (M-partitioned table) or `expression` (shared query / parameter). */
+  targetKind: string
+  isParameter: boolean
+  parameterType?: string | null
+  queryGroup?: string | null
+  description?: string | null
+  mExpression: string
+  meta?: string | null
+  steps: QueryStepOut[]
+}
+
+export interface QueryListOut {
+  queries: QueryEntryOut[]
+}
+
+export interface QueryListParams {
+  docId: string
+}
+
+export interface QueryPreviewOut {
+  valueKind: string
+  columns: QueryColumnOut[]
+  rows: JsonValue[][]
+  totalRowsSeen: number
+  truncated: boolean
+  profiles: QueryColumnProfileOut[]
+  scalarText?: string | null
+  evaluatedM: string
+}
+
+export interface QueryPreviewParams {
+  docId: string
+  mExpression: string
+  stepName?: string | null
+  maxRows?: number | null
+  includeProfiles?: boolean
+}
+
+export interface QueryStepOut {
+  name: string
+  formula: string
+  index: number
+}
+
+export interface QueryStepsOut {
+  steps: QueryStepOut[]
+}
+
+export interface QueryStepsParams {
+  mExpression: string
+}
+
+export interface QueryUpdateOut {
+  name: string
+  revision: number
+}
+
+export interface QueryUpdateParams {
+  docId: string
+  name: string
+  mExpression: string
+  meta?: string | null
+  description?: string | null
+  queryGroup?: string | null
+}
+
+export interface QueryValueCountOut {
+  value: string
+  count: number
+}
+
+export interface QuickTemplateOut {
+  id: string
+  category: string
+  name: string
+  description: string
+  needsCategory: boolean
+  needsDate: boolean
+  needsSecond: boolean
+  needsFilterValue: boolean
+  needsPeriods: boolean
+}
+
+export interface QuickTemplatesOut {
+  templates: QuickTemplateOut[]
 }
 
 /**
@@ -4181,6 +5035,38 @@ export interface RecalculatedOut {
   status: StatusOut
 }
 
+/** One persisted recent data source entry (`Home → Recent sources`). */
+export interface RecentSourceEntry {
+  id: string
+  kind: string
+  path: string
+  title: string
+  tooltip: string
+  lastUsedRfc3339: string
+  item?: string | null
+}
+
+export interface RecentSourcesClearOut {
+  sources: RecentSourceEntry[]
+}
+
+export type RecentSourcesClearParams = { [key: string]: never }
+
+export interface RecentSourcesListOut {
+  sources: RecentSourceEntry[]
+}
+
+export type RecentSourcesListParams = { [key: string]: never }
+
+export interface RecentSourcesRemoveOut {
+  removed: boolean
+  sources: RecentSourceEntry[]
+}
+
+export interface RecentSourcesRemoveParams {
+  id: string
+}
+
 export interface RecoveryDiscardOut {
   recoveryId: string
   /** `false` when there was no such journal. */
@@ -4266,6 +5152,8 @@ export interface RefreshCounts {
   /** Tables not attempted (or, for data status, not loaded yet). */
   skipped: number
 }
+
+export type RefreshModeParam = 'schemaAndData' | 'schemaOnly' | 'dataOnly'
 
 /** Result of `data.refresh` and `data.loadCsv`. */
 export interface RefreshOut {
@@ -4649,6 +5537,35 @@ export interface ResizeVisualParams {
   height?: number | null
 }
 
+/** Result of a document edit or history operation. */
+export interface ResourceAddImageOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /**
+   * The calculated tables and columns the edit recomputed over the
+   * loaded data, in order (absent when none); a failed one has no values
+   * until an edit or a refresh computes it again.
+   */
+  recalculated?: RecalculatedOut[]
+  /**
+   * `doc.applyEdits`: problems that did not stop the edits (a measure's
+   * DAX that does not parse); absent when none.
+   */
+  warnings?: string[]
+  resourceName: string
+  resourcePath: string
+}
+
+export interface ResourceAddImageParams {
+  docId: string
+  report?: string | null
+  path?: string | null
+  dataBase64?: string | null
+  name?: string | null
+}
+
 /** A column of a tabular result. */
 export interface ResultColumnOut {
   name: string
@@ -4671,6 +5588,26 @@ export interface RoleOut {
   tablePermissions: TablePermissionOut[]
 }
 
+/** Table-level RLS/OLS permission for a role. */
+export interface RoleTablePermissionIn {
+  table: string
+  filterExpression?: string | null
+  /** OLS metadata permission on the table (`none` or `read`). */
+  metadataPermission?: string | null
+  /** OLS column permissions (`columnName` -> `none` | `read`). */
+  columnPermissions?: { [key: string]: string }
+}
+
+/** A local sample report bundled or checked out with DashCraft. */
+export interface SampleReportItem {
+  id: string
+  title: string
+  description: string
+  format: string
+  path: string
+  blobMapPath?: string | null
+}
+
 /** Scroll position and range of a table / matrix body or slicer list. */
 export interface ScrollOut {
   x: number
@@ -4683,6 +5620,19 @@ export interface ScrollOut {
 
 /** Which way row-level security filters cross a relationship. */
 export type SecurityFilterParam = 'oneDirection' | 'none' | 'bothDirections'
+
+export interface SecurityRoleCreateParams {
+  docId: string
+  name: string
+  description?: string | null
+  modelPermission?: string | null
+  tablePermissions?: RoleTablePermissionIn[]
+}
+
+export interface SecurityRoleDeleteParams {
+  docId: string
+  role: string
+}
 
 /** A security role of the model. */
 export interface SecurityRoleOut {
@@ -4709,6 +5659,16 @@ export interface SecurityRoleOut {
    * user").
    */
   dynamic: boolean
+}
+
+export interface SecurityRoleUpdateParams {
+  docId: string
+  /** Current role name. */
+  role: string
+  name?: string | null
+  description?: string | null
+  modelPermission?: string | null
+  tablePermissions?: RoleTablePermissionIn[] | null
 }
 
 export interface SecurityRolesOut {
@@ -4794,6 +5754,16 @@ export interface SetObjectDescriptionParams {
   text?: string | null
 }
 
+export interface SetOptimizationPresetParams {
+  docId: string
+  report?: string | null
+  preset: OptimizationPreset
+  crossHighlightingDisabled?: boolean | null
+  slicerApplyButton?: boolean | null
+  filterApplyButton?: boolean | null
+  filterPaneApplyAll?: boolean | null
+}
+
 export interface SettingsSetOut {
   settings: AiSettings
   /** Consents dropped because their provider or endpoint changed. */
@@ -4849,6 +5819,19 @@ export interface SlicerParam {
   values?: JsonValue[]
   /** Select everything except `values`. */
   invert?: boolean
+}
+
+export interface SlicerSetSyncGroupParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  /** Sync group name, or null to unsync. */
+  groupName?: string | null
+  syncFilter?: boolean
+  syncVisible?: boolean
 }
 
 /** The language of a snippet. */
@@ -4911,6 +5894,23 @@ export interface SourceOut {
 /** Where a document's data comes from. */
 export type SourceParam = 'auto' | 'query' | 'cache'
 
+export interface SparklineOut {
+  name: string
+  yField: string
+  xField: string
+  chartType: string
+  color: string | null
+}
+
+/** A sparkline definition on a `tableEx` or `pivotTable` visual. */
+export interface SparklineParam {
+  name: string
+  yField: string
+  xField: string
+  chartType?: string
+  color?: string | null
+}
+
 /** Outcome of one refresh step. */
 export interface StatusOut {
   /** `ok`, `error` or `skipped`. */
@@ -4928,6 +5928,29 @@ export interface StatusOut {
    * absent.
    */
   offline?: boolean | null
+}
+
+/** Structured format specification (`model.object.setFormat`). */
+export type StructuredFormatParam = {
+  kind: 'general'
+} | {
+  kind: 'currency'
+  symbol?: string | null
+  culture?: string | null
+  decimals?: number | null
+} | {
+  kind: 'percentage'
+  decimals?: number | null
+} | {
+  kind: 'comma'
+  decimals?: number | null
+} | {
+  kind: 'decimalDigits'
+  decimals: number
+  preserveStyle?: boolean
+} | {
+  kind: 'custom'
+  formatString?: string | null
 }
 
 /** How the provider is asked for JSON. */
@@ -4952,6 +5975,9 @@ export interface SuggestionValue {
   formatted?: string | null
   error?: string | null
 }
+
+/** Default summarization for a column (`SummarizeBy`). */
+export type SummarizeByParam = 'default' | 'none' | 'sum' | 'min' | 'max' | 'count' | 'average' | 'distinctCount'
 
 /** Result of `model.table.create`. */
 export interface TableCreateOut {
@@ -5059,6 +6085,88 @@ export interface TextPositionOut {
   line: number
   /** 1-based column, in characters. */
   column: number
+}
+
+export interface ThemeCustomizeParams {
+  docId: string
+  report?: string | null
+  name?: string | null
+  patch: JsonValue
+}
+
+/** Result of a document edit or history operation. */
+export interface ThemeEditOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /**
+   * The calculated tables and columns the edit recomputed over the
+   * loaded data, in order (absent when none); a failed one has no values
+   * until an edit or a refresh computes it again.
+   */
+  recalculated?: RecalculatedOut[]
+  /**
+   * `doc.applyEdits`: problems that did not stop the edits (a measure's
+   * DAX that does not parse); absent when none.
+   */
+  warnings?: string[]
+  themeName: string
+  themeJson: JsonValue
+}
+
+export interface ThemeExportOut {
+  themeName: string
+  themeJson: JsonValue
+  writtenPath?: string | null
+}
+
+export interface ThemeExportParams {
+  docId: string
+  report?: string | null
+  outputPath?: string | null
+  overwrite?: boolean
+}
+
+export interface ThemeExportSchemaOut {
+  schema: JsonValue
+  writtenPath?: string | null
+}
+
+export interface ThemeExportSchemaParams {
+  outputPath?: string | null
+  overwrite?: boolean
+}
+
+export interface ThemeImportParams {
+  docId: string
+  report?: string | null
+  path?: string | null
+  themeJson?: JsonValue
+  name?: string | null
+}
+
+export interface ThemeListBuiltInOut {
+  baseTheme: JsonValue
+  builtIn: JsonValue
+}
+
+export type ThemeListBuiltInParams = { [key: string]: never }
+
+export interface ThemeSetBuiltInParams {
+  docId: string
+  report?: string | null
+  themeId: string
+}
+
+export interface TmdlApplyParams {
+  docId: string
+  /**
+   * Modified TMDL files (relative paths like `tables/Orders.tmdl` or `model.tmdl`).
+   * Files not listed here are preserved from the current model.
+   */
+  files: TmdlFileIn[]
+  label?: string | null
 }
 
 export interface TmdlCompleteOut {
@@ -5377,6 +6485,36 @@ export interface Usage {
   completionTokens?: number | null
 }
 
+export interface VerifiedAnswer {
+  id: string
+  phrases: string[]
+  table?: string | null
+  measure?: string | null
+  pageName?: string | null
+  visualId?: string | null
+  answer?: string | null
+}
+
+export interface VerifiedAnswersListParams {
+  docId: string
+}
+
+export interface VerifiedAnswersOut {
+  docId: string
+  answers: VerifiedAnswer[]
+  revision?: number | null
+}
+
+export interface VerifiedAnswersRemoveParams {
+  docId: string
+  id: string
+}
+
+export interface VerifiedAnswersUpsertParams {
+  docId: string
+  answer: VerifiedAnswer
+}
+
 /** The "View as" state of a document. */
 export interface ViewAsOut {
   /**
@@ -5418,6 +6556,54 @@ export interface VisibleTableOut {
   loaded: boolean
 }
 
+export interface VisualAlignParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visuals?: string[]
+  visualIds?: number[]
+  direction: AlignDirectionParam
+}
+
+export interface VisualCalcItemOut {
+  name: string
+  expression: string
+  formatString: string | null
+  hidden: boolean
+}
+
+/** A visual calculation definition on a visual. */
+export interface VisualCalcItemParam {
+  name: string
+  expression: string
+  formatString?: string | null
+  hidden?: boolean
+}
+
+export interface VisualCalcSetOut {
+  edit: DocumentEditOut
+  visual: string
+  calculations: VisualCalcItemOut[]
+}
+
+export interface VisualCalcSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual: string
+  /** Full ordered list of visual calculations for this visual. */
+  calculations: VisualCalcItemParam[]
+}
+
+export interface VisualCapabilitiesOut {
+  visuals: JsonValue
+}
+
+export interface VisualCapabilitiesParams {
+  visualType?: string | null
+}
+
 /** Visual counts of a render. */
 export interface VisualCounts {
   visuals: number
@@ -5430,6 +6616,47 @@ export interface VisualCounts {
   truncated: number
 }
 
+/** Result of a document edit or history operation. */
+export interface VisualCreateOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /**
+   * The calculated tables and columns the edit recomputed over the
+   * loaded data, in order (absent when none); a failed one has no values
+   * until an edit or a refresh computes it again.
+   */
+  recalculated?: RecalculatedOut[]
+  /**
+   * `doc.applyEdits`: problems that did not stop the edits (a measure's
+   * DAX that does not parse); absent when none.
+   */
+  warnings?: string[]
+  visualId: number
+  visualName: string
+  visualType: string
+}
+
+export interface VisualCreateParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visualType: string
+  x?: number | null
+  y?: number | null
+  width?: number | null
+  height?: number | null
+  displayName?: string | null
+  buttonType?: string | null
+  shapeType?: string | null
+  text?: string | null
+  resourceName?: string | null
+  pbivizPath?: string | null
+  objects?: JsonValue
+}
+
 /** What `export.visualData` exports. */
 export type VisualDataMode = 'summarized' | 'underlying'
 
@@ -5437,6 +6664,102 @@ export interface VisualDataRoleOut {
   name: string
   displayName?: string | null
   kind?: string | null
+}
+
+export interface VisualDistributeParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visuals?: string[]
+  visualIds?: number[]
+  axis: DistributeAxisParam
+}
+
+export interface VisualFormatCatalogOut {
+  visualType: string
+  visual: FormatCardCatalogOut[]
+  general: FormatCardCatalogOut[]
+  page: FormatCardCatalogOut[]
+}
+
+export interface VisualFormatCatalogParams {
+  /** Visual type id (e.g. `"clusteredBarChart"`, `"tableEx"`). */
+  visualType: string
+}
+
+export interface VisualFormatResetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  container?: boolean
+  card: string
+  property: string
+  selectorMetadata?: string | null
+}
+
+export interface VisualFormatSetConditionalParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  container?: boolean
+  card: string
+  property: string
+  selectorMetadata?: string | null
+  mode: ConditionalModeParam
+  /** Table name for field/measure reference. */
+  table?: string | null
+  /** Field or measure name. */
+  field?: string | null
+  isMeasure?: boolean
+  min?: GradientStopParam | null
+  mid?: GradientStopParam | null
+  max?: GradientStopParam | null
+  nullStrategy?: string | null
+  nullColor?: string | null
+  cases?: ConditionalRuleCaseParam[]
+  defaultValue?: string | null
+  positiveColor?: string | null
+  negativeColor?: string | null
+  axisColor?: string | null
+  reverseDirection?: boolean
+  hideText?: boolean
+  minValue?: number | null
+  maxValue?: number | null
+}
+
+export interface VisualFormatSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  /** True for `containerObjects` (General tab), false for `objects` (Visual tab). */
+  container?: boolean
+  card: string
+  property: string
+  selectorMetadata?: string | null
+  /** New property value (scalar, PBIR expr, or null to reset). */
+  value?: JsonValue
+  /** Hint that string values should be wrapped as PBIR solid colors. */
+  isColor?: boolean
+}
+
+export interface VisualGroupParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visuals?: string[]
+  visualIds?: number[]
+  groupName?: string | null
 }
 
 /**
@@ -5447,6 +6770,15 @@ export interface VisualInteractionSchema {
   source: string
   target: string
   kind: string
+}
+
+export interface VisualMergeGroupsParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  groups?: string[]
+  groupIds?: number[]
 }
 
 export interface VisualOut {
@@ -5487,6 +6819,58 @@ export interface VisualPositionOut {
   members: MemberPositionOut[]
 }
 
+/** Result of a document edit or history operation. */
+export interface VisualProjectionEditOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /**
+   * The calculated tables and columns the edit recomputed over the
+   * loaded data, in order (absent when none); a failed one has no values
+   * until an edit or a refresh computes it again.
+   */
+  recalculated?: RecalculatedOut[]
+  /**
+   * `doc.applyEdits`: problems that did not stop the edits (a measure's
+   * DAX that does not parse); absent when none.
+   */
+  warnings?: string[]
+  visualId: number
+  visualType: string
+  projectionCount: number
+  activeMapping?: string | null
+}
+
+export interface VisualReorderZParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visuals?: string[]
+  visualIds?: number[]
+  mode: ZOrderModeParam
+}
+
+export interface VisualSetDrillFilterParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  enabled: boolean
+}
+
+export interface VisualSetTypeParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  visualType: string
+}
+
 /** The sort of a visual (the visual header's "Sort axis"). */
 export interface VisualSortOut {
   fields: SortFieldOut[]
@@ -5497,6 +6881,21 @@ export interface VisualSortOut {
    * a bookmark).
    */
   changed: boolean
+}
+
+export interface VisualSparklineSetOut {
+  edit: DocumentEditOut
+  visual: string
+  sparklines: SparklineOut[]
+}
+
+export interface VisualSparklineSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual: string
+  /** Full ordered list of sparklines on this table or matrix visual. */
+  sparklines: SparklineParam[]
 }
 
 /** Status of one visual. */
@@ -5511,6 +6910,15 @@ export interface VisualStatusOut {
   truncated: boolean
   queryMicros: number
   renderMicros: number
+}
+
+export interface VisualUngroupParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  group?: string | null
+  groupId?: number | null
 }
 
 export interface VpaxColumnOut {
@@ -5560,6 +6968,8 @@ export interface VpaxTableOut {
   columns: VpaxColumnOut[]
 }
 
+export type ZOrderModeParam = 'forward' | 'front' | 'backward' | 'back'
+
 /** Every command: its parameters and result. */
 export interface OpsCommands {
   /** Lists every command with its metadata (and JSON Schemas with `schemas`). */
@@ -5568,6 +6978,18 @@ export interface OpsCommands {
   'commands.describe': { params: CommandsDescribeParams; output: CommandInfo }
   /** Runs ordered steps on the shared workspace; strings like "${d.docId}" reference earlier results named with "as". */
   'commands.batch': { params: CommandsBatchParams; output: CommandsBatchOut }
+  /** Discovers the synthetic Acme Outfitters example and MIT Microsoft sample reports available locally. */
+  'help.samples': { params: NoParams; output: HelpSamplesOut }
+  /** Reads AI preparation instructions and table scope from the model. */
+  'ai.prep.get': { params: AiPrepGetParams; output: AiPrepOut }
+  /** Saves AI instructions and table allow/exclude filters to the model as a reversible edit. */
+  'ai.prep.set': { params: AiPrepSetParams; output: AiPrepOut }
+  /** Lists verified Q&A/AI answers stored on the model. */
+  'ai.verifiedAnswers.list': { params: VerifiedAnswersListParams; output: VerifiedAnswersOut }
+  /** Creates or updates a verified answer on the model as a reversible edit. */
+  'ai.verifiedAnswers.upsert': { params: VerifiedAnswersUpsertParams; output: VerifiedAnswersOut }
+  /** Removes a verified answer from the model as a reversible edit. */
+  'ai.verifiedAnswers.remove': { params: VerifiedAnswersRemoveParams; output: VerifiedAnswersOut }
   /** Content-based format detection of a file or folder (signals, models, reports) without reading it fully. */
   'doc.detect': { params: PathParams; output: DetectOut }
   /** Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. */
@@ -5646,6 +7068,66 @@ export interface OpsCommands {
   'model.hierarchy.delete': { params: DeleteHierarchyParams; output: ObjectDeleteOut }
   /** Lists what refers to a table, column, measure or relationship: DAX, relationships, hierarchies, sort-by columns, roles and report fields. */
   'model.dependencies': { params: DependenciesParams; output: DependenciesOut }
+  /** Moves a measure to a different home table while preserving its ObjectId and lineageTag. */
+  'model.measure.move': { params: ModelMeasureMoveParams; output: DocumentEditOut }
+  /** Changes a column's data type. */
+  'model.column.setDataType': { params: ModelColumnSetDataTypeParams; output: DocumentEditOut }
+  /** Sets or clears a column's sort-by column, validating against cycles. */
+  'model.column.setSortByColumn': { params: ModelColumnSetSortByColumnParams; output: DocumentEditOut }
+  /** Applies a structured format (currency, percentage, comma, decimal digits, or custom) to a column or measure. */
+  'model.object.setFormat': { params: ModelObjectSetFormatParams; output: DocumentEditOut }
+  /** Sets or clears the data category of a column, measure, or table. */
+  'model.object.setDataCategory': { params: ModelObjectSetDataCategoryParams; output: DocumentEditOut }
+  /** Sets or clears a column's default summarization. */
+  'model.column.setSummarizeBy': { params: ModelColumnSetSummarizeByParams; output: DocumentEditOut }
+  /** Marks or unmarks a table as a date table with an optional date key column and calendar options. */
+  'model.table.markAsDateTable': { params: ModelTableMarkAsDateTableParams; output: DocumentEditOut }
+  /** Creates a calculated date table marked with dataCategory = Time. */
+  'model.table.createDateTable': { params: ModelTableCreateDateTableParams; output: DocumentEditOut }
+  /** Updates a date table's date key column and calendar options. */
+  'model.table.updateDateTable': { params: ModelTableUpdateDateTableParams; output: DocumentEditOut }
+  /** Creates a new grouped or binned calculated column from a source column. */
+  'model.dataGroup.create': { params: ModelDataGroupCreateParams; output: DocumentEditOut }
+  /** Updates an existing data-group calculated column's bins or list buckets. */
+  'model.dataGroup.update': { params: ModelDataGroupUpdateParams; output: DocumentEditOut }
+  /** Scans model tables for matching key columns and optionally creates non-conflicting relationships. */
+  'model.relationship.autodetect': { params: ModelRelationshipAutodetectParams; output: ModelRelationshipAutodetectOut }
+  /** Creates a What-if numeric range parameter table (GENERATESERIES), SELECTEDVALUE measure, and optional slicer. */
+  'model.parameter.createNumericRange': { params: ModelParameterCreateNumericRangeParams; output: DocumentEditOut }
+  /** Creates a Field Parameter calculated table using NAMEOF and ParameterMetadata. */
+  'model.parameter.createFields': { params: ModelParameterCreateFieldsParams; output: DocumentEditOut }
+  /** Creates a calculation group table with calculation items. */
+  'model.calcGroup.create': { params: ModelCalcGroupCreateParams; output: DocumentEditOut }
+  /** Updates calculation items, precedence, and selection expressions of a calculation group. */
+  'model.calcGroup.update': { params: ModelCalcGroupUpdateParams; output: DocumentEditOut }
+  /** Returns the catalog of 30 standardized DAX quick-measure templates. */
+  'model.measure.quickTemplates': { params: EmptyParams; output: QuickTemplatesOut }
+  /** Generates a standardized DAX quick measure from a template and adds it to the model. */
+  'model.measure.createQuick': { params: ModelMeasureCreateQuickParams; output: ModelMeasureCreateQuickOut }
+  /** Reads Q&A synonyms and reviewed terms from the model's culture linguistic metadata. */
+  'qna.schema.get': { params: QnaSchemaGetParams; output: QnaSchemaOut }
+  /** Updates Q&A synonyms and reviewed terms in the model's culture linguistic metadata. */
+  'qna.schema.update': { params: QnaSchemaUpdateParams; output: DocumentEditOut }
+  /** Parses a YAML linguistic schema (Entities & Words) and saves it to the model. */
+  'qna.schema.importYaml': { params: QnaSchemaImportYamlParams; output: DocumentEditOut }
+  /** Exports the model's Q&A synonyms as a YAML linguistic schema. */
+  'qna.schema.exportYaml': { params: QnaSchemaGetParams; output: QnaSchemaExportYamlOut }
+  /** Creates a row-level / object-level security role in the model. */
+  'security.role.create': { params: SecurityRoleCreateParams; output: DocumentEditOut }
+  /** Updates a security role's name, permissions, and RLS/OLS filters. */
+  'security.role.update': { params: SecurityRoleUpdateParams; output: DocumentEditOut }
+  /** Removes a security role from the model. */
+  'security.role.delete': { params: SecurityRoleDeleteParams; output: DocumentEditOut }
+  /** Reads the Microsoft Purview sensitivity label metadata from the model. */
+  'model.sensitivity.get': { params: ModelSensitivityGetParams; output: ModelSensitivityOut }
+  /** Assigns or clears the sensitivity label on the model as a reversible edit. */
+  'model.sensitivity.set': { params: ModelSensitivitySetParams; output: ModelSensitivityOut }
+  /** Reads automatic page refresh change-detection settings from the model. */
+  'model.changeDetection.get': { params: ModelChangeDetectionGetParams; output: ModelChangeDetectionOut }
+  /** Configures automatic change detection (DirectQuery/composite) as a reversible edit. */
+  'model.changeDetection.set': { params: ModelChangeDetectionSetParams; output: ModelChangeDetectionOut }
+  /** Converts a live-connected (byConnection) report into a local editable composite model. */
+  'model.enableLocalModeling': { params: ModelEnableLocalModelingParams; output: ModelEnableLocalModelingOut }
   /** Moves a visual or a visual group (with the visuals in it) on its page as one undoable edit. */
   'report.visual.move': { params: MoveVisualParams; output: VisualPositionOut }
   /** Resizes a visual or a visual group (top-left corner fixed; the visuals in a group scale with it unless it scrolls) as one undoable edit. */
@@ -5660,6 +7142,96 @@ export interface OpsCommands {
   'report.clipboard.paste': { params: PasteVisualsParams; output: ClipboardPasteOut }
   /** Copies formatting from a source visual onto a target visual or visual group (cascading to group members) in one undoable edit. */
   'report.formatPainter.apply': { params: FormatPainterApplyParams; output: FormatPainterApplyOut }
+  /** Adds a new blank page to a report as an undoable edit. */
+  'report.page.create': { params: PageCreateParams; output: PageEditOut }
+  /** Duplicates an existing report page and all its visuals. */
+  'report.page.duplicate': { params: PageDuplicateParams; output: PageEditOut }
+  /** Renames a report page's display name. */
+  'report.page.rename': { params: PageRenameParams; output: PageEditOut }
+  /** Deletes a report page (refuses to delete the last remaining page). */
+  'report.page.delete': { params: PageDeleteParams; output: DocumentEditOut }
+  /** Reorders pages in a report using a full permutation of page IDs. */
+  'report.page.reorder': { params: PageReorderParams; output: DocumentEditOut }
+  /** Shows or hides a report page in reading view. */
+  'report.page.setVisibility': { params: PageSetVisibilityParams; output: PageEditOut }
+  /** Returns typed dataRoles, conditions, mappings, and flags for built-in visuals. */
+  'report.visual.capabilities': { params: VisualCapabilitiesParams; output: VisualCapabilitiesOut }
+  /** Adds a visual, button, navigator, shape, textbox, image, or custom visual metadata container to a page. */
+  'report.visual.create': { params: VisualCreateParams; output: VisualCreateOut }
+  /** Adds an image asset to the report's RegisteredResources package. */
+  'report.resource.addImage': { params: ResourceAddImageParams; output: ResourceAddImageOut }
+  /** Changes a visual's type and migrates compatible field projections. */
+  'report.visual.setType': { params: VisualSetTypeParams; output: VisualProjectionEditOut }
+  /** Validates dataRole constraints and adds a column or measure projection to a visual. */
+  'report.visual.projection.add': { params: ProjectionAddParams; output: VisualProjectionEditOut }
+  /** Removes a projection from a visual's data role. */
+  'report.visual.projection.remove': { params: ProjectionRemoveParams; output: VisualProjectionEditOut }
+  /** Moves a field projection within a role or to another compatible role. */
+  'report.visual.projection.move': { params: ProjectionMoveParams; output: VisualProjectionEditOut }
+  /** Changes or clears the implicit aggregation of a column projection. */
+  'report.visual.projection.setAggregation': { params: ProjectionSetAggregationParams; output: VisualProjectionEditOut }
+  /** Sets or clears the display name of a field projection on a visual. */
+  'report.visual.projection.rename': { params: ProjectionRenameParams; output: VisualProjectionEditOut }
+  /** Returns the CY26SU08 base theme and all 23 built-in Power BI report themes. */
+  'report.theme.listBuiltIn': { params: ThemeListBuiltInParams; output: ThemeListBuiltInOut }
+  /** Applies one of the 23 built-in report themes over the CY26SU08 base theme. */
+  'report.theme.setBuiltIn': { params: ThemeSetBuiltInParams; output: ThemeEditOut }
+  /** Imports a Power BI theme JSON file or object into the report. */
+  'report.theme.import': { params: ThemeImportParams; output: ThemeEditOut }
+  /** Returns the report's active merged theme JSON and optionally writes it to disk. */
+  'report.theme.export': { params: ThemeExportParams; output: ThemeExportOut }
+  /** Applies a JSON patch (colors, textClasses, visualStyles) to the active report theme. */
+  'report.theme.customize': { params: ThemeCustomizeParams; output: ThemeEditOut }
+  /** Returns the Power BI report theme JSON Schema and optionally writes it to disk. */
+  'report.theme.exportSchema': { params: ThemeExportSchemaParams; output: ThemeExportSchemaOut }
+  /** Applies an Optimize tab preset (Interactivity, Query reduction, or Customize) to the report's slowDataSourceSettings. */
+  'report.settings.setOptimizationPreset': { params: SetOptimizationPresetParams; output: OptimizationPresetOut }
+  /** Sets the ordered list of visual calculations on a visual (newVisualCalc). */
+  'report.visual.calc.set': { params: VisualCalcSetParams; output: VisualCalcSetOut }
+  /** Configures sparkline columns on a table or matrix visual (insertSparklines). */
+  'report.visual.sparkline.set': { params: VisualSparklineSetParams; output: VisualSparklineSetOut }
+  /** Returns the typed formatting cards and properties (Visual, General, and Page) for a visual type. */
+  'report.visual.format.catalog': { params: VisualFormatCatalogParams; output: VisualFormatCatalogOut }
+  /** Sets or resets a formatting property on a visual's objects or containerObjects. */
+  'report.visual.format.set': { params: VisualFormatSetParams; output: DocumentEditOut }
+  /** Resets a formatting property on a visual back to its theme default. */
+  'report.visual.format.reset': { params: VisualFormatResetParams; output: DocumentEditOut }
+  /** Applies Gradient, Rules, Field Value, or Data Bars conditional formatting (`fx`) to a visual property. */
+  'report.visual.format.setConditional': { params: VisualFormatSetConditionalParams; output: DocumentEditOut }
+  /** Removes conditional formatting (`fx`) from a visual property. */
+  'report.visual.format.clearConditional': { params: VisualFormatResetParams; output: DocumentEditOut }
+  /** Sets or resets a page formatting property (canvas size, background, wallpaper). */
+  'report.page.format.set': { params: PageFormatSetParams; output: DocumentEditOut }
+  /** Sets or clears the cross-filter interaction mode (filter, highlight, none, default) between two visuals. */
+  'report.interactions.set': { params: InteractionsSetParams; output: DocumentEditOut }
+  /** Toggles whether drilling in a visual filters other visuals on the page. */
+  'report.visual.setDrillFilterOtherVisuals': { params: VisualSetDrillFilterParams; output: DocumentEditOut }
+  /** Brings forward, brings to front, sends backward, or sends to back selected visuals. */
+  'report.visual.reorderZ': { params: VisualReorderZParams; output: DocumentEditOut }
+  /** Aligns selected visuals to the page (when 1 visual) or selection bounds (when 2+ visuals). */
+  'report.visual.align': { params: VisualAlignParams; output: DocumentEditOut }
+  /** Evenly distributes 3 or more selected visuals horizontally or vertically. */
+  'report.visual.distribute': { params: VisualDistributeParams; output: DocumentEditOut }
+  /** Groups 2 or more visuals into a visual group. */
+  'report.visual.group': { params: VisualGroupParams; output: DocumentEditOut }
+  /** Dissolves a visual group, returning its direct children to the page. */
+  'report.visual.ungroup': { params: VisualUngroupParams; output: DocumentEditOut }
+  /** Merges 2 or more visual groups into the first group. */
+  'report.visual.mergeGroups': { params: VisualMergeGroupsParams; output: DocumentEditOut }
+  /** Saves or clears the 9:16 mobile layout configuration for a report page. */
+  'report.page.setMobileLayout': { params: PageSetMobileLayoutParams; output: DocumentEditOut }
+  /** Adds a new bookmark to the report. */
+  'report.bookmark.create': { params: BookmarkCreateParams; output: DocumentEditOut }
+  /** Updates an existing bookmark's options or captured exploration state. */
+  'report.bookmark.update': { params: BookmarkUpdateParams; output: DocumentEditOut }
+  /** Renames a bookmark or bookmark group. */
+  'report.bookmark.rename': { params: BookmarkRenameParams; output: DocumentEditOut }
+  /** Deletes a bookmark or bookmark group from the report. */
+  'report.bookmark.delete': { params: BookmarkDeleteParams; output: DocumentEditOut }
+  /** Groups one or more bookmarks into a bookmark group. */
+  'report.bookmark.group': { params: BookmarkGroupParams; output: DocumentEditOut }
+  /** Assigns or clears a slicer's sync group across pages. */
+  'report.slicer.setSyncGroup': { params: SlicerSetSyncGroupParams; output: DocumentEditOut }
   /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
   'report.state.persist': { params: PersistStateParams; output: PersistStateOut }
   /** Applies a group of document edits atomically as one undoable history step. */
@@ -5722,6 +7294,32 @@ export interface OpsCommands {
   'm.complete': { params: MCompleteParams; output: MCompleteOut }
   /** Lays out an M query or section within a line width, one let step per line, keeping comments and meaning (only whitespace changes); idempotent, nothing is evaluated. */
   'm.format': { params: MFormatParams; output: MFormatOut }
+  /** Lists all M-partitioned tables and named M expressions/parameters with their parsed let-steps. */
+  'query.list': { params: QueryListParams; output: QueryListOut }
+  /** Creates a new named M query or Power Query parameter as an undoable edit. */
+  'query.create': { params: QueryCreateParams; output: QueryCreateOut }
+  /** Updates a table's M partition or a named M expression/parameter as an undoable edit. */
+  'query.update': { params: QueryUpdateParams; output: QueryUpdateOut }
+  /** Deletes a named M expression/parameter or M-partitioned table as an undoable edit. */
+  'query.delete': { params: QueryDeleteParams; output: QueryDeleteOut }
+  /** Parses an M expression into its top-level let-steps. */
+  'query.steps': { params: QueryStepsParams; output: QueryStepsOut }
+  /** Evaluates an M query (or an intermediate let-step) and returns preview rows, schema, and optional column quality/distribution profiles. */
+  'query.preview': { params: QueryPreviewParams; output: QueryPreviewOut }
+  /** Applies a structured Power Query transformation (promote headers, filter, sort, group, rename, replace, etc.) to an M expression. */
+  'query.applyTransform': { params: QueryApplyTransformParams; output: QueryApplyTransformOut }
+  /** Creates a new model table from inline grid data using Power BI Desktop's compressed Table.FromRows M pattern and loads it into the engine. */
+  'query.enterData': { params: QueryEnterDataParams; output: QueryEnterDataOut }
+  /** Inspects a local CSV, Excel, JSON, XML, Parquet, or Folder source through PathPolicy and returns Navigator items with preview rows and M queries. */
+  'data.previewLocalSource': { params: PreviewLocalSourceParams; output: PreviewLocalSourceOut }
+  /** Imports a local CSV, Excel, JSON, XML, Parquet, or Folder source into a new model table and loads its data. */
+  'data.importLocalSource': { params: ImportLocalSourceParams; output: ImportLocalSourceOut }
+  /** Lists up to 15 recently used data sources with UTF-16 truncated titles (100) and tooltips (512). */
+  'data.recentSources.list': { params: RecentSourcesListParams; output: RecentSourcesListOut }
+  /** Removes an entry from the recent data sources list. */
+  'data.recentSources.remove': { params: RecentSourcesRemoveParams; output: RecentSourcesRemoveOut }
+  /** Clears all entries from the recent data sources list. */
+  'data.recentSources.clear': { params: RecentSourcesClearParams; output: RecentSourcesClearOut }
   /** What Microsoft's TMDL reader rejects in TMDL files: unknown keywords, wrong forms and values, levels, duplicates and unresolved references, with the closest name. */
   'tmdl.diagnostics': { params: TmdlDiagnosticsParams; output: TmdlDiagnosticsOut }
   /** The TMDL keywords, values and object names that fit at a cursor, as Microsoft's TMDL reader accepts them there, best match first, with the text to insert. */
@@ -5730,6 +7328,8 @@ export interface OpsCommands {
   'tmdl.hover': { params: TmdlHoverParams; output: TmdlHoverOut }
   /** Lays out a TMDL file as Power BI Desktop writes it: indentation, spacing, blank lines, expression blocks; only white space changes, checked by reading the result back. */
   'tmdl.format': { params: TmdlFormatParams; output: TmdlFormatOut }
+  /** Parses edited TMDL scripts and atomically replaces the semantic model as a single undoable transaction. */
+  'tmdl.apply': { params: TmdlApplyParams; output: DocumentEditOut }
   /** Renders a report page to SVG or PNG (inline, base64 for PNG, or to outputPath) with per-visual status; loads the data on first use. */
   'render.page': { params: RenderPageParams; output: RenderOut }
   /** Renders one visual of a page, cropped to its container, to SVG or PNG (with the page's filters, slicers and interactions). */
@@ -5782,6 +7382,10 @@ export interface OpsCommands {
   'canvas.drillthrough': { params: CanvasDrillthroughParams; output: CanvasDrillthroughOut }
   /** The page's current interaction state (slicer selections, cross-filter) and view state, as JSON. */
   'canvas.state': { params: CanvasPageParams; output: CanvasStateOut }
+  /** Pauses or resumes visual query execution on the report canvas (Optimize → Pause visuals). */
+  'canvas.setPaused': { params: CanvasSetPausedParams; output: CanvasSetPausedOut }
+  /** Forces a fresh query and render of every visible visual on the page, even when visuals are paused. */
+  'canvas.refreshVisuals': { params: CanvasPageParams; output: CanvasPageOut }
   /** Writes one table's data as CSV or Parquet (with model metadata); loads the data on first use. */
   'export.table': { params: ExportTableParams; output: ExportTableOut }
   /** Exports a visual's summarized data or its underlying rows as CSV, with the page's filters, slicers and selections applied. */
@@ -5814,6 +7418,8 @@ export interface OpsCommands {
   'ai.apiKey.set': { params: ApiKeySetParams; output: ApiKeyOut }
   /** Deletes a provider's API key from the OS keychain (DASHCRAFT_AI_API_KEY is not affected). Not available to agents. */
   'ai.apiKey.clear': { params: ApiKeyClearParams; output: ApiKeyOut }
+  /** Answers model questions and proposes visuals or DAX measures using local model metadata, AI prep scope, and verified answers (no network). */
+  'ai.assist': { params: AiAssistParams; output: AiAssistOut }
 }
 
 export type OpsId = keyof OpsCommands
@@ -5825,6 +7431,12 @@ export const OPS_META = {
   'commands.list': { category: 'meta', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'commands.describe': { category: 'meta', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'commands.batch': { category: 'meta', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'help.samples': { category: 'meta', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'ai.prep.get': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'ai.prep.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'ai.verifiedAnswers.list': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'ai.verifiedAnswers.upsert': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'ai.verifiedAnswers.remove': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.detect': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.open': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.close': { category: 'workspace', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -5864,6 +7476,36 @@ export const OPS_META = {
   'model.hierarchy.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'model.hierarchy.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'model.dependencies': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.measure.move': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.column.setDataType': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.column.setSortByColumn': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.object.setFormat': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.object.setDataCategory': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.column.setSummarizeBy': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.table.markAsDateTable': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.table.createDateTable': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.table.updateDateTable': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.dataGroup.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.dataGroup.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.relationship.autodetect': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.parameter.createNumericRange': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.parameter.createFields': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.calcGroup.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.calcGroup.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.measure.quickTemplates': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.measure.createQuick': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'qna.schema.get': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'qna.schema.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'qna.schema.importYaml': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'qna.schema.exportYaml': { category: 'export', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'security.role.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'security.role.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'security.role.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.sensitivity.get': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.sensitivity.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.changeDetection.get': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.changeDetection.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'model.enableLocalModeling': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.move': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.resize': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -5871,6 +7513,51 @@ export const OPS_META = {
   'report.clipboard.cut': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.clipboard.paste': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.formatPainter.apply': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.duplicate': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.rename': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.reorder': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.setVisibility': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.capabilities': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.resource.addImage': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.setType': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.projection.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.projection.remove': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.projection.move': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.projection.setAggregation': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.projection.rename': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.theme.listBuiltIn': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.theme.setBuiltIn': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.theme.import': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.theme.export': { category: 'export', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: true },
+  'report.theme.customize': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.theme.exportSchema': { category: 'export', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: true },
+  'report.settings.setOptimizationPreset': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.calc.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.sparkline.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.format.catalog': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.format.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.format.reset': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.format.setConditional': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.format.clearConditional': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.format.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.interactions.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.setDrillFilterOtherVisuals': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.reorderZ': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.align': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.distribute': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.group': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.ungroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.mergeGroups': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.setMobileLayout': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.rename': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.group': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.slicer.setSyncGroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.state.persist': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.applyEdits': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.undo': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -5902,10 +7589,24 @@ export const OPS_META = {
   'm.signatureHelp': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'm.complete': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'm.format': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.list': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.create': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.update': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.delete': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.steps': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.preview': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.applyTransform': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.enterData': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'data.previewLocalSource': { category: 'data', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'data.importLocalSource': { category: 'data', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'data.recentSources.list': { category: 'data', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'data.recentSources.remove': { category: 'data', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'data.recentSources.clear': { category: 'data', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'tmdl.diagnostics': { category: 'tmdl', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'tmdl.complete': { category: 'tmdl', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'tmdl.hover': { category: 'tmdl', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'tmdl.format': { category: 'tmdl', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'tmdl.apply': { category: 'tmdl', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'render.page': { category: 'render', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'render.visual': { category: 'render', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'canvas.render': { category: 'canvas', mutatesDocument: true, longRunning: true, agentSafe: true, writesFiles: false },
@@ -5932,6 +7633,8 @@ export const OPS_META = {
   'canvas.drillthroughTargets': { category: 'canvas', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'canvas.drillthrough': { category: 'canvas', mutatesDocument: true, longRunning: true, agentSafe: true, writesFiles: false },
   'canvas.state': { category: 'canvas', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'canvas.setPaused': { category: 'canvas', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'canvas.refreshVisuals': { category: 'canvas', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: false },
   'export.table': { category: 'export', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'export.visualData': { category: 'export', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'export.model': { category: 'export', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: true },
@@ -5948,6 +7651,7 @@ export const OPS_META = {
   'ai.settings.set': { category: 'ai', mutatesDocument: false, longRunning: false, agentSafe: false, writesFiles: true },
   'ai.apiKey.set': { category: 'ai', mutatesDocument: false, longRunning: false, agentSafe: false, writesFiles: true },
   'ai.apiKey.clear': { category: 'ai', mutatesDocument: false, longRunning: false, agentSafe: false, writesFiles: true },
+  'ai.assist': { category: 'ai', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
 } as const satisfies Record<OpsId, unknown>
 
 /** The outcome of a command: its result, or a failure with the error code (`backend`: the IPC call itself failed). */
@@ -5965,6 +7669,18 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     commandsDescribe: (params: CommandsDescribeParams, options?: O) => run('commands.describe', params, options),
     /** Runs ordered steps on the shared workspace; strings like "${d.docId}" reference earlier results named with "as". */
     commandsBatch: (params: CommandsBatchParams, options?: O) => run('commands.batch', params, options),
+    /** Discovers the synthetic Acme Outfitters example and MIT Microsoft sample reports available locally. */
+    helpSamples: (params: NoParams = {}, options?: O) => run('help.samples', params, options),
+    /** Reads AI preparation instructions and table scope from the model. */
+    aiPrepGet: (params: AiPrepGetParams, options?: O) => run('ai.prep.get', params, options),
+    /** Saves AI instructions and table allow/exclude filters to the model as a reversible edit. */
+    aiPrepSet: (params: AiPrepSetParams, options?: O) => run('ai.prep.set', params, options),
+    /** Lists verified Q&A/AI answers stored on the model. */
+    aiVerifiedAnswersList: (params: VerifiedAnswersListParams, options?: O) => run('ai.verifiedAnswers.list', params, options),
+    /** Creates or updates a verified answer on the model as a reversible edit. */
+    aiVerifiedAnswersUpsert: (params: VerifiedAnswersUpsertParams, options?: O) => run('ai.verifiedAnswers.upsert', params, options),
+    /** Removes a verified answer from the model as a reversible edit. */
+    aiVerifiedAnswersRemove: (params: VerifiedAnswersRemoveParams, options?: O) => run('ai.verifiedAnswers.remove', params, options),
     /** Content-based format detection of a file or folder (signals, models, reports) without reading it fully. */
     docDetect: (params: PathParams, options?: O) => run('doc.detect', params, options),
     /** Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. */
@@ -6043,6 +7759,66 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     modelHierarchyDelete: (params: DeleteHierarchyParams, options?: O) => run('model.hierarchy.delete', params, options),
     /** Lists what refers to a table, column, measure or relationship: DAX, relationships, hierarchies, sort-by columns, roles and report fields. */
     modelDependencies: (params: DependenciesParams, options?: O) => run('model.dependencies', params, options),
+    /** Moves a measure to a different home table while preserving its ObjectId and lineageTag. */
+    modelMeasureMove: (params: ModelMeasureMoveParams, options?: O) => run('model.measure.move', params, options),
+    /** Changes a column's data type. */
+    modelColumnSetDataType: (params: ModelColumnSetDataTypeParams, options?: O) => run('model.column.setDataType', params, options),
+    /** Sets or clears a column's sort-by column, validating against cycles. */
+    modelColumnSetSortByColumn: (params: ModelColumnSetSortByColumnParams, options?: O) => run('model.column.setSortByColumn', params, options),
+    /** Applies a structured format (currency, percentage, comma, decimal digits, or custom) to a column or measure. */
+    modelObjectSetFormat: (params: ModelObjectSetFormatParams, options?: O) => run('model.object.setFormat', params, options),
+    /** Sets or clears the data category of a column, measure, or table. */
+    modelObjectSetDataCategory: (params: ModelObjectSetDataCategoryParams, options?: O) => run('model.object.setDataCategory', params, options),
+    /** Sets or clears a column's default summarization. */
+    modelColumnSetSummarizeBy: (params: ModelColumnSetSummarizeByParams, options?: O) => run('model.column.setSummarizeBy', params, options),
+    /** Marks or unmarks a table as a date table with an optional date key column and calendar options. */
+    modelTableMarkAsDateTable: (params: ModelTableMarkAsDateTableParams, options?: O) => run('model.table.markAsDateTable', params, options),
+    /** Creates a calculated date table marked with dataCategory = Time. */
+    modelTableCreateDateTable: (params: ModelTableCreateDateTableParams, options?: O) => run('model.table.createDateTable', params, options),
+    /** Updates a date table's date key column and calendar options. */
+    modelTableUpdateDateTable: (params: ModelTableUpdateDateTableParams, options?: O) => run('model.table.updateDateTable', params, options),
+    /** Creates a new grouped or binned calculated column from a source column. */
+    modelDataGroupCreate: (params: ModelDataGroupCreateParams, options?: O) => run('model.dataGroup.create', params, options),
+    /** Updates an existing data-group calculated column's bins or list buckets. */
+    modelDataGroupUpdate: (params: ModelDataGroupUpdateParams, options?: O) => run('model.dataGroup.update', params, options),
+    /** Scans model tables for matching key columns and optionally creates non-conflicting relationships. */
+    modelRelationshipAutodetect: (params: ModelRelationshipAutodetectParams, options?: O) => run('model.relationship.autodetect', params, options),
+    /** Creates a What-if numeric range parameter table (GENERATESERIES), SELECTEDVALUE measure, and optional slicer. */
+    modelParameterCreateNumericRange: (params: ModelParameterCreateNumericRangeParams, options?: O) => run('model.parameter.createNumericRange', params, options),
+    /** Creates a Field Parameter calculated table using NAMEOF and ParameterMetadata. */
+    modelParameterCreateFields: (params: ModelParameterCreateFieldsParams, options?: O) => run('model.parameter.createFields', params, options),
+    /** Creates a calculation group table with calculation items. */
+    modelCalcGroupCreate: (params: ModelCalcGroupCreateParams, options?: O) => run('model.calcGroup.create', params, options),
+    /** Updates calculation items, precedence, and selection expressions of a calculation group. */
+    modelCalcGroupUpdate: (params: ModelCalcGroupUpdateParams, options?: O) => run('model.calcGroup.update', params, options),
+    /** Returns the catalog of 30 standardized DAX quick-measure templates. */
+    modelMeasureQuickTemplates: (params: EmptyParams = {}, options?: O) => run('model.measure.quickTemplates', params, options),
+    /** Generates a standardized DAX quick measure from a template and adds it to the model. */
+    modelMeasureCreateQuick: (params: ModelMeasureCreateQuickParams, options?: O) => run('model.measure.createQuick', params, options),
+    /** Reads Q&A synonyms and reviewed terms from the model's culture linguistic metadata. */
+    qnaSchemaGet: (params: QnaSchemaGetParams, options?: O) => run('qna.schema.get', params, options),
+    /** Updates Q&A synonyms and reviewed terms in the model's culture linguistic metadata. */
+    qnaSchemaUpdate: (params: QnaSchemaUpdateParams, options?: O) => run('qna.schema.update', params, options),
+    /** Parses a YAML linguistic schema (Entities & Words) and saves it to the model. */
+    qnaSchemaImportYaml: (params: QnaSchemaImportYamlParams, options?: O) => run('qna.schema.importYaml', params, options),
+    /** Exports the model's Q&A synonyms as a YAML linguistic schema. */
+    qnaSchemaExportYaml: (params: QnaSchemaGetParams, options?: O) => run('qna.schema.exportYaml', params, options),
+    /** Creates a row-level / object-level security role in the model. */
+    securityRoleCreate: (params: SecurityRoleCreateParams, options?: O) => run('security.role.create', params, options),
+    /** Updates a security role's name, permissions, and RLS/OLS filters. */
+    securityRoleUpdate: (params: SecurityRoleUpdateParams, options?: O) => run('security.role.update', params, options),
+    /** Removes a security role from the model. */
+    securityRoleDelete: (params: SecurityRoleDeleteParams, options?: O) => run('security.role.delete', params, options),
+    /** Reads the Microsoft Purview sensitivity label metadata from the model. */
+    modelSensitivityGet: (params: ModelSensitivityGetParams, options?: O) => run('model.sensitivity.get', params, options),
+    /** Assigns or clears the sensitivity label on the model as a reversible edit. */
+    modelSensitivitySet: (params: ModelSensitivitySetParams, options?: O) => run('model.sensitivity.set', params, options),
+    /** Reads automatic page refresh change-detection settings from the model. */
+    modelChangeDetectionGet: (params: ModelChangeDetectionGetParams, options?: O) => run('model.changeDetection.get', params, options),
+    /** Configures automatic change detection (DirectQuery/composite) as a reversible edit. */
+    modelChangeDetectionSet: (params: ModelChangeDetectionSetParams, options?: O) => run('model.changeDetection.set', params, options),
+    /** Converts a live-connected (byConnection) report into a local editable composite model. */
+    modelEnableLocalModeling: (params: ModelEnableLocalModelingParams, options?: O) => run('model.enableLocalModeling', params, options),
     /** Moves a visual or a visual group (with the visuals in it) on its page as one undoable edit. */
     reportVisualMove: (params: MoveVisualParams, options?: O) => run('report.visual.move', params, options),
     /** Resizes a visual or a visual group (top-left corner fixed; the visuals in a group scale with it unless it scrolls) as one undoable edit. */
@@ -6057,6 +7833,96 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportClipboardPaste: (params: PasteVisualsParams, options?: O) => run('report.clipboard.paste', params, options),
     /** Copies formatting from a source visual onto a target visual or visual group (cascading to group members) in one undoable edit. */
     reportFormatPainterApply: (params: FormatPainterApplyParams, options?: O) => run('report.formatPainter.apply', params, options),
+    /** Adds a new blank page to a report as an undoable edit. */
+    reportPageCreate: (params: PageCreateParams, options?: O) => run('report.page.create', params, options),
+    /** Duplicates an existing report page and all its visuals. */
+    reportPageDuplicate: (params: PageDuplicateParams, options?: O) => run('report.page.duplicate', params, options),
+    /** Renames a report page's display name. */
+    reportPageRename: (params: PageRenameParams, options?: O) => run('report.page.rename', params, options),
+    /** Deletes a report page (refuses to delete the last remaining page). */
+    reportPageDelete: (params: PageDeleteParams, options?: O) => run('report.page.delete', params, options),
+    /** Reorders pages in a report using a full permutation of page IDs. */
+    reportPageReorder: (params: PageReorderParams, options?: O) => run('report.page.reorder', params, options),
+    /** Shows or hides a report page in reading view. */
+    reportPageSetVisibility: (params: PageSetVisibilityParams, options?: O) => run('report.page.setVisibility', params, options),
+    /** Returns typed dataRoles, conditions, mappings, and flags for built-in visuals. */
+    reportVisualCapabilities: (params: VisualCapabilitiesParams = {}, options?: O) => run('report.visual.capabilities', params, options),
+    /** Adds a visual, button, navigator, shape, textbox, image, or custom visual metadata container to a page. */
+    reportVisualCreate: (params: VisualCreateParams, options?: O) => run('report.visual.create', params, options),
+    /** Adds an image asset to the report's RegisteredResources package. */
+    reportResourceAddImage: (params: ResourceAddImageParams, options?: O) => run('report.resource.addImage', params, options),
+    /** Changes a visual's type and migrates compatible field projections. */
+    reportVisualSetType: (params: VisualSetTypeParams, options?: O) => run('report.visual.setType', params, options),
+    /** Validates dataRole constraints and adds a column or measure projection to a visual. */
+    reportVisualProjectionAdd: (params: ProjectionAddParams, options?: O) => run('report.visual.projection.add', params, options),
+    /** Removes a projection from a visual's data role. */
+    reportVisualProjectionRemove: (params: ProjectionRemoveParams, options?: O) => run('report.visual.projection.remove', params, options),
+    /** Moves a field projection within a role or to another compatible role. */
+    reportVisualProjectionMove: (params: ProjectionMoveParams, options?: O) => run('report.visual.projection.move', params, options),
+    /** Changes or clears the implicit aggregation of a column projection. */
+    reportVisualProjectionSetAggregation: (params: ProjectionSetAggregationParams, options?: O) => run('report.visual.projection.setAggregation', params, options),
+    /** Sets or clears the display name of a field projection on a visual. */
+    reportVisualProjectionRename: (params: ProjectionRenameParams, options?: O) => run('report.visual.projection.rename', params, options),
+    /** Returns the CY26SU08 base theme and all 23 built-in Power BI report themes. */
+    reportThemeListBuiltIn: (params: ThemeListBuiltInParams = {}, options?: O) => run('report.theme.listBuiltIn', params, options),
+    /** Applies one of the 23 built-in report themes over the CY26SU08 base theme. */
+    reportThemeSetBuiltIn: (params: ThemeSetBuiltInParams, options?: O) => run('report.theme.setBuiltIn', params, options),
+    /** Imports a Power BI theme JSON file or object into the report. */
+    reportThemeImport: (params: ThemeImportParams, options?: O) => run('report.theme.import', params, options),
+    /** Returns the report's active merged theme JSON and optionally writes it to disk. */
+    reportThemeExport: (params: ThemeExportParams, options?: O) => run('report.theme.export', params, options),
+    /** Applies a JSON patch (colors, textClasses, visualStyles) to the active report theme. */
+    reportThemeCustomize: (params: ThemeCustomizeParams, options?: O) => run('report.theme.customize', params, options),
+    /** Returns the Power BI report theme JSON Schema and optionally writes it to disk. */
+    reportThemeExportSchema: (params: ThemeExportSchemaParams = {}, options?: O) => run('report.theme.exportSchema', params, options),
+    /** Applies an Optimize tab preset (Interactivity, Query reduction, or Customize) to the report's slowDataSourceSettings. */
+    reportSettingsSetOptimizationPreset: (params: SetOptimizationPresetParams, options?: O) => run('report.settings.setOptimizationPreset', params, options),
+    /** Sets the ordered list of visual calculations on a visual (newVisualCalc). */
+    reportVisualCalcSet: (params: VisualCalcSetParams, options?: O) => run('report.visual.calc.set', params, options),
+    /** Configures sparkline columns on a table or matrix visual (insertSparklines). */
+    reportVisualSparklineSet: (params: VisualSparklineSetParams, options?: O) => run('report.visual.sparkline.set', params, options),
+    /** Returns the typed formatting cards and properties (Visual, General, and Page) for a visual type. */
+    reportVisualFormatCatalog: (params: VisualFormatCatalogParams, options?: O) => run('report.visual.format.catalog', params, options),
+    /** Sets or resets a formatting property on a visual's objects or containerObjects. */
+    reportVisualFormatSet: (params: VisualFormatSetParams, options?: O) => run('report.visual.format.set', params, options),
+    /** Resets a formatting property on a visual back to its theme default. */
+    reportVisualFormatReset: (params: VisualFormatResetParams, options?: O) => run('report.visual.format.reset', params, options),
+    /** Applies Gradient, Rules, Field Value, or Data Bars conditional formatting (`fx`) to a visual property. */
+    reportVisualFormatSetConditional: (params: VisualFormatSetConditionalParams, options?: O) => run('report.visual.format.setConditional', params, options),
+    /** Removes conditional formatting (`fx`) from a visual property. */
+    reportVisualFormatClearConditional: (params: VisualFormatResetParams, options?: O) => run('report.visual.format.clearConditional', params, options),
+    /** Sets or resets a page formatting property (canvas size, background, wallpaper). */
+    reportPageFormatSet: (params: PageFormatSetParams, options?: O) => run('report.page.format.set', params, options),
+    /** Sets or clears the cross-filter interaction mode (filter, highlight, none, default) between two visuals. */
+    reportInteractionsSet: (params: InteractionsSetParams, options?: O) => run('report.interactions.set', params, options),
+    /** Toggles whether drilling in a visual filters other visuals on the page. */
+    reportVisualSetDrillFilterOtherVisuals: (params: VisualSetDrillFilterParams, options?: O) => run('report.visual.setDrillFilterOtherVisuals', params, options),
+    /** Brings forward, brings to front, sends backward, or sends to back selected visuals. */
+    reportVisualReorderZ: (params: VisualReorderZParams, options?: O) => run('report.visual.reorderZ', params, options),
+    /** Aligns selected visuals to the page (when 1 visual) or selection bounds (when 2+ visuals). */
+    reportVisualAlign: (params: VisualAlignParams, options?: O) => run('report.visual.align', params, options),
+    /** Evenly distributes 3 or more selected visuals horizontally or vertically. */
+    reportVisualDistribute: (params: VisualDistributeParams, options?: O) => run('report.visual.distribute', params, options),
+    /** Groups 2 or more visuals into a visual group. */
+    reportVisualGroup: (params: VisualGroupParams, options?: O) => run('report.visual.group', params, options),
+    /** Dissolves a visual group, returning its direct children to the page. */
+    reportVisualUngroup: (params: VisualUngroupParams, options?: O) => run('report.visual.ungroup', params, options),
+    /** Merges 2 or more visual groups into the first group. */
+    reportVisualMergeGroups: (params: VisualMergeGroupsParams, options?: O) => run('report.visual.mergeGroups', params, options),
+    /** Saves or clears the 9:16 mobile layout configuration for a report page. */
+    reportPageSetMobileLayout: (params: PageSetMobileLayoutParams, options?: O) => run('report.page.setMobileLayout', params, options),
+    /** Adds a new bookmark to the report. */
+    reportBookmarkCreate: (params: BookmarkCreateParams, options?: O) => run('report.bookmark.create', params, options),
+    /** Updates an existing bookmark's options or captured exploration state. */
+    reportBookmarkUpdate: (params: BookmarkUpdateParams, options?: O) => run('report.bookmark.update', params, options),
+    /** Renames a bookmark or bookmark group. */
+    reportBookmarkRename: (params: BookmarkRenameParams, options?: O) => run('report.bookmark.rename', params, options),
+    /** Deletes a bookmark or bookmark group from the report. */
+    reportBookmarkDelete: (params: BookmarkDeleteParams, options?: O) => run('report.bookmark.delete', params, options),
+    /** Groups one or more bookmarks into a bookmark group. */
+    reportBookmarkGroup: (params: BookmarkGroupParams, options?: O) => run('report.bookmark.group', params, options),
+    /** Assigns or clears a slicer's sync group across pages. */
+    reportSlicerSetSyncGroup: (params: SlicerSetSyncGroupParams, options?: O) => run('report.slicer.setSyncGroup', params, options),
     /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
     reportStatePersist: (params: PersistStateParams, options?: O) => run('report.state.persist', params, options),
     /** Applies a group of document edits atomically as one undoable history step. */
@@ -6119,6 +7985,32 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     mComplete: (params: MCompleteParams, options?: O) => run('m.complete', params, options),
     /** Lays out an M query or section within a line width, one let step per line, keeping comments and meaning (only whitespace changes); idempotent, nothing is evaluated. */
     mFormat: (params: MFormatParams, options?: O) => run('m.format', params, options),
+    /** Lists all M-partitioned tables and named M expressions/parameters with their parsed let-steps. */
+    queryList: (params: QueryListParams, options?: O) => run('query.list', params, options),
+    /** Creates a new named M query or Power Query parameter as an undoable edit. */
+    queryCreate: (params: QueryCreateParams, options?: O) => run('query.create', params, options),
+    /** Updates a table's M partition or a named M expression/parameter as an undoable edit. */
+    queryUpdate: (params: QueryUpdateParams, options?: O) => run('query.update', params, options),
+    /** Deletes a named M expression/parameter or M-partitioned table as an undoable edit. */
+    queryDelete: (params: QueryDeleteParams, options?: O) => run('query.delete', params, options),
+    /** Parses an M expression into its top-level let-steps. */
+    querySteps: (params: QueryStepsParams, options?: O) => run('query.steps', params, options),
+    /** Evaluates an M query (or an intermediate let-step) and returns preview rows, schema, and optional column quality/distribution profiles. */
+    queryPreview: (params: QueryPreviewParams, options?: O) => run('query.preview', params, options),
+    /** Applies a structured Power Query transformation (promote headers, filter, sort, group, rename, replace, etc.) to an M expression. */
+    queryApplyTransform: (params: QueryApplyTransformParams, options?: O) => run('query.applyTransform', params, options),
+    /** Creates a new model table from inline grid data using Power BI Desktop's compressed Table.FromRows M pattern and loads it into the engine. */
+    queryEnterData: (params: QueryEnterDataParams, options?: O) => run('query.enterData', params, options),
+    /** Inspects a local CSV, Excel, JSON, XML, Parquet, or Folder source through PathPolicy and returns Navigator items with preview rows and M queries. */
+    dataPreviewLocalSource: (params: PreviewLocalSourceParams, options?: O) => run('data.previewLocalSource', params, options),
+    /** Imports a local CSV, Excel, JSON, XML, Parquet, or Folder source into a new model table and loads its data. */
+    dataImportLocalSource: (params: ImportLocalSourceParams, options?: O) => run('data.importLocalSource', params, options),
+    /** Lists up to 15 recently used data sources with UTF-16 truncated titles (100) and tooltips (512). */
+    dataRecentSourcesList: (params: RecentSourcesListParams = {}, options?: O) => run('data.recentSources.list', params, options),
+    /** Removes an entry from the recent data sources list. */
+    dataRecentSourcesRemove: (params: RecentSourcesRemoveParams, options?: O) => run('data.recentSources.remove', params, options),
+    /** Clears all entries from the recent data sources list. */
+    dataRecentSourcesClear: (params: RecentSourcesClearParams = {}, options?: O) => run('data.recentSources.clear', params, options),
     /** What Microsoft's TMDL reader rejects in TMDL files: unknown keywords, wrong forms and values, levels, duplicates and unresolved references, with the closest name. */
     tmdlDiagnostics: (params: TmdlDiagnosticsParams, options?: O) => run('tmdl.diagnostics', params, options),
     /** The TMDL keywords, values and object names that fit at a cursor, as Microsoft's TMDL reader accepts them there, best match first, with the text to insert. */
@@ -6127,6 +8019,8 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     tmdlHover: (params: TmdlHoverParams, options?: O) => run('tmdl.hover', params, options),
     /** Lays out a TMDL file as Power BI Desktop writes it: indentation, spacing, blank lines, expression blocks; only white space changes, checked by reading the result back. */
     tmdlFormat: (params: TmdlFormatParams, options?: O) => run('tmdl.format', params, options),
+    /** Parses edited TMDL scripts and atomically replaces the semantic model as a single undoable transaction. */
+    tmdlApply: (params: TmdlApplyParams, options?: O) => run('tmdl.apply', params, options),
     /** Renders a report page to SVG or PNG (inline, base64 for PNG, or to outputPath) with per-visual status; loads the data on first use. */
     renderPage: (params: RenderPageParams, options?: O) => run('render.page', params, options),
     /** Renders one visual of a page, cropped to its container, to SVG or PNG (with the page's filters, slicers and interactions). */
@@ -6179,6 +8073,10 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     canvasDrillthrough: (params: CanvasDrillthroughParams, options?: O) => run('canvas.drillthrough', params, options),
     /** The page's current interaction state (slicer selections, cross-filter) and view state, as JSON. */
     canvasState: (params: CanvasPageParams, options?: O) => run('canvas.state', params, options),
+    /** Pauses or resumes visual query execution on the report canvas (Optimize → Pause visuals). */
+    canvasSetPaused: (params: CanvasSetPausedParams, options?: O) => run('canvas.setPaused', params, options),
+    /** Forces a fresh query and render of every visible visual on the page, even when visuals are paused. */
+    canvasRefreshVisuals: (params: CanvasPageParams, options?: O) => run('canvas.refreshVisuals', params, options),
     /** Writes one table's data as CSV or Parquet (with model metadata); loads the data on first use. */
     exportTable: (params: ExportTableParams, options?: O) => run('export.table', params, options),
     /** Exports a visual's summarized data or its underlying rows as CSV, with the page's filters, slicers and selections applied. */
@@ -6211,5 +8109,7 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     aiApiKeySet: (params: ApiKeySetParams, options?: O) => run('ai.apiKey.set', params, options),
     /** Deletes a provider's API key from the OS keychain (DASHCRAFT_AI_API_KEY is not affected). Not available to agents. */
     aiApiKeyClear: (params: ApiKeyClearParams, options?: O) => run('ai.apiKey.clear', params, options),
+    /** Answers model questions and proposes visuals or DAX measures using local model metadata, AI prep scope, and verified answers (no network). */
+    aiAssist: (params: AiAssistParams, options?: O) => run('ai.assist', params, options),
   }
 }

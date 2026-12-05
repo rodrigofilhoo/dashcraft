@@ -28,6 +28,7 @@
     zoom,
     onzoom,
     fitToken,
+    oncreateRelationship,
   }: {
     tree: ModelTreeDto | null
     diagram: ModelDiagramDto | null
@@ -38,6 +39,7 @@
     onzoom: (percent: number) => void
     /** Bumped by the status bar's "Fit to screen". */
     fitToken: number
+    oncreateRelationship?: (fromTable: string, fromColumn: string, toTable: string, toColumn: string) => void
   } = $props()
 
   const CARD_W = 220
@@ -255,16 +257,64 @@
 
   // Panning: drag the background.
   let drag = $state<{ x: number; y: number; px: number; py: number } | null>(null)
+  let colDrag = $state<{
+    fromTable: string
+    fromColumn: string
+    startX: number
+    startY: number
+    curX: number
+    curY: number
+  } | null>(null)
+
+  function toWorld(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = viewport?.getBoundingClientRect()
+    if (!rect) return { x: 0, y: 0 }
+    return {
+      x: (clientX - rect.left - pan.x) / scale,
+      y: (clientY - rect.top - pan.y) / scale,
+    }
+  }
+
+  function startColDrag(event: PointerEvent, tableName: string, colName: string) {
+    if (!oncreateRelationship || event.button !== 0) return
+    const pt = toWorld(event.clientX, event.clientY)
+    colDrag = {
+      fromTable: tableName,
+      fromColumn: colName,
+      startX: pt.x,
+      startY: pt.y,
+      curX: pt.x,
+      curY: pt.y,
+    }
+  }
+
   function pointerdown(event: PointerEvent) {
     if ((event.target as Element).closest('.card, .rel-hit') || event.button !== 0) return
     drag = { x: event.clientX, y: event.clientY, px: pan.x, py: pan.y }
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   }
   function pointermove(event: PointerEvent) {
+    if (colDrag) {
+      const pt = toWorld(event.clientX, event.clientY)
+      colDrag = { ...colDrag, curX: pt.x, curY: pt.y }
+      return
+    }
     if (!drag) return
     pan = { x: drag.px + event.clientX - drag.x, y: drag.py + event.clientY - drag.y }
   }
-  function pointerup() {
+  function pointerup(event: PointerEvent) {
+    if (colDrag) {
+      const moved = Math.hypot(colDrag.curX - colDrag.startX, colDrag.curY - colDrag.startY)
+      if (moved > 8) {
+        const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-column]') as HTMLElement | null
+        const toTable = hit?.dataset.table
+        const toColumn = hit?.dataset.column
+        if (toTable && toColumn && toTable !== colDrag.fromTable) {
+          oncreateRelationship?.(colDrag.fromTable, colDrag.fromColumn, toTable, toColumn)
+        }
+      }
+      colDrag = null
+    }
     drag = null
   }
 
@@ -360,6 +410,15 @@
               </g>
             </g>
           {/each}
+          {#if colDrag && Math.hypot(colDrag.curX - colDrag.startX, colDrag.curY - colDrag.startY) > 8}
+            <line
+              class="rel-line preview"
+              x1={colDrag.startX}
+              y1={colDrag.startY}
+              x2={colDrag.curX}
+              y2={colDrag.curY}
+            />
+          {/if}
         </svg>
         {#each cards as c (c.table.id)}
           <div class="card" class:selected={selected === c.table.id} class:hidden-table={c.table.hidden} style:left={`${c.x}px`} style:top={`${c.y}px`} style:width={`${c.w}px`} style:height={`${c.h}px`}>
@@ -379,7 +438,11 @@
             {#if !c.collapsed}
               <ul class="fields">
                 {#each c.rows as row (row.id)}
-                  <li>
+                  <li
+                    data-table={!row.measure ? c.table.name : undefined}
+                    data-column={!row.measure ? row.name : undefined}
+                    onpointerdown={(ev) => !row.measure && startColDrag(ev, c.table.name, row.name)}
+                  >
                     <Tooltip text={row.name} placement="right">
                       <ListRow
                         selected={selected === row.id}

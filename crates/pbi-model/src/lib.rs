@@ -49,13 +49,23 @@ pub mod semantic;
 pub(crate) mod test_support;
 
 pub use command::{
-    AddVisuals, Applied, ChangeEvent, Command, CommandError, CommandGroup, CreateColumn,
-    CreateHierarchy, CreateMeasure, CreateRelationship, CreateTable, DeleteColumn, DeleteHierarchy,
-    DeleteMeasure, DeleteRelationship, DeleteTable, DeleteVisuals, History, HistoryResult,
-    MoveVisual, RenameColumn, RenameExpression, RenameMeasure, RenameTable, ReplaceObjects,
-    SetColumnProperties, SetDescription, SetFilterDefinition, SetMeasureExpression,
-    SetMeasureProperties, SetRelationshipProperties, SetTableDefinition, SetVisualFormatting,
-    SetVisualObjects, SetVisualPosition, Snapshot,
+    AddResourceItem, AddVisuals, AlignDirection, AlignVisuals, Applied, CALENDAR_OPTIONS_KEY,
+    CalendarOptions, ChangeEvent, Command, CommandError, CommandGroup, CreateBookmark,
+    CreateCalculationGroup, CreateColumn, CreateDataGroup, CreateHierarchy, CreateMeasure,
+    CreatePage, CreateRelationship, CreateRole, CreateTable, DATA_GROUP_ANNOTATION,
+    DataGroupBucket, DataGroupSpec, DeleteBookmark, DeleteColumn, DeleteHierarchy, DeleteMeasure,
+    DeletePage, DeleteRelationship, DeleteRole, DeleteTable, DeleteVisuals, DistributeAxis,
+    DistributeVisuals, DuplicatePage, EnableLocalModeling, GroupBookmarks, GroupVisuals, History,
+    HistoryResult, MergeVisualGroups, MoveMeasure, MoveVisual, RenameBookmark, RenameColumn,
+    RenameExpression, RenameMeasure, RenamePage, RenameTable, ReorderPages, ReorderVisualZ,
+    ReplaceModel, ReplaceObjects, SetCalculationGroup, SetColumnDataType, SetColumnProperties,
+    SetColumnSummarizeBy, SetDataCategory, SetDateTable, SetDescription, SetFilterDefinition,
+    SetLinguisticMetadata, SetMeasureExpression, SetMeasureProperties, SetPageExtraProp,
+    SetPageFormat, SetPageVisibility, SetRelationshipProperties, SetReportExtra, SetReportTheme,
+    SetSortByColumn, SetStructuredFormat, SetTableDefinition, SetVisualExtraProp, SetVisualFormat,
+    SetVisualFormatting, SetVisualInteractions, SetVisualObjects, SetVisualPosition,
+    SetVisualProjections, SetVisualType, Snapshot, StructuredFormat, UngroupVisuals,
+    UpdateBookmark, UpdateDataGroup, UpdateRole, ZOrderMode, order_model_changes,
 };
 pub use document::{
     Diagnostic, Document, ModelStatus, ObjectKind, ObjectPath, ObjectRef, PartInfo, Severity,

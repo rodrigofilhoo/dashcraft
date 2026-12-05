@@ -577,6 +577,20 @@ impl Interp {
             return Ok(v);
         }
         if let Some(v) = self.library.get(name) {
+            if self.opts.local_files.is_none()
+                && matches!(
+                    name,
+                    "File.Contents"
+                        | "Folder.Files"
+                        | "Folder.Contents"
+                        | "Excel.Workbook"
+                        | "Xml.Tables"
+                        | "Xml.Document"
+                        | "Parquet.Document"
+                )
+            {
+                return Err(stdlib::unknown_name(name));
+            }
             return Ok(Lazy::Value(v.clone()));
         }
         Err(stdlib::unknown_name(name))

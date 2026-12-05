@@ -9,7 +9,9 @@
 use std::collections::HashSet;
 
 use super::edit::{changed, swap};
-use super::rename::{check_measure_name, check_report_measures, validate_name};
+use super::rename::{
+    check_measure_name, check_report_measures, validate_name, validate_table_name,
+};
 use super::snapshot::{ReplaceObjects, Snapshot};
 use super::{Applied, ChangeEvent, Command, CommandError, expect_kind, model, model_mut};
 use crate::document::{Document, ObjectKind, ObjectPath};
@@ -862,13 +864,12 @@ impl CreateTable {
 impl Command for CreateTable {
     fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
         let new = &self.table;
-        let calculated = new.partitions.len() == 1
+        let valid_kind = new.partitions.len() == 1
             && new.calculation_group.is_none()
-            && new.kind() == TableKind::CalculatedTable;
-        if !calculated {
+            && matches!(new.kind(), TableKind::CalculatedTable | TableKind::Regular);
+        if !valid_kind {
             return Err(CommandError::Rejected(
-                "only calculated tables can be created: one partition with a DAX expression"
-                    .to_owned(),
+                "tables can only be created with one calculated (DAX) or M partition".to_owned(),
             ));
         }
         if !new.measures.is_empty() || !new.hierarchies.is_empty() {
@@ -877,7 +878,7 @@ impl Command for CreateTable {
                 new.name
             )));
         }
-        validate_name(&new.name)?;
+        validate_table_name(&new.name)?;
         if let Some(other) = model(doc)?.table(&new.name) {
             return Err(CommandError::NameConflict {
                 name: new.name.clone(),
@@ -892,12 +893,20 @@ impl Command for CreateTable {
         }
         for (i, column) in new.columns.iter().enumerate() {
             validate_name(&column.name)?;
-            if !matches!(
-                column.kind,
-                ColumnKind::CalculatedTableColumn { .. } | ColumnKind::Calculated { .. }
-            ) {
+            let valid_col = match new.kind() {
+                TableKind::CalculatedTable => matches!(
+                    column.kind,
+                    ColumnKind::CalculatedTableColumn { .. } | ColumnKind::Calculated { .. }
+                ),
+                TableKind::Regular => matches!(
+                    column.kind,
+                    ColumnKind::Data { .. } | ColumnKind::Calculated { .. }
+                ),
+                _ => false,
+            };
+            if !valid_col {
                 return Err(CommandError::Rejected(format!(
-                    "column '{}': a calculated table's columns come from its expression or are calculated",
+                    "column '{}': invalid column kind for this table",
                     column.name
                 )));
             }

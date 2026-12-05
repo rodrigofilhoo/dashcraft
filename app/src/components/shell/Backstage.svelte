@@ -47,6 +47,7 @@
     canExport = false,
     onexport,
     oncompare = null,
+    onpublish = null,
     onoptions,
     aiEnabled = false,
   }: {
@@ -73,6 +74,8 @@
     onexport?: (kind: 'pbip' | 'pbit') => void
     /** File → Compare: with the files on disk or a picked file or folder; `null` without a document. */
     oncompare?: ((against: 'disk' | 'file' | 'folder') => void) | null
+    /** File → Publish: opt-in publish dialog; `null` without a document. */
+    onpublish?: (() => void) | null
     /** Options and settings → Options (the AI page). */
     onoptions?: () => void
     /** The opt-in AI features are on (shown on the Options entry). */
@@ -92,7 +95,7 @@
     { id: 'import', label: 'Import', icon: 'importTheme', enabled: false },
     { id: 'export', label: 'Export', icon: 'export', section: 'export', enabled: true },
     { id: 'compare', label: 'Compare', icon: 'arrowBoth', section: 'compare', enabled: true },
-    { id: 'publish', label: 'Publish', icon: 'publish', enabled: false },
+    { id: 'publish', label: 'Publish', icon: 'publish', enabled: !!onpublish, onclick: () => onpublish?.(), title: 'Publish model and reports to Power BI / Fabric (opt-in)' },
     null,
     { id: 'options', label: 'Options and settings', icon: 'settings', section: 'options', enabled: true, badge: aiEnabled ? 'AI' : undefined },
     { id: 'about', label: 'Get help', icon: 'help', section: 'about', enabled: true },

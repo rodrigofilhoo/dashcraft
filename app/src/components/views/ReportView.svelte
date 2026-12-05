@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { EmptyState, Icon, Link, Tooltip } from '../../lib/craft'
+  import { Button, EmptyState, Icon, Link, Text, Tooltip } from '../../lib/craft'
   import MeasuresPanel from './MeasuresPanel.svelte'
   import ReportCanvas from './ReportCanvas.svelte'
   import type { CanvasAction, FilterDto, FilterSpec, MeasureValue, PageDto, RenderedPage, ReportDto, VisualDto } from '../../lib/backend'
@@ -33,12 +33,21 @@
     formatPainterSourceVisual = null,
     canPasteVisual = false,
     canEditReport = false,
+    gridlines = false,
+    snapToGrid = false,
+    lockObjects = false,
+    editInteractionsMode = false,
+    mobileLayoutMode = false,
+    onsetinteraction,
+    onsavemobilelayout,
     oncanvasrendered,
     oncanvasaction,
     oncanvaserror,
     onformatpainterapply,
     onformatpaintercancel,
     onvisualcontextaction,
+    onmovevisual,
+    onresizevisual,
   }: {
     report: ReportDto | null
     page: PageDto | null
@@ -67,12 +76,21 @@
     formatPainterSourceVisual?: string | null
     canPasteVisual?: boolean
     canEditReport?: boolean
+    gridlines?: boolean
+    snapToGrid?: boolean
+    lockObjects?: boolean
+    editInteractionsMode?: boolean
+    mobileLayoutMode?: boolean
+    onsetinteraction?: (sourceVisual: string, targetVisual: string, mode: 'filter' | 'highlight' | 'none') => void
+    onsavemobilelayout?: (layout: { visuals: Array<{ name: string; x: number; y: number; width: number; height: number; hidden: boolean }> }) => void
     oncanvasrendered?: (page: RenderedPage) => void
     oncanvasaction?: (action: CanvasAction) => void
     oncanvaserror?: (message: string) => void
     onformatpainterapply?: (visual: VisualDto) => void
     onformatpaintercancel?: () => void
     onvisualcontextaction?: (action: 'cut' | 'copy' | 'paste' | 'formatPainter' | 'delete', visual: VisualDto | null) => void
+    onmovevisual?: (visualName: string, x: number, y: number) => void
+    onresizevisual?: (visualName: string, x: number, y: number, width: number, height: number) => void
   } = $props()
 
   const PAD = 24
@@ -131,29 +149,88 @@
     <div class="surround">
       <EmptyState icon="report" title="The report has no pages." />
     </div>
+  {:else if mobileLayoutMode}
+    <div class="surround">
+      <div class="pad">
+        <div class="mobile-frame">
+          <div class="mobile-head">
+            <Text role="body-strong">Mobile layout (9:16)</Text>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!canEditReport}
+              onclick={() => {
+                const visuals = page.visuals.map((v, idx) => ({
+                  name: v.name,
+                  x: 8,
+                  y: 8 + idx * 140,
+                  width: 308,
+                  height: 132,
+                  hidden: v.hidden,
+                }))
+                onsavemobilelayout?.({ visuals })
+              }}
+            >
+              Save mobile layout
+            </Button>
+          </div>
+          <div class="mobile-canvas">
+            {#each page.visuals as v (v.id)}
+              <div class="mobile-card" class:hidden-visual={v.hidden}>
+                <Text role="body-strong">{label(v)}</Text>
+                <Text role="label" shade="muted">{v.visualType}</Text>
+              </div>
+            {/each}
+          </div>
+        </div>
+      </div>
+    </div>
   {:else if canvasMode === 'wireframe'}
     <div class="surround" class:fit={zoomMode === 'fitPage'} bind:clientWidth={viewportWidth} bind:clientHeight={viewportHeight} bind:this={surround}>
       <div class="pad">
-        <ReportCanvas
-          {report}
-          {page}
-          {zoom}
-          {filters}
-          {dataVersion}
-          {selectedVisualId}
-          {onselectvisual}
-          incoming={canvasIncoming}
-          {formatPainterActive}
-          {formatPainterSourceVisual}
-          {canPasteVisual}
-          {canEditReport}
-          onrendered={oncanvasrendered}
-          onaction={oncanvasaction}
-          onerror={oncanvaserror}
-          {onformatpainterapply}
-          {onformatpaintercancel}
-          {onvisualcontextaction}
-        />
+        <div class="canvas-stage">
+          <ReportCanvas
+            {report}
+            {page}
+            {zoom}
+            {filters}
+            {dataVersion}
+            {selectedVisualId}
+            {onselectvisual}
+            incoming={canvasIncoming}
+            {formatPainterActive}
+            {formatPainterSourceVisual}
+            {canPasteVisual}
+            {canEditReport}
+            {gridlines}
+            {snapToGrid}
+            {lockObjects}
+            onrendered={oncanvasrendered}
+            onaction={oncanvasaction}
+            onerror={oncanvaserror}
+            {onformatpainterapply}
+            {onformatpaintercancel}
+            {onvisualcontextaction}
+            {onmovevisual}
+            {onresizevisual}
+          />
+          {#if editInteractionsMode && selectedVisualId !== null}
+            {@const src = page.visuals.find((v) => v.id === selectedVisualId)}
+            {#if src}
+              {#each page.visuals.filter((v) => v.id !== selectedVisualId && !v.hidden) as target (target.id)}
+                <div
+                  class="interaction-overlay"
+                  style:left={`${target.position.x * zoom}px`}
+                  style:top={`${Math.max(0, target.position.y * zoom - 24)}px`}
+                >
+                  <Button size="sm" variant="subtle" onclick={() => onsetinteraction?.(src.name, target.name, 'filter')}>Filter</Button>
+                  <Button size="sm" variant="subtle" onclick={() => onsetinteraction?.(src.name, target.name, 'highlight')}>Highlight</Button>
+                  <Button size="sm" variant="subtle" onclick={() => onsetinteraction?.(src.name, target.name, 'none')}>None</Button>
+                </div>
+              {/each}
+            {/if}
+          {/if}
+        </div>
       </div>
     </div>
   {:else}
@@ -362,5 +439,59 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     vertical-align: bottom;
+  }
+
+  .hidden-visual {
+    opacity: 0.65;
+  }
+
+  .canvas-stage {
+    position: relative;
+  }
+
+  .interaction-overlay {
+    position: absolute;
+    display: flex;
+    gap: var(--dc-space-gap-tight);
+    padding: var(--dc-space-gap-tight);
+    background: var(--dc-surface-panel);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    box-shadow: var(--dc-shadow-popup);
+  }
+
+  .mobile-frame {
+    --dc-const-mobile-w: 324px; /* const: largura 9:16 do editor mobile */
+    --dc-const-mobile-h: 576px; /* const: altura 9:16 do editor mobile */
+    display: flex;
+    flex-direction: column;
+    gap: var(--dc-space-gap-item);
+    width: var(--dc-const-mobile-w);
+  }
+
+  .mobile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mobile-canvas {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dc-space-gap-item);
+    min-height: var(--dc-const-mobile-h);
+    padding: var(--dc-space-pad-control);
+    background: var(--dc-surface-panel);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-panel);
+  }
+
+  .mobile-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dc-space-gap-tight);
+    padding: var(--dc-space-pad-control);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
   }
 </style>

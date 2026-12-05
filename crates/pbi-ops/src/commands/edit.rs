@@ -158,7 +158,7 @@ impl Command for ModelSetMeasureExpression {
 /// # Errors
 /// `invalidParams` for a missing or contradictory target, `notFound`,
 /// `noDocument` without a semantic model.
-fn model_object(
+pub(super) fn model_object(
     session: &Session,
     object_id: Option<u64>,
     table: Option<&str>,
@@ -914,7 +914,7 @@ impl Command for ReportVisualResize {
 }
 
 /// The measure named by `measureId`, or by `table` and `measure`.
-fn measure_target(
+pub(super) fn measure_target(
     session: &Session,
     measure_id: Option<u64>,
     table: Option<&str>,
@@ -2556,7 +2556,7 @@ async fn delete_object(
 }
 
 /// A column: `columnId`, or `table` and `column`.
-fn column_target(
+pub(super) fn column_target(
     session: &Session,
     column_id: Option<u64>,
     table: Option<&str>,
@@ -2574,7 +2574,7 @@ fn column_target(
 }
 
 /// A table: `tableId` or `table`.
-fn table_target(
+pub(super) fn table_target(
     session: &Session,
     table_id: Option<u64>,
     table: Option<&str>,
@@ -3990,7 +3990,10 @@ impl Command for DocumentApplyEdits {
         let session = entry.session();
         let mut warnings = Vec::new();
         let mut group = CommandGroup::new(label);
-        for edit in params.edits {
+        let ordered_edits = pbi_model::order_model_changes(params.edits, |e| {
+            matches!(e, EditOperation::RenameObject { .. })
+        });
+        for edit in ordered_edits {
             group = match edit {
                 EditOperation::SetMeasureExpression {
                     measure_id,

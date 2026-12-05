@@ -420,15 +420,29 @@ values of the `ORDERBY`/`PARTITIONBY` columns (one table) are used.
 | `CUSTOMDATA` | supported | The configured custom data; BLANK when none. |
 | `NAMEOF` | partial | Name of a measure, fully qualified column or table as DAX text in the model's spelling, the table always quoted (`'Sales'[Qty]`; `'` doubled, `]` as `]]`); component keyword `TABLE`, `COLUMN`, `MEASURE`, `FULL`, `SELF` or `PARENT`, with Power BI Desktop's errors for other arguments (checked against Desktop 2.159). Calendar references are not supported. |
 
+## Visual calculations
+
+| Function | Status | Notes |
+|---|---|---|
+| `RUNNINGSUM` | supported | Cumulative sum along the visual calculation grid (or active row iterator). |
+| `MOVINGAVERAGE` | supported | Moving average over `windowSize` rows along the visual axis. |
+| `PREVIOUS` | supported | Row `steps` before the current row (`1` by default). |
+| `NEXT` | supported | Row `steps` after the current row (`1` by default). |
+| `FIRST` | supported | First row of the visual axis. |
+| `LAST` | supported | Last row of the visual axis. |
+| `COLLAPSE` | supported | Parent level in a visual calculation hierarchy. |
+| `COLLAPSEALL` | supported | Root / grand-total level in a visual calculation hierarchy. |
+| `EXPAND` | supported | Child rows one level deeper in a visual calculation hierarchy. |
+| `EXPANDALL` | supported | Leaf descendant rows in a visual calculation hierarchy. |
+| `LOOKUP` | supported | First visual row matching `(column, value)` pairs. |
+
 ## Not supported yet (selection)
 
 Commonly seen functions that still return `UnsupportedFunction`:
 `NONVISUAL`, `SUBSTITUTEWITHINDEX`, `SAMPLE`, `ALLCROSSFILTERED`,
 `ROLLUP`/`ROLLUPISSUBTOTAL` (in `SUMMARIZE`), `LINEST`/`LINESTX`,
 `TOCSV`/`TOJSON`, `COLUMNSTATISTICS`, other financial functions (`XIRR`,
-`XNPV`, …), `EXPAND`/`COLLAPSE`/visual-calculation-only functions
-(`RUNNINGSUM`, `MOVINGAVERAGE`, `PREVIOUS`, `NEXT`, `FIRST`, `LAST`),
-`INFO.*` DMV functions.
+`XNPV`, …), `INFO.*` DMV functions.
 
 ## Numeric conventions
 

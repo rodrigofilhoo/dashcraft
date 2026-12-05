@@ -419,3 +419,45 @@ fn inputs_match_visible_value_columns() {
     );
     assert_eq!(find_input(&metas, &col("Region")), None);
 }
+
+#[test]
+fn extended_cf_parses_titles_headers_totals_cards_gauges_kpis_and_legend() {
+    let mut v = visual(
+        "tableEx",
+        json!({
+            "columnHeaders": [{"properties": {"fontColor": color_expr(measure("T", "HeaderColor"))}}],
+            "total": [{"properties": {"backColor": color_expr(measure("T", "TotalBg"))}}],
+        }),
+    );
+    v.container_objects = json!({
+        "title": [{"properties": {"fontColor": color_expr(measure("T", "TitleColor"))}}],
+    });
+    let ext = ExtendedCfSpec::parse(&v);
+    assert!(ext.container_rule("title", "fontColor").is_some());
+    assert!(
+        ext.visual_rule("columnHeaders", "fontColor", None)
+            .is_some()
+    );
+    assert!(ext.visual_rule("total", "backColor", None).is_some());
+    assert_eq!(ext.field_inputs().len(), 3);
+
+    let gauge = visual(
+        "gauge",
+        json!({"dataPoint": [{"properties": {"fill": color_expr(measure("T", "GaugeFill"))}}]}),
+    );
+    assert!(
+        ExtendedCfSpec::parse(&gauge)
+            .visual_rule("dataPoint", "fill", None)
+            .is_some()
+    );
+
+    let kpi = visual(
+        "kpi",
+        json!({"indicator": [{"properties": {"color": color_expr(measure("T", "KpiColor"))}}]}),
+    );
+    assert!(
+        ExtendedCfSpec::parse(&kpi)
+            .visual_rule("indicator", "color", None)
+            .is_some()
+    );
+}

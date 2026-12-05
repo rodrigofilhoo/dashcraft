@@ -136,6 +136,7 @@ pub mod export;
 mod filters;
 mod identifiers;
 mod options;
+pub mod pq;
 mod query;
 mod recalc;
 pub mod refresh;
@@ -167,12 +168,16 @@ pub use filters::{
 };
 pub use identifiers::{IdentifierGenerator, RandomIdentifiers, SequentialIdentifiers};
 pub use options::{
-    CsvOptions, CsvSource, ProgressFn, RefreshOptions, RefreshSource, SessionLimits, SessionOptions,
+    CsvOptions, CsvSource, ProgressFn, RefreshMode, RefreshOptions, RefreshSource, SessionLimits,
+    SessionOptions,
 };
 pub use pbi_dax::service as dax_service;
 pub use pbi_engine::{CancellationToken, ColumnStats, PageRequest, SortSpec, Value};
 pub use pbi_m::service as m_service;
-pub use pbi_m::{Clock, FixedClock, SystemClock};
+pub use pbi_m::{
+    Clock, EvalOptions, FixedClock, LimitKind, LocalFileEntry, LocalFileResolver, MError,
+    SystemClock, compress_deflate_base64,
+};
 pub use query::{MeasureValue, value_to_json};
 pub use refresh::mquery::m_environment;
 pub use report::{

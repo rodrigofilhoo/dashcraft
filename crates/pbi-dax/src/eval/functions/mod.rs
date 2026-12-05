@@ -14,6 +14,7 @@ mod special;
 mod stats;
 mod tables;
 mod time;
+mod visual_calc;
 mod window;
 
 pub(crate) use aggregate::{cmp_keys, sort_positions};
@@ -67,6 +68,7 @@ fn registry() -> &'static HashMap<&'static str, Builtin> {
             .chain(time::BUILTINS)
             .chain(stats::BUILTINS)
             .chain(window::BUILTINS)
+            .chain(visual_calc::BUILTINS)
             .chain(model::BUILTINS)
             .chain(math::BUILTINS)
             .chain(distributions::BUILTINS)

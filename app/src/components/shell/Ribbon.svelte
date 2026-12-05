@@ -8,6 +8,7 @@
     RibbonGallery as CraftRibbonGallery,
     RibbonGroup as CraftRibbonGroup,
     RibbonTabs,
+    Select,
     Text,
     TextField,
     Tooltip,
@@ -248,12 +249,32 @@
                         {/each}
                       </div>
                     {:else if c.kind === 'field'}
-                      <Tooltip text={c.title ?? `${c.label}: ${c.value} (read-only)`} placement="bottom">
+                      <Tooltip text={c.title ?? (c.editable ? `${c.label}: ${c.value}` : `${c.label}: ${c.value} (read-only)`)} placement="bottom">
                         <div class="field">
                           {#if c.icon}<Icon name={c.icon} size="md" />{/if}
                           <span class="field-label"><Text role="label" shade="muted">{c.label}</Text></span>
                           <div class="field-input" style:width={fieldSizeToken(c.width)}>
-                            <TextField value={c.value} readonly size="sm" ariaLabel={c.label} />
+                            {#if c.editable && c.options}
+                              <Select
+                                options={c.options}
+                                value={c.value}
+                                size="sm"
+                                disabled={c.disabled ?? false}
+                                ariaLabel={c.label}
+                                onchange={(val) => c.onchange?.(val)}
+                              />
+                            {:else if c.editable}
+                              <TextField
+                                value={c.value}
+                                size="sm"
+                                disabled={c.disabled ?? false}
+                                ariaLabel={c.label}
+                                oninput={(e) => c.oninput?.(e.currentTarget.value)}
+                                onchange={(e) => c.onchange?.(e.currentTarget.value)}
+                              />
+                            {:else}
+                              <TextField value={c.value} readonly size="sm" ariaLabel={c.label} />
+                            {/if}
                           </div>
                         </div>
                       </Tooltip>

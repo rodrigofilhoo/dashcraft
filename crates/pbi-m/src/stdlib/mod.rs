@@ -7,11 +7,12 @@
 //! explaining that DashCraft never reads files, databases or the network from M.
 
 pub(crate) mod args;
-mod binary;
+pub(crate) mod binary;
 pub(crate) mod convert;
 mod csv;
 mod date_names;
 mod datetime;
+mod deflate;
 mod list;
 mod number;
 mod record;
@@ -109,6 +110,41 @@ pub(crate) fn library() -> &'static Library {
             "AzureStorage.Blobs",
             &["account", "?options"],
             crate::connectors::azure_storage_blobs,
+        );
+        b.func(
+            "File.Contents",
+            &["path", "?options"],
+            crate::connectors::file_contents,
+        );
+        b.func(
+            "Folder.Files",
+            &["path", "?options"],
+            crate::connectors::folder_files,
+        );
+        b.func(
+            "Folder.Contents",
+            &["path", "?options"],
+            crate::connectors::folder_contents,
+        );
+        b.func(
+            "Excel.Workbook",
+            &["workbook", "?useHeaders", "?delayTypes"],
+            crate::connectors::excel_workbook,
+        );
+        b.func(
+            "Xml.Tables",
+            &["contents", "?options", "?encoding"],
+            crate::connectors::xml_tables,
+        );
+        b.func(
+            "Xml.Document",
+            &["contents", "?encoding"],
+            crate::connectors::xml_document,
+        );
+        b.func(
+            "Parquet.Document",
+            &["binary", "?options"],
+            crate::connectors::parquet_document,
         );
         Library {
             map: b.map,

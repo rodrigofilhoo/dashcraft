@@ -51,6 +51,7 @@ pub fn run(args: &ServeArgs, ctx: &Context) -> anyhow::Result<Status> {
             .map_err(|e| anyhow!("--blob-map: {e}"))?;
     }
     let mut registry = pbi_ai::catalog();
+    pbi_net::register(&mut registry);
     let mut opts = RpcOptions::default();
     if args.agent {
         registry = registry.agent_catalog();

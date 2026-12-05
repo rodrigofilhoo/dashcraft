@@ -92,8 +92,9 @@ pub fn run(args: &McpArgs, ctx: &Context) -> anyhow::Result<Status> {
     if let Some(n) = args.max_concurrent {
         opts.max_concurrent = n.max(1);
     }
-    let server =
-        McpServer::new(&pbi_ai::catalog(), Arc::new(ws), opts).map_err(|e| anyhow!("{e}"))?;
+    let mut registry = pbi_ai::catalog();
+    pbi_net::register(&mut registry);
+    let server = McpServer::new(&registry, Arc::new(ws), opts).map_err(|e| anyhow!("{e}"))?;
     tracing::info!(
         tools = server.tools().len(),
         "serving MCP on stdin/stdout (end of input stops)"

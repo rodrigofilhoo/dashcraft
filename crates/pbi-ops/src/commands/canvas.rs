@@ -1399,3 +1399,76 @@ impl Command for CanvasState {
         })
     }
 }
+
+// ---------------------------------------------------------------------------
+
+/// `canvas.setPaused`.
+#[derive(Debug)]
+pub struct CanvasSetPaused;
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CanvasSetPausedParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasSetPausedOut {
+    pub paused: bool,
+}
+
+impl Command for CanvasSetPaused {
+    type Params = CanvasSetPausedParams;
+    type Output = CanvasSetPausedOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "canvas.setPaused",
+            title: "Pause or resume visuals",
+            summary: "Pauses or resumes visual query execution on the report canvas (Optimize → Pause visuals).",
+            mutates_document: false,
+            examples: &[("Pause visuals", r#"{"docId": "d1", "paused": true}"#)],
+            ..CANVAS
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = super::doc(ws, &p.doc_id)?;
+        let ri = crate::resolve::report_index(entry.session(), p.report.as_deref())?;
+        let paused = entry.canvas.set_paused(ri, p.paused);
+        Ok(CanvasSetPausedOut { paused })
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// `canvas.refreshVisuals`.
+#[derive(Debug)]
+pub struct CanvasRefreshVisuals;
+
+impl Command for CanvasRefreshVisuals {
+    type Params = CanvasPageParams;
+    type Output = CanvasPageOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "canvas.refreshVisuals",
+            title: "Refresh visuals",
+            summary: "Forces a fresh query and render of every visible visual on the page, even when visuals are paused.",
+            long_running: true,
+            mutates_document: false,
+            examples: &[("Refresh active page", r#"{"docId": "d1"}"#)],
+            ..CANVAS
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = super::doc(ws, &p.doc_id)?;
+        let t = Target::resolve(entry, p.report.as_deref(), p.page.as_deref())?;
+        canvas::refresh_visuals(&t).await
+    }
+}

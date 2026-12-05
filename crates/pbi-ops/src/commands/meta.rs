@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::BASE;
 use crate::batch::{BatchStep, BatchStepResult, MAX_STEPS, run_batch};
 use crate::command::{Category, Command, CommandMeta};
+use crate::commands::workspace::NoParams;
 use crate::ctx::Ctx;
 use crate::error::OpError;
 use crate::registry::{CommandInfo, Registry};
@@ -179,6 +180,147 @@ impl Command for CommandsBatch {
         Ok(CommandsBatchOut {
             ok: results.len() == p.steps.len() && results.iter().all(|r| r.ok),
             results,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// help.samples
+
+/// A local sample report bundled or checked out with DashCraft.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SampleReportItem {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub format: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob_map_path: Option<String>,
+}
+
+/// Output of `help.samples`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HelpSamplesOut {
+    pub reference_root: Option<String>,
+    pub samples: Vec<SampleReportItem>,
+}
+
+/// Lists available local sample reports (Acme Outfitters and MIT Microsoft samples).
+#[derive(Debug)]
+pub struct HelpSamples;
+
+impl HelpSamples {
+    fn find_reference_root() -> Option<std::path::PathBuf> {
+        if let Ok(env_dir) = std::env::var("DASHCRAFT_REFERENCE") {
+            let p = std::path::PathBuf::from(env_dir);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+        let Ok(cwd) = std::env::current_dir() else {
+            return None;
+        };
+        for ancestor in cwd.ancestors().take(4) {
+            let candidate = ancestor.join("reference");
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+}
+
+impl Command for HelpSamples {
+    type Params = NoParams;
+    type Output = HelpSamplesOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "help.samples",
+            title: "List local sample reports",
+            summary: "Discovers the synthetic Acme Outfitters example and MIT Microsoft sample reports available locally.",
+            category: Category::Meta,
+            examples: &[("List samples", "{}")],
+            ..BASE
+        }
+    }
+
+    async fn run(_ws: &Workspace, _p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let Some(root) = Self::find_reference_root() else {
+            return Ok(HelpSamplesOut {
+                reference_root: None,
+                samples: Vec::new(),
+            });
+        };
+
+        let defs = [
+            (
+                "acme-outfitters",
+                "Acme Outfitters (PBIP)",
+                "Synthetic retail PBIP example with TMDL semantic model, 3 PBIR reports, local CSVs, calculation groups, and RLS.",
+                "PBIP",
+                "examples/acme-outfitters/AcmeOutfitters.pbip",
+                Some("examples/acme-outfitters/blob-map.json"),
+            ),
+            (
+                "corporate-spend",
+                "Corporate Spend",
+                "Microsoft MIT sample PBIX analyzing corporate IT and departmental spend.",
+                "PBIX",
+                "samples/microsoft/Corporate Spend.pbix",
+                None,
+            ),
+            (
+                "regional-sales",
+                "Regional Sales Sample",
+                "Microsoft MIT sample PBIX tracking regional sales, targets, and opportunities.",
+                "PBIX",
+                "samples/microsoft/Regional Sales Sample.pbix",
+                None,
+            ),
+            (
+                "revenue-opportunities",
+                "Revenue Opportunities",
+                "Microsoft MIT sample PBIX for B2B pipeline and revenue opportunity analysis.",
+                "PBIX",
+                "samples/microsoft/Revenue Opportunities.pbix",
+                None,
+            ),
+            (
+                "covid-us-tracking",
+                "COVID-19 US Tracking Sample",
+                "Microsoft MIT sample PBIT template with US tracking data model and report layout.",
+                "PBIT",
+                "samples/microsoft/COVID-19 US Tracking Sample.pbit",
+                None,
+            ),
+        ];
+
+        let mut samples = Vec::new();
+        for (id, title, description, format, rel_path, rel_blob) in defs {
+            let full = root.join(rel_path);
+            if full.exists() {
+                let blob_map_path = rel_blob
+                    .map(|b| root.join(b))
+                    .filter(|p| p.exists())
+                    .map(|p| p.to_string_lossy().into_owned());
+                samples.push(SampleReportItem {
+                    id: id.to_owned(),
+                    title: title.to_owned(),
+                    description: description.to_owned(),
+                    format: format.to_owned(),
+                    path: full.to_string_lossy().into_owned(),
+                    blob_map_path,
+                });
+            }
+        }
+
+        Ok(HelpSamplesOut {
+            reference_root: Some(root.to_string_lossy().into_owned()),
+            samples,
         })
     }
 }

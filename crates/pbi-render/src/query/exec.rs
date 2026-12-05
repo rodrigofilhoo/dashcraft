@@ -10,7 +10,7 @@ use pbi_engine::{FilterContext, Value, ValueKey};
 use pbi_model::names::names_eq;
 use pbi_model::{Condition, DataType, FieldExpr, Model, Page, Report, SortDirection, Visual};
 
-use crate::conditional::CfSpec;
+use crate::conditional::{CfSpec, ExtendedCfSpec};
 use crate::dataview::{
     BLANK_LABEL, Categorical, CategoryColumn, CellValue, DataView, DataViewKind, FieldRefKind,
     HiddenValues, Matrix, MatrixColumn, MatrixNode, QueryWarning, SlicerData, TableData,
@@ -219,9 +219,12 @@ pub(crate) fn run_visual(
     let mut warnings = filters.warnings.clone();
     let cf_warning = |m: String| QueryWarning::new(WarningScope::Visual, m).not_applied();
     let spec = CfSpec::parse(visual);
+    let ext_spec = ExtendedCfSpec::parse(visual);
     warnings.extend(spec.diagnostics.iter().cloned().map(cf_warning));
-    if matches!(shape, Shape::Table | Shape::Matrix | Shape::Chart) && !spec.is_empty() {
-        let problems = plan_cf_inputs(&env.model, &builder, &spec, &mut fields);
+    if (matches!(shape, Shape::Table | Shape::Matrix | Shape::Chart) && !spec.is_empty())
+        || !ext_spec.is_empty()
+    {
+        let problems = plan_cf_inputs(&env.model, &builder, &spec, &ext_spec, &mut fields);
         warnings.extend(problems.into_iter().map(cf_warning));
     }
     let mut exec = Exec {

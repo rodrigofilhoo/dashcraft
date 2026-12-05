@@ -20,6 +20,8 @@ pub mod text;
 pub mod theme;
 pub mod visuals;
 
+pub use pbi_pbir::{catalog, format_catalog, themes_builtin};
+
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

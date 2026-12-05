@@ -302,6 +302,7 @@ impl Interp<'_> {
             scope: Arc::clone(&env.scope),
             applied,
             selected: Some(Arc::new(m.clone())),
+            visual_calc: None,
         }
     }
 

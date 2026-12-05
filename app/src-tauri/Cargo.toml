@@ -55,6 +55,7 @@ pbi-tmdl = { workspace = true }
 # config folder, keys in the OS keychain) and provider adapters. Off by default; nothing is sent
 # without enabling it and a recorded consent.
 pbi-ai = { workspace = true }
+pbi-net = { workspace = true }
 
 [dev-dependencies]
 tauri = { version = "2.12", features = ["test"] }

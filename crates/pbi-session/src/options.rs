@@ -50,6 +50,8 @@ pub struct SessionOptions {
     pub blob_map: Option<PathBuf>,
     /// A custom blob resolver; takes precedence over `blob_map`.
     pub resolver: Option<Arc<dyn BlobResolver>>,
+    /// Local file resolver for `File.Contents` / `Folder.Files` when authorized.
+    pub local_files: Option<Arc<dyn pbi_m::LocalFileResolver>>,
     /// Clock for `DateTimeZone.UtcNow()` & co. (default: the system clock).
     /// Inject a fixed clock for reproducible `Last Refreshed` tables.
     pub clock: Option<Arc<dyn Clock>>,
@@ -85,6 +87,19 @@ pub enum RefreshSource {
     Cache,
 }
 
+/// What a [`Session::refresh`](crate::Session::refresh) updates (triple refresh mode).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RefreshMode {
+    /// Update schema and reload data (the default).
+    #[default]
+    SchemaAndData,
+    /// Validate/refresh schema only without loading row data (0 rows).
+    SchemaOnly,
+    /// Reload data into the existing schema.
+    DataOnly,
+}
+
 /// Options of [`Session::refresh`](crate::Session::refresh).
 #[derive(Clone, Default)]
 pub struct RefreshOptions {
@@ -98,6 +113,8 @@ pub struct RefreshOptions {
     pub progress: Option<ProgressFn>,
     /// Where the data comes from (default [`RefreshSource::Query`]).
     pub source: RefreshSource,
+    /// Triple refresh mode: schema+data, schema-only, or data-only.
+    pub mode: RefreshMode,
 }
 
 impl fmt::Debug for RefreshOptions {

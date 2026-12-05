@@ -64,7 +64,7 @@ use super::semantic;
 pub fn is_slicer_type(visual_type: &str) -> bool {
     matches!(
         visual_type,
-        "slicer" | "advancedSlicerVisual" | "listSlicer" | "textSlicer"
+        "slicer" | "advancedSlicerVisual" | "listSlicer" | "textSlicer" | "filterSlicer"
     )
 }
 

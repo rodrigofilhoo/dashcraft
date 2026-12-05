@@ -47,7 +47,7 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
         .map(|(i, _)| i)
         .collect();
     let stacked = cc.kind == ChartKind::StackedArea;
-    let fill = cc.kind != ChartKind::Line;
+    let fill = matches!(cc.kind, ChartKind::Area | ChartKind::StackedArea);
     let domain = line_domain(cc, &primary, stacked, fill);
     let domain2 = (!secondary.is_empty()).then(|| line_domain(cc, &secondary, false, false));
     let fmt = |idx: &[usize]| {

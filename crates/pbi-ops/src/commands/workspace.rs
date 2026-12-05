@@ -291,6 +291,9 @@ impl Command for DocOpen {
                 ..OpenOptions::default()
             },
             blob_map,
+            local_files: Some(Arc::new(crate::workspace::PathPolicyLocalResolver::new(
+                ws.policy().clone(),
+            ))),
             clock,
             ..SessionOptions::default()
         };
