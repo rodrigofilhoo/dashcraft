@@ -142,7 +142,7 @@ for 1.0.
 - [ ] [M24](DESKTOP-PLAN.md#m24-desktop-shell-ribbon-settings-performance-analyzer-and-documents): Desktop shell (ribbon, Options, Performance analyzer, Optimize, documents, export, opt-in update checks).
 - [ ] [M25](DESKTOP-PLAN.md#m25-accessibility-and-localization): accessibility and localization.
 - [ ] [M26](DESKTOP-PLAN.md#m26-file-formats-and-desktop-interoperability): file formats and Desktop interoperability (output contract verified, PBIT parity, upgrades, sensitivity-label preservation).
-- [ ] [M27](DESKTOP-PLAN.md#m27-pbix-writing-optional): PBIX writing (optional, legal-gated, outside the default build).
+- [ ] [M27](DESKTOP-PLAN.md#m27-pbix-writing-optional): PBIX writing (optional, outside the default build).
 - [ ] [M28](DESKTOP-PLAN.md#m28-ai-assisted-editing-optional): AI-assisted editing (optional).
 - [ ] [M29](DESKTOP-PLAN.md#m29-custom-visuals-sandbox-optional): custom visuals sandbox (optional, ADR-gated).
 - [ ] [M30](DESKTOP-PLAN.md#m30-online-integration-optional): online integration: network connectors and the service (optional, ADR-gated).
@@ -150,7 +150,7 @@ for 1.0.
 
 The items below predate the plan; each is annotated with the plan step that now owns it.
 
-- [ ] `m4-windows-groundtruth` (→ M31.1, ground-truth sessions GT-1 to GT-6): ground-truth sessions on a Windows machine with Power BI Desktop (**unblocked** 2026-11-05: Desktop 2.159; [ADR-0011](adr/0011-desktop-ground-truth.md), [reference/groundtruth](../reference/groundtruth/README.md)). Black-box only: no decompiling or debugging of Desktop binaries; screenshots and icons are never committed.
+- [ ] `m4-windows-groundtruth` (→ M31.1, ground-truth sessions GT-1 to GT-6): ground-truth sessions on a Windows machine with Power BI Desktop (**unblocked** 2026-11-05: Desktop 2.159; [ADR-0011](adr/0011-desktop-ground-truth.md), [reference/groundtruth](../reference/groundtruth/README.md)).
   - UI Automation dump of the ribbon tabs, groups, buttons, tooltips and positions, to check the Desktop-style shell (→ GT-1, M24.1).
   - [x] DAX differential testing: curated and generated queries over the example model, the `functions.rs` cases and three MIT samples, compared between DashCraft and Desktop's local Analysis Services instance: 2,259 cases, 1 ledger entry (→ M13.5, GT-2). Still manual: the queries Desktop's visuals send (Performance analyzer export).
   - More golden images: Desktop-rendered pages of the example's reports and of the visual types that only have synthetic tests (→ GT-3, M31.3; manual export steps in the ground-truth README).
@@ -170,7 +170,6 @@ The items below predate the plan; each is annotated with the plan step that now 
 - [ ] Report-level measures (`reportExtensions.json`), `image` visuals and more visual types (maps, `ribbonChart`, AI visuals); scatter play-axis animation (→ M9.9, M22, M21.1, M23.2–M23.5, M21.8).
 - [ ] Object-level security; RLS role filters that read other secured tables (→ M11.5, M11.4).
 - [ ] Fabric remote mode for `byConnection` reports (optional; device-code auth, credentials in the OS keychain) (→ M30.4).
-- Out of scope: DirectQuery live execution; publishing to the Power BI service in v1; writing PBIX; executing custom visuals, R/Python visuals or custom connectors (→ [non-goals](DESKTOP-PLAN.md#explicit-non-goals); writing PBIX is reconsidered only in the optional, legal-gated M27, custom visuals only in the optional, ADR-gated M29, publishing only in the optional M30.5).
 
 ## v1 acceptance criteria
 

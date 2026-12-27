@@ -281,7 +281,7 @@ say.
 | [ADR-0014](adr/0014-serialization-contract.md) | Serialization contract and generated identifiers | No-op byte identity, preservation, canonical evidence, bounded deviations, compatibility and injectable identifiers | M6.1 |
 | [ADR-0015](adr/0015-accessibility-target.md) | Accessibility target and verification | WCAG 2.2 AA target, per-surface checklist, platform/webview screen-reader smoke tests and independent 1.0 audit | M6.1 |
 | Ground-truth decision → [ADR-0011](adr/0011-desktop-ground-truth.md) (accepted) | Ground-truth recordings from Power BI Desktop | The ground-truth protocol (synthetic inputs, recorded outputs); what may be committed (values, JSON and text produced from synthetic inputs) and what stays local (images); where recordings live and how they are refreshed per Desktop release | The first ground-truth session (whichever GT-n runs first); every criterion blocked by a GT session waits for it |
-| [ADR-0029](adr/0029-tmdl-reader-ground-truth.md) (accepted) | Ground truth from Microsoft's TMDL reader | TOM's TMDL reader (NuGet `Microsoft.AnalysisServices`) as a black-box oracle for which TMDL loads, under ADR-0011's rules; takes the next free number after the reserved proposals | M7.4 |
+| [ADR-0029](adr/0029-tmdl-reader-ground-truth.md) (accepted) | Ground truth from Microsoft's TMDL reader | TOM's TMDL reader (NuGet `Microsoft.AnalysisServices`) as an oracle for which TMDL loads, under ADR-0011's rules; takes the next free number after the reserved proposals | M7.4 |
 | [ADR-0030](adr/0030-screen-readers-in-ci.md) (accepted) | Screen-reader smoke tests in CI | Guidepup drives NVDA (required), VoiceOver and Orca (informational) along each milestone's A6 journey on hosted runners; Narrator's evidence is the UI Automation tree; a person listens with all four before the 1.0 audit; supersedes ADR-0015 decision 3 | M6, M7 (A6) |
 | ADR-0016 | Local file data sources in M | Generalize `BlobResolver` into a data-source resolver that reads local files through the path policy; per-source permissions and privacy levels; still no network; extends golden rule 5 for local files only | M16.1 |
 | ADR-0017 | Cultures and regional settings | Culture handling in M parsing and formatting, DAX `FORMAT` and typed conversions; model culture versus UI locale versus regional settings; CLDR-derived data and its licence | M16.8 |
@@ -301,7 +301,7 @@ say.
 
 ### W1. Testing and ground truth
 
-- **Ground-truth sessions** on a Windows machine with Power BI Desktop, black-box only ([ADR-0011](adr/0011-desktop-ground-truth.md)),
+- **Ground-truth sessions** on a Windows machine with Power BI Desktop ([ADR-0011](adr/0011-desktop-ground-truth.md)),
   synthetic inputs only, screenshots and icons never committed. Each session is scripted so it can
   be repeated for a new Desktop release.
 
@@ -2513,7 +2513,7 @@ clearance: Save As PBIX of a project with its data.
 
 **Scope**
 
-- [ ] **M27.1 Research.** From Microsoft Open Specifications, the decoders of ADR-0003 and black-box
+- [ ] **M27.1 Research.** From Microsoft Open Specifications, the decoders of ADR-0003 and
   observation of synthetic files only: what an encoder must produce for XPress9, the ABF
   container, `metadata.sqlitedb`, the VertiPaq column files and the PBIX package; the legal
   questions; output is the ADR-0023 draft.

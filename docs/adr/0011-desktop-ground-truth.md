@@ -21,7 +21,7 @@ for every computed value DashCraft produces from a model.
 
 ## Decision
 
-1. **Black-box protocol.** Ground truth comes from Desktop's public surfaces: DAX queries
+1. **Protocol.** Ground truth comes from Desktop's public surfaces: DAX queries
    sent to its local engine over ADOMD.NET (the documented client library, loaded from Desktop's
    own install folder), files Desktop saves, and messages Desktop shows. Inputs are synthetic or
    licensed: the Acme Outfitters example, the generated

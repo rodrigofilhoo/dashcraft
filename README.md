@@ -14,7 +14,6 @@
   <a href="https://github.com/Jxck-S/dashcraft/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Jxck-S/dashcraft/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-b7410e?style=flat-square&logo=rust">
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-2f7bf5?style=flat-square">
-  <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3a3a3a?style=flat-square">
   <img alt="Status: viewer, early editing" src="https://img.shields.io/badge/status-viewer%2C%20early%20editing-d69e2e?style=flat-square">
 </p>
 
@@ -197,15 +196,12 @@ Installers for macOS, Windows and Linux are built by the release workflow
 | Contributing | [AGENTS.md](AGENTS.md) · [Development](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) · [Decisions](docs/adr/README.md) · [Performance](docs/perf.md) · [CI](docs/ci.md) · [Packaging](docs/packaging.md) · [Security](docs/SECURITY.md) |
 | App and data | [App](app/README.md) · [Desktop UI reference](app/docs/desktop-ui-reference.md) · [Test fixtures](reference/README.md) · [VertiPaq notes](crates/pbi-vertipaq/FORMAT-NOTES.md) |
 
-## License and notices
+## Credits and notices
 
-DashCraft is open source under either the [MIT License](LICENSE-MIT) or the
-[Apache License, Version 2.0](LICENSE-APACHE), at your option. Bundled assets: Inter, Selawik and
-Carlito fonts (SIL OFL 1.1, unmodified), Lucide icons (ISC), Phosphor icons (MIT), Craft-derived
-design tokens (`storytold/craft-libs`, MIT OR Apache-2.0) and Fluent UI System Icons (MIT) for
-Power BI visual types and domain glyphs; no Power BI icons, images or CSS.
+Bundled assets: Inter, Selawik and Carlito fonts (unmodified), Lucide icons, Phosphor icons,
+Craft-derived design tokens (`storytold/craft-libs`) and Fluent UI System Icons for Power BI visual
+types and domain glyphs; no Power BI icons, images or CSS.
 The XPress9, ABF and VertiPaq decoders are Rust implementations ([ADR-0003](docs/adr/0003-vertipaq-xpress9.md)).
-Third-party attributions: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 DashCraft is an independent project, not affiliated with, endorsed or sponsored by Microsoft.
 "Power BI" and "Microsoft" are trademarks of Microsoft, used only to say which files DashCraft

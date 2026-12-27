@@ -40,7 +40,7 @@ alone does not establish Desktop compatibility.
    Re-saving an unchanged object never regenerates its identifier.
 6. **Verification.** Writer tests cover no-op byte equality, preservation, edited-region
    stability and parse-after-write equivalence on synthetic and licensed fixtures. Desktop
-   canonical comparisons use only black-box outputs collected under [ADR-0011](0011-desktop-ground-truth.md).
+   canonical comparisons use only outputs collected under [ADR-0011](0011-desktop-ground-truth.md).
 
 ## Alternatives considered
 

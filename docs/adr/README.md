@@ -12,14 +12,14 @@
 | [0008](0008-ai-layer.md) | Opt-in AI layer (pbi-ai) as a registry plugin: capability contract, providers, consent, keychain-only keys | Accepted |
 | [0009](0009-naming-dashcraft.md) | Public product name DashCraft (formerly pbiview): `dashcraft` binary with a `pbiview` alias, `DASHCRAFT_*` variables, app identifier `io.github.jxck-s.dashcraft`, `NOTICE` | Accepted (name chosen "for now"; reversible); §2, §4, §5 superseded by ADR-0010 |
 | [0010](0010-dashcraft-everywhere.md) | DashCraft everywhere: no `pbiview` aliases or internal names (`dashcraft-cli`, `dashcraft-app`, `DASHCRAFT_*`, `dashcraft.*` keys) | Accepted |
-| [0011](0011-desktop-ground-truth.md) | Ground-truth recordings from Power BI Desktop: black-box DAX queries over ADOMD.NET, committed corpora and recordings, a value-by-value comparison test and a deviation ledger that only shrinks | Accepted |
+| [0011](0011-desktop-ground-truth.md) | Ground-truth recordings from Power BI Desktop: DAX queries over ADOMD.NET, committed corpora and recordings, a value-by-value comparison test and a deviation ledger that only shrinks | Accepted |
 | [0012](0012-revisioned-document-state.md) | Revisioned document state and edit transactions | Accepted |
 | [0013](0013-save-conflicts-and-recovery.md) | Save, external changes and recovery | Accepted |
 | [0014](0014-serialization-contract.md) | Serialization contract and generated identifiers | Accepted |
 | [0015](0015-accessibility-target.md) | Accessibility target and verification | Accepted (decision 3, how the screen-reader runs are done, superseded by ADR-0030) |
 | [0025](0025-network-connectors-layer.md) | Opt-in network & cloud connectors layer (`pbi-net`) | Accepted |
 | [0026](0026-publish-composite-sensitivity.md) | Opt-in Publish, composite model conversion, sensitivity labels & change detection | Accepted |
-| [0029](0029-tmdl-reader-ground-truth.md) | Ground truth from Microsoft's TMDL reader: TOM's `TmdlSerializer` as a black-box oracle for TMDL validity, under ADR-0011's rules (0016 to 0028 are reserved for the proposals in DESKTOP-PLAN) | Accepted |
+| [0029](0029-tmdl-reader-ground-truth.md) | Ground truth from Microsoft's TMDL reader: TOM's `TmdlSerializer` as an oracle for TMDL validity, under ADR-0011's rules (0016 to 0028 are reserved for the proposals in DESKTOP-PLAN) | Accepted |
 | [0030](0030-screen-readers-in-ci.md) | Screen-reader smoke tests in CI: Guidepup drives NVDA, VoiceOver and Orca on hosted runners along each milestone's journey; Narrator's evidence is the UI Automation tree; a person listens before the 1.0 audit | Accepted |
 
 New ADRs use the next number and the sections Status, Context, Decision, Alternatives considered, Consequences. To change a decision, write a new ADR and mark the old one "Superseded by ADR-NNNN". Don't rewrite history.

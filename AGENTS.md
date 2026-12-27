@@ -155,7 +155,7 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
   provider, capability and data-class consent; keys only in the OS keychain (service `dashcraft`)
   or `DASHCRAFT_AI_API_KEY`; `ai.preview` shows the exact request.
 - **Name** (ADR-0009): DashCraft (§10); reversible, the ADR lists what a rename touches.
-- **Ground truth** (ADR-0011): Power BI Desktop's local engine is the oracle, used black-box over
+- **Ground truth** (ADR-0011): Power BI Desktop's local engine is the oracle, queried over
   ADOMD.NET; corpora and recordings are committed, compared value by value in `cargo test`, with a
   deviation ledger that only shrinks.
 - **Editable document state** (ADR-0012): one revisioned state is authoritative; edits publish
@@ -171,7 +171,7 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
   focus, names, contrast, reduced-motion and platform/webview screen-reader checks; independent
   audit before 1.0. The screen-reader runs are CI smoke tests through Guidepup (ADR-0030).
 - **TMDL ground truth** (ADR-0029): Microsoft's TMDL reader (TOM, from NuGet, never committed) is
-  the black-box oracle for which TMDL loads; its verdicts generate the TMDL language service's
+  the oracle for which TMDL loads; its verdicts generate the TMDL language service's
   keyword catalog. Numbers 0016 to 0028 are reserved for the proposals in `docs/DESKTOP-PLAN.md`.
 - **Blob access**: offline only, through the `BlobResolver` trait and `blob-map.json`; real Azure
   access (SAS or az token from the OS keychain) may come later behind the same trait.
