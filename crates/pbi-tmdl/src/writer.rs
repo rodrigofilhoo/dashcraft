@@ -995,6 +995,7 @@ impl Out {
         self.line(0, &format!("table {}", quote_name(&t.name)));
         self.flag(1, "isHidden", t.is_hidden);
         self.flag(1, "isPrivate", t.is_private);
+        self.flag(1, "excludeFromModelRefresh", t.exclude_from_model_refresh);
         self.text(1, "lineageTag", t.lineage_tag.as_deref());
         self.text(1, "sourceLineageTag", t.source_lineage_tag.as_deref());
         self.text(1, "dataCategory", t.data_category.as_deref());

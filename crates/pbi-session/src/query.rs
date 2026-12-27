@@ -1,20 +1,44 @@
 //! Query API: measures (with formatting), grid pages, column statistics,
 //! SQL and DAX queries.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow::record_batch::RecordBatch;
 use pbi_dax::{DaxError, EvalContext};
-use pbi_engine::{ColumnStats, FilterContext, PageRequest, Value};
+use pbi_engine::value::fold_text;
+use pbi_engine::{ColumnStats, EngineSnapshot, FilterContext, PageRequest, Value};
 use pbi_model::{Measure, Model, dax_column_ref, names_eq};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value as Json;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::SessionError;
-use crate::filters::FilterSpec;
+use crate::filters::{FilterSpec, resolve_top_n_filter};
 use crate::refresh::runtime;
 use crate::session::Session;
+
+/// One distinct value of a column with its display label and row count.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DistinctValueItem {
+    /// Raw JSON value (`null` for BLANK).
+    pub value: Json,
+    /// Display label formatted in the column's format string and model
+    /// culture (`"(Blank)"` for BLANK).
+    pub label: String,
+    /// Number of visible rows with this value.
+    pub count: usize,
+}
+
+/// Paginated distinct values of a column for the categorical filter card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DistinctValuesPage {
+    pub values: Vec<DistinctValueItem>,
+    pub total_distinct: usize,
+    pub has_more: bool,
+}
 
 /// The value of one measure in a filter context. Evaluation errors are
 /// reported here (never as a panic): the UI shows "⚠ + `error` + `dax`".
@@ -133,26 +157,79 @@ fn measure_value(
 }
 
 impl Session {
+    /// Resolves `filter` (Categorical, Advanced, RelativeDate/Time, Tuple,
+    /// and Top N) into an engine [`FilterContext`] against `snapshot`, `model`,
+    /// and `now`.
+    pub(crate) fn resolve_filter_context_for(
+        snapshot: &Arc<EngineSnapshot>,
+        model: &Arc<Model>,
+        filter: &FilterSpec,
+        now: chrono::NaiveDateTime,
+        cancel: &CancellationToken,
+    ) -> Result<FilterContext, SessionError> {
+        Self::resolve_filter_context_with(snapshot, model, filter, now, cancel)
+    }
+
+    /// Resolves `filter` (including `Advanced`, `TopN`, `RelativeDate`,
+    /// `RelativeTime`, and `Tuple`) into an engine [`FilterContext`] using
+    /// the current session snapshot and clock.
+    ///
+    /// # Errors
+    /// [`SessionError::UnknownTable`] / [`SessionError::UnknownColumn`] /
+    /// [`SessionError::InvalidFilter`] / [`SessionError::Cancelled`] /
+    /// [`SessionError::Dax`].
+    pub async fn resolve_filter_context(
+        &self,
+        filter: &FilterSpec,
+        cancel: CancellationToken,
+    ) -> Result<FilterContext, SessionError> {
+        let handle = runtime()?;
+        let cancel = cancel.child_token();
+        let _stop_on_drop = cancel.clone().drop_guard();
+        let rev = self.revision_snapshot();
+        let now = rev.local_now();
+        let filter = filter.clone();
+        handle
+            .spawn_blocking(move || {
+                Self::resolve_filter_context_with(&rev.snapshot, &rev.model, &filter, now, &cancel)
+            })
+            .await?
+    }
+
+    fn resolve_filter_context_with(
+        snapshot: &Arc<EngineSnapshot>,
+        model: &Arc<Model>,
+        filter: &FilterSpec,
+        now: chrono::NaiveDateTime,
+        cancel: &CancellationToken,
+    ) -> Result<FilterContext, SessionError> {
+        let mut ctx = filter.to_filter_context_with_snapshot(model, snapshot, now)?;
+        for spec in filter.top_n_specs() {
+            let filters = resolve_top_n_filter(snapshot, model, &ctx, &spec, cancel)?;
+            for f in filters {
+                ctx.add(f);
+            }
+        }
+        Ok(ctx)
+    }
+
     fn eval_context(
         &self,
         filter: &FilterSpec,
         cancel: &CancellationToken,
     ) -> Result<(EvalContext, String, Arc<Model>, u64), SessionError> {
-        let (snapshot, model, revision) = self.snapshot_model_and_revision();
-        let ctx: FilterContext = filter.to_filter_context(&model)?;
-        let culture = model
-            .culture
-            .as_deref()
-            .filter(|culture| !culture.trim().is_empty())
-            .unwrap_or("en-US")
-            .to_owned();
+        let rev = self.revision_snapshot();
+        let now = rev.local_now();
+        let culture = rev.culture();
+        let ctx: FilterContext =
+            Self::resolve_filter_context_for(&rev.snapshot, &rev.model, filter, now, cancel)?;
         Ok((
-            EvalContext::new(snapshot, Arc::clone(&model))
+            EvalContext::new(rev.snapshot, Arc::clone(&rev.model))
                 .with_filter(ctx)
                 .with_cancellation_token(cancel.clone()),
             culture,
-            model,
-            revision,
+            rev.model,
+            rev.revision,
         ))
     }
 
@@ -395,6 +472,169 @@ impl Session {
     #[must_use]
     pub fn format_value(&self, value: &Value, format_string: Option<&str>) -> String {
         pbi_dax::format_value(value, format_string, &self.culture())
+    }
+
+    /// Paginated distinct values of `table[column]` with row counts under
+    /// optional `context_filters`, sorted deterministically (respecting
+    /// `sortByColumn` when configured).
+    ///
+    /// # Errors
+    /// [`SessionError::UnknownTable`], [`SessionError::UnknownColumn`],
+    /// [`SessionError::InvalidFilter`], [`SessionError::Cancelled`].
+    #[allow(clippy::too_many_arguments)]
+    pub async fn column_distinct_values(
+        &self,
+        table: &str,
+        column: &str,
+        search: Option<&str>,
+        offset: usize,
+        limit: usize,
+        context_filters: Option<&FilterSpec>,
+        cancel: CancellationToken,
+    ) -> Result<DistinctValuesPage, SessionError> {
+        let handle = runtime()?;
+        let cancel = cancel.child_token();
+        let _stop_on_drop = cancel.clone().drop_guard();
+        let rev = self.revision_snapshot();
+        let now = rev.local_now();
+        let culture = rev.culture();
+        let snapshot = rev.snapshot;
+        let model = rev.model;
+        let table_name = table.to_owned();
+        let column_name = column.to_owned();
+        let search = search
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(fold_text);
+        let context_filters = context_filters.cloned();
+
+        handle
+            .spawn_blocking(move || {
+                if cancel.is_cancelled() {
+                    return Err(SessionError::Cancelled);
+                }
+                let t = model
+                    .table(&table_name)
+                    .ok_or_else(|| SessionError::UnknownTable(table_name.clone()))?;
+                let c = t
+                    .column(&column_name)
+                    .ok_or_else(|| SessionError::UnknownColumn {
+                        table: t.name.clone(),
+                        column: column_name.clone(),
+                    })?;
+                let ctx = match context_filters {
+                    Some(ref spec) => {
+                        Self::resolve_filter_context_with(&snapshot, &model, spec, now, &cancel)?
+                    }
+                    None => FilterContext::new(),
+                };
+                let visible = snapshot.visible(&ctx, &t.name)?;
+                let data = snapshot.table(&t.name)?;
+                let enc = data.encoded(&c.name)?;
+                let counts = enc.counts(Some(&visible.rows));
+
+                let sort_enc = c
+                    .sort_by_column
+                    .as_deref()
+                    .and_then(|sc| t.column(sc))
+                    .and_then(|sc| data.encoded(&sc.name).ok());
+                let mut sort_keys: HashMap<u32, Value> = HashMap::new();
+                if let Some(s_enc) = sort_enc {
+                    for row in visible.rows.iter() {
+                        if let Some(id) = enc.id_at(row)
+                            && !sort_keys.contains_key(&id)
+                            && let Some(sv) = s_enc.value_at(row)
+                        {
+                            sort_keys.insert(id, sv.clone());
+                        }
+                    }
+                }
+
+                struct Entry {
+                    value: Value,
+                    label: String,
+                    count: usize,
+                    sort_key: Option<Value>,
+                }
+
+                let mut entries: Vec<Entry> = Vec::new();
+                let mut has_blank = false;
+                for (id, (val, &cnt)) in enc.values().iter().zip(&counts).enumerate() {
+                    if cnt == 0 {
+                        continue;
+                    }
+                    let extra = if val.is_blank() && visible.blank_row {
+                        has_blank = true;
+                        1
+                    } else {
+                        0
+                    };
+                    let label = if val.is_blank() {
+                        "(Blank)".to_owned()
+                    } else {
+                        pbi_dax::format_value(val, c.format_string.as_deref(), &culture)
+                    };
+                    if let Some(ref q) = search
+                        && !fold_text(&label).contains(q.as_str())
+                    {
+                        continue;
+                    }
+                    let sort_key = u32::try_from(id)
+                        .ok()
+                        .and_then(|uid| sort_keys.get(&uid).cloned());
+                    entries.push(Entry {
+                        value: val.clone(),
+                        label,
+                        count: usize::try_from(cnt)
+                            .unwrap_or(usize::MAX)
+                            .saturating_add(extra),
+                        sort_key,
+                    });
+                }
+                if visible.blank_row && !has_blank {
+                    let label = "(Blank)".to_owned();
+                    if search
+                        .as_ref()
+                        .is_none_or(|q| fold_text(&label).contains(q.as_str()))
+                    {
+                        entries.push(Entry {
+                            value: Value::Blank,
+                            label,
+                            count: 1,
+                            sort_key: None,
+                        });
+                    }
+                }
+
+                entries.sort_by(|a, b| match (&a.sort_key, &b.sort_key) {
+                    (Some(sa), Some(sb)) => {
+                        sa.total_cmp(sb).then_with(|| a.value.total_cmp(&b.value))
+                    }
+                    (Some(_), None) => std::cmp::Ordering::Greater,
+                    (None, Some(_)) => std::cmp::Ordering::Less,
+                    (None, None) => a.value.total_cmp(&b.value),
+                });
+
+                let total_distinct = entries.len();
+                let start = offset.min(total_distinct);
+                let end = start.saturating_add(limit).min(total_distinct);
+                let has_more = end < total_distinct;
+                let values = entries[start..end]
+                    .iter()
+                    .map(|e| DistinctValueItem {
+                        value: value_to_json(&e.value),
+                        label: e.label.clone(),
+                        count: e.count,
+                    })
+                    .collect();
+
+                Ok(DistinctValuesPage {
+                    values,
+                    total_distinct,
+                    has_more,
+                })
+            })
+            .await?
     }
 }
 

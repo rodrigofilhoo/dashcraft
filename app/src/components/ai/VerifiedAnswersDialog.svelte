@@ -203,9 +203,11 @@
     </Stack>
   {/if}
 
-  <DialogFooter>
-    <Button variant="secondary" onclick={onclose}>Close</Button>
-  </DialogFooter>
+  {#snippet footer()}
+    <DialogFooter>
+      <Button variant="secondary" onclick={onclose}>Close</Button>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 
 <style>

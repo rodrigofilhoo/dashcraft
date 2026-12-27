@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="FileAssociationIcons" Guid="8f3a1c2e-4b7d-4e9a-9c1f-2d5e8a7b3c4d">
+        <RegistryValue Root="HKLM" Key="Software\Classes\DashCraft.pbix\DefaultIcon" Value="&quot;[INSTALLDIR]icons\PBIDocument.ico&quot;,0" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\DashCraft.pbit\DefaultIcon" Value="&quot;[INSTALLDIR]icons\PBITemplate.ico&quot;,0" Type="string" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

@@ -119,9 +119,9 @@
   <div class="vcalc-chips">
     <Text role="label" shade="muted">Functions:</Text>
     {#each VISUAL_CALC_FNS as fn (fn)}
-      <button type="button" class="chip" onclick={() => insertTemplate(fn)}>
+      <Button size="sm" variant="subtle" onclick={() => insertTemplate(fn)}>
         {fn.split('(')[0]}
-      </button>
+      </Button>
     {/each}
   </div>
 
@@ -129,10 +129,10 @@
     <div class="vcalc-list">
       {#each items as item, idx (`${item.name}-${idx}`)}
         <div class="vcalc-item">
-          <button type="button" class="vcalc-item-btn" onclick={() => editAt(idx)}>
+          <Button size="sm" variant="subtle" onclick={() => editAt(idx)}>
             <Text role="body-strong">{item.name}</Text>
             <Text role="mono" shade="muted">= {item.expression}</Text>
-          </button>
+          </Button>
           <Button size="sm" variant="subtle" onclick={() => removeAt(idx)}>Remove</Button>
         </div>
       {/each}
@@ -144,10 +144,10 @@
   .vcalc-bar {
     display: flex;
     flex-direction: column;
-    gap: var(--dc-space-2);
-    padding: var(--dc-space-2) var(--dc-space-3);
-    border-bottom: var(--dc-border-w) solid var(--dc-border-subtle);
-    background: var(--dc-surface-elevated);
+    gap: var(--dc-space-gap-inline);
+    padding: var(--dc-space-pad-control) var(--dc-space-pad-regular);
+    border-bottom: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-raised);
   }
   .vcalc-head {
     display: flex;
@@ -157,12 +157,12 @@
   .vcalc-title {
     display: flex;
     align-items: center;
-    gap: var(--dc-space-2);
+    gap: var(--dc-space-gap-inline);
   }
   .vcalc-form {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
-    gap: var(--dc-space-2);
+    gap: var(--dc-space-gap-inline);
     align-items: center;
   }
   .expr-wrap {
@@ -172,45 +172,21 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--dc-space-1);
-  }
-  .chip {
-    padding: var(--dc-space-0-5) var(--dc-space-2);
-    border-radius: var(--dc-radius-sm);
-    border: var(--dc-border-w) solid var(--dc-border-subtle);
-    background: var(--dc-surface-base);
-    color: var(--dc-text-secondary);
-    font-size: var(--dc-font-size-xs);
-    font-family: var(--dc-font-mono);
-    cursor: pointer;
-  }
-  .chip:hover {
-    background: var(--dc-surface-hover);
-    color: var(--dc-text-primary);
+    gap: var(--dc-space-gap-tight);
   }
   .vcalc-list {
     display: flex;
     flex-direction: column;
-    gap: var(--dc-space-1);
+    gap: var(--dc-space-gap-tight);
   }
   .vcalc-item {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--dc-space-2);
-    padding: var(--dc-space-1) var(--dc-space-2);
+    gap: var(--dc-space-gap-inline);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-control);
     border-radius: var(--dc-radius-sm);
-    background: var(--dc-surface-base);
-    border: var(--dc-border-w) solid var(--dc-border-subtle);
-  }
-  .vcalc-item-btn {
-    display: flex;
-    align-items: center;
-    gap: var(--dc-space-2);
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    color: inherit;
-    text-align: left;
+    background: var(--dc-surface-sunken);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
 </style>

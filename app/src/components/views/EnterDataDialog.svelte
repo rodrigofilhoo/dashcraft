@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Dialog, Text, TextField } from '../../lib/craft'
+  import { Button, Dialog, DialogFooter, IconButton, Select, Text, TextField, Tooltip } from '../../lib/craft'
   import { runOp } from '../../lib/pqHelpers'
 
   let {
@@ -122,7 +122,7 @@
 </script>
 
 {#if open}
-<Dialog title="Create Table (Enter Data)" onclose={() => (open = false)}>
+<Dialog title="Create Table (Enter Data)" width={760} onclose={() => (open = false)}>
   <div class="enter-data">
     <div class="toolbar">
       <label class="field-lbl">
@@ -140,6 +140,7 @@
     </Text>
 
     <div class="grid-scroll">
+      <!-- design: allow-start(primitive/bypass, células inline da grade estilo planilha com suporte a colagem tabulada) -->
       <table class="data-grid">
         <thead>
           <tr>
@@ -152,26 +153,28 @@
                     bind:value={columns[cIdx]}
                     aria-label="Column {cIdx + 1} name"
                   />
-                  <select
-                    class="type-select dc-focus-ring"
-                    bind:value={colTypes[cIdx]}
-                    aria-label="Column {cIdx + 1} type"
-                  >
-                    <option value="text">Text</option>
-                    <option value="int64">Whole number</option>
-                    <option value="double">Decimal</option>
-                    <option value="boolean">True/False</option>
-                    <option value="datetime">Date/Time</option>
-                  </select>
+                  <Select
+                    size="sm"
+                    ariaLabel="Column {cIdx + 1} type"
+                    value={colTypes[cIdx]}
+                    options={[
+                      { value: 'text', label: 'Text' },
+                      { value: 'int64', label: 'Whole number' },
+                      { value: 'double', label: 'Decimal' },
+                      { value: 'boolean', label: 'True/False' },
+                      { value: 'datetime', label: 'Date/Time' },
+                    ]}
+                    onchange={(v) => (colTypes[cIdx] = v)}
+                  />
                   {#if columns.length > 1}
-                    <button
-                      type="button"
-                      class="mini-del dc-focus-ring"
-                      title="Remove column"
-                      onclick={() => removeColumn(cIdx)}
-                    >
-                      ×
-                    </button>
+                    <Tooltip text="Remove column">
+                      <IconButton
+                        size="sm"
+                        icon="close"
+                        label="Remove column"
+                        onclick={() => removeColumn(cIdx)}
+                      />
+                    </Tooltip>
                   {/if}
                 </div>
               </th>
@@ -184,14 +187,14 @@
               <td class="row-num">
                 <span>{rIdx + 1}</span>
                 {#if rows.length > 1}
-                  <button
-                    type="button"
-                    class="mini-del dc-focus-ring"
-                    title="Remove row"
-                    onclick={() => removeRow(rIdx)}
-                  >
-                    ×
-                  </button>
+                  <Tooltip text="Remove row">
+                    <IconButton
+                      size="sm"
+                      icon="close"
+                      label="Remove row"
+                      onclick={() => removeRow(rIdx)}
+                    />
+                  </Tooltip>
                 {/if}
               </td>
               {#each row as _, cIdx (cIdx)}
@@ -208,31 +211,33 @@
           {/each}
         </tbody>
       </table>
+      <!-- design: allow-end -->
     </div>
 
     {#if error}
       <div class="err-banner"><Text role="label" tone="bad">{error}</Text></div>
     {/if}
+  </div>
 
-    <div class="actions">
+  {#snippet footer()}
+    <DialogFooter>
       <Button variant="secondary" onclick={() => (open = false)} disabled={busy}>Cancel</Button>
       <Button variant="secondary" onclick={() => void submit(true)} disabled={busy}>Edit</Button>
       <Button variant="primary" onclick={() => void submit(false)} disabled={busy}>
         {busy ? 'Loading…' : 'Load'}
       </Button>
-    </div>
-  </div>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 {/if}
 
 <style>
   .enter-data {
-    --dc-const-ed-w: 680px;
     --dc-const-ed-max-h: 360px;
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-section);
-    width: min(var(--dc-const-ed-w), 88vw);
+    width: 100%;
   }
 
   .toolbar {
@@ -259,7 +264,7 @@
   .data-grid {
     width: 100%;
     border-collapse: collapse;
-    font-size: var(--dc-font-size-body);
+    font-size: var(--dc-type-body-size);
   }
 
   .data-grid th,
@@ -273,13 +278,14 @@
     background: var(--dc-surface-chrome);
     position: sticky;
     top: 0;
-    z-index: 1;
+    z-index: var(--dc-layer-sticky);
   }
 
   .row-num {
-    width: 44px;
+    --dc-const-rownum-w: 44px; /* const: largura da coluna de número da linha */
+    width: var(--dc-const-rownum-w);
     text-align: center;
-    color: var(--dc-ink-muted);
+    color: var(--dc-text-muted);
     background: var(--dc-surface-chrome);
   }
 
@@ -290,19 +296,19 @@
   }
 
   .head-input,
-  .cell-input,
-  .type-select {
+  .cell-input {
+    --dc-const-cell-min-w: 88px; /* const: largura mínima de célula da grade */
     background: var(--dc-surface-panel);
-    color: var(--dc-ink-primary);
+    color: var(--dc-text-normal);
     border: var(--dc-stroke-thin) solid var(--dc-line-border);
     border-radius: var(--dc-radius-control);
     padding: var(--dc-space-gap-tight) var(--dc-space-pad-control);
     font: inherit;
-    min-width: 88px;
+    min-width: var(--dc-const-cell-min-w);
   }
 
   .head-input {
-    font-weight: 600;
+    font-weight: var(--dc-type-body-strong-weight);
     flex: 1;
   }
 
@@ -312,31 +318,12 @@
   }
 
   .cell-input:focus {
-    border-color: var(--dc-accent-primary);
-  }
-
-  .mini-del {
-    border: none;
-    background: transparent;
-    color: var(--dc-ink-muted);
-    cursor: pointer;
-    padding: 0 var(--dc-space-gap-tight);
-    font-size: var(--dc-font-size-body);
-  }
-
-  .mini-del:hover {
-    color: var(--dc-status-error);
+    border-color: var(--dc-accent-strong);
   }
 
   .err-banner {
     padding: var(--dc-space-pad-control);
-    border: var(--dc-stroke-thin) solid var(--dc-status-error);
+    border: var(--dc-stroke-thin) solid var(--dc-status-bad-border);
     border-radius: var(--dc-radius-control);
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--dc-space-gap-inline);
   }
 </style>

@@ -66,6 +66,7 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 # data
 arrow = { version = "59.2", default-features = false, features = ["prettyprint", "csv", "json"] }
 parquet = { version = "59.2", default-features = false, features = ["arrow", "snap", "zstd"] }
+bytes = "1.12.1"
 datafusion = { version = "55.2", default-features = false, features = ["sql", "nested_expressions", "unicode_expressions", "regex_expressions", "datetime_expressions", "string_expressions"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-util = "0.7.20"
@@ -83,6 +84,11 @@ base64 = "0.23"
 # opt-in AI layer (pbi-ai): HTTP client (rustls, no OpenSSL) and OS keychain for provider secrets
 ureq = { version = "3.5", default-features = false, features = ["rustls", "gzip", "json"] }
 keyring = "4.2"
+# opt-in network connectors (pbi-net / openbi-connect): SQL Server TDS + URL/OAuth helpers
+tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls", "chrono", "winauth", "sql-browser-tokio"] }
+futures-util = "0.3"
+url = "2"
+percent-encoding = "2"
 # no-echo key prompt for `dashcraft ai login`
 rpassword = "7.5"
 

@@ -12,7 +12,9 @@ use crate::document::{Document, ObjectKind, ObjectPath};
 use crate::ids::ObjectId;
 use crate::names::names_eq;
 use crate::props::PropValue;
-use crate::report::{Bookmark, InteractionKind, Position, Visual, VisualInteraction, VisualKind};
+use crate::report::{
+    Bookmark, InteractionKind, Position, Visual, VisualInteraction, VisualKind, VisualMobileState,
+};
 
 // ---------------------------------------------------------------------------
 // JSON objects helper (Power BI `{ "<card>": [ { "properties": { ... }, "selector"?: ... } ] }`)
@@ -151,6 +153,7 @@ impl Command for SetVisualFormat {
             ));
         }
         let v = &mut doc.reports[report].pages[page].visuals[visual];
+        v.extra.shift_remove("autoSelectVisualType");
         let target = if self.container {
             &mut v.container_objects
         } else {
@@ -203,6 +206,7 @@ impl Command for RestoreVisualObjects {
             return Err(CommandError::NotFound(self.visual));
         };
         let v = &mut doc.reports[report].pages[page].visuals[visual];
+        v.extra.shift_remove("autoSelectVisualType");
         let target = if self.container {
             &mut v.container_objects
         } else {
@@ -509,6 +513,135 @@ impl Command for SetPageExtraProp {
 
     fn label(&self) -> String {
         self.label_text.clone()
+    }
+}
+
+/// Atomically replaces the mobile layout of a page (`Visual.mobile` for all
+/// visuals on the page) in a single undo/redo step.
+///
+/// Visuals present in `layouts` keep their existing `schema`, `objects`,
+/// `container_objects`, and `extra` if already placed, while visuals omitted
+/// from `layouts` have `mobile` cleared to `None`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetPageMobileLayout {
+    pub page: ObjectId,
+    pub layouts: Vec<(ObjectId, Position)>,
+}
+
+impl Command for SetPageMobileLayout {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Page { report, page } = expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        let p = &mut doc.reports[report].pages[page];
+
+        // Validate all target visual IDs and reject duplicates before mutating.
+        for (i, (id, _)) in self.layouts.iter().enumerate() {
+            if !p.visuals.iter().any(|v| v.id == *id) {
+                return Err(CommandError::NotFound(*id));
+            }
+            if self.layouts[..i].iter().any(|(prev_id, _)| prev_id == id) {
+                return Err(CommandError::Rejected(format!(
+                    "duplicate visual {id:?} in mobile layout"
+                )));
+            }
+        }
+
+        let prev_states: Vec<(ObjectId, Option<Box<VisualMobileState>>)> =
+            p.visuals.iter().map(|v| (v.id, v.mobile.clone())).collect();
+
+        let mut events = Vec::new();
+        for v in &mut p.visuals {
+            let next_pos = self
+                .layouts
+                .iter()
+                .find(|(id, _)| *id == v.id)
+                .map(|(_, pos)| pos);
+            let changed = match (next_pos, &mut v.mobile) {
+                (Some(pos), Some(existing)) => {
+                    if existing.position != *pos {
+                        existing.position = pos.clone();
+                        true
+                    } else {
+                        false
+                    }
+                }
+                (Some(pos), None) => {
+                    v.mobile = Some(Box::new(VisualMobileState {
+                        position: pos.clone(),
+                        ..VisualMobileState::default()
+                    }));
+                    true
+                }
+                (None, Some(_)) => {
+                    v.mobile = None;
+                    true
+                }
+                (None, None) => false,
+            };
+            if changed {
+                events.push(ChangeEvent::ObjectChanged { id: v.id });
+            }
+        }
+        if !events.is_empty() {
+            events.push(ChangeEvent::ObjectChanged { id: self.page });
+        }
+
+        Ok(Applied::new(
+            RestorePageMobileLayout {
+                page: self.page,
+                states: prev_states,
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Set mobile layout".into()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct RestorePageMobileLayout {
+    page: ObjectId,
+    states: Vec<(ObjectId, Option<Box<VisualMobileState>>)>,
+}
+
+impl Command for RestorePageMobileLayout {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Page { report, page } = expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        let p = &mut doc.reports[report].pages[page];
+        let prev_states: Vec<(ObjectId, Option<Box<VisualMobileState>>)> =
+            p.visuals.iter().map(|v| (v.id, v.mobile.clone())).collect();
+
+        let mut events = Vec::new();
+        for (id, state) in &self.states {
+            if let Some(v) = p.visuals.iter_mut().find(|v| v.id == *id)
+                && v.mobile != *state
+            {
+                v.mobile = state.clone();
+                events.push(ChangeEvent::ObjectChanged { id: *id });
+            }
+        }
+        if !events.is_empty() {
+            events.push(ChangeEvent::ObjectChanged { id: self.page });
+        }
+
+        Ok(Applied::new(
+            RestorePageMobileLayout {
+                page: self.page,
+                states: prev_states,
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Set mobile layout".into()
     }
 }
 
@@ -887,10 +1020,25 @@ impl Command for GroupVisuals {
         let prev_visuals = p_mut.visuals.clone();
 
         let internal_name = format!("group_{}", group_id.get());
-        let display_name = self
-            .group_name
-            .clone()
-            .unwrap_or_else(|| format!("Group {}", group_id.get()));
+        let display_name =
+            self.group_name.clone().unwrap_or_else(|| {
+                let mut n = 1usize;
+                loop {
+                    let candidate = format!("Group {n}");
+                    if !p_mut.visuals.iter().any(|v| {
+                        v.is_group() && v.display_name.as_deref() == Some(candidate.as_str())
+                    }) {
+                        break candidate;
+                    }
+                    n = n.saturating_add(1);
+                }
+            });
+
+        let mut extra = crate::props::PropertyBag::new();
+        extra.insert(
+            "groupMode".to_owned(),
+            PropValue::Text("ScaleMode".to_owned()),
+        );
 
         let group_visual = Visual {
             id: group_id,
@@ -906,6 +1054,7 @@ impl Command for GroupVisuals {
                 tab_order: None,
                 angle: None,
             },
+            extra,
             ..Visual::default()
         };
 
@@ -1374,5 +1523,874 @@ impl Command for RestoreBookmarks {
 
     fn label(&self) -> String {
         self.label.clone()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PBIR literal & object entry helpers for Spec 03
+// ---------------------------------------------------------------------------
+
+fn pbir_bool(b: bool) -> Value {
+    json!({ "expr": { "Literal": { "Value": if b { "true" } else { "false" } } } })
+}
+
+fn pbir_number(n: f64) -> Value {
+    json!({ "expr": { "Literal": { "Value": format!("{n}D") } } })
+}
+
+fn pbir_string(s: &str) -> Value {
+    json!({ "expr": { "Literal": { "Value": format!("'{s}'") } } })
+}
+
+fn pbir_color(c: &str) -> Value {
+    json!({ "solid": { "color": { "expr": { "Literal": { "Value": format!("'{c}'") } } } } })
+}
+
+fn read_pbir_u32(root: &Value, card: &str, property: &str) -> Option<u32> {
+    let entries = root.get(card)?.as_array()?;
+    let entry = entries.iter().find(|e| e.get("selector").is_none())?;
+    let val = entry.get("properties")?.get(property)?;
+    if let Some(n) = val.as_u64() {
+        return u32::try_from(n).ok();
+    }
+    if let Some(n) = val.as_f64()
+        && n.is_finite()
+        && n >= 0.0
+    {
+        return Some(n.round() as u32);
+    }
+    let lit = val
+        .get("expr")
+        .and_then(|e| e.get("Literal"))
+        .and_then(|l| l.get("Value"))
+        .and_then(Value::as_str)?;
+    let trimmed = lit.trim_end_matches(['D', 'L']);
+    trimmed.parse::<f64>().ok().and_then(|n| {
+        if n.is_finite() && n >= 0.0 {
+            Some(n.round() as u32)
+        } else {
+            None
+        }
+    })
+}
+
+fn entry_matches_id(entry: &Value, entry_id: Option<&str>) -> bool {
+    let sel_id = entry
+        .get("selector")
+        .and_then(|s| s.get("id"))
+        .and_then(Value::as_str);
+    match entry_id {
+        Some(id) => sel_id == Some(id),
+        None => entry.get("selector").is_none() || sel_id.is_none(),
+    }
+}
+
+fn upsert_analytics_entry(
+    root: &mut Value,
+    card: &str,
+    entry_id: Option<&str>,
+    properties: Option<&Map<String, Value>>,
+) {
+    if properties.is_none() {
+        let Some(obj) = root.as_object_mut() else {
+            return;
+        };
+        let Some(entries) = obj.get_mut(card).and_then(Value::as_array_mut) else {
+            return;
+        };
+        entries.retain(|e| !entry_matches_id(e, entry_id));
+        if entries.is_empty() {
+            obj.remove(card);
+        }
+        if obj.is_empty() {
+            *root = Value::Null;
+        }
+        return;
+    }
+
+    let Some(new_props) = properties else {
+        return;
+    };
+    if !root.is_object() {
+        *root = Value::Object(Map::new());
+    }
+    let Some(obj) = root.as_object_mut() else {
+        return;
+    };
+    let entries = obj
+        .entry(card.to_owned())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !entries.is_array() {
+        *entries = Value::Array(Vec::new());
+    }
+    let Some(arr) = entries.as_array_mut() else {
+        return;
+    };
+
+    if let Some(existing) = arr.iter_mut().find(|e| entry_matches_id(e, entry_id)) {
+        if !existing.is_object() {
+            *existing = json!({});
+        }
+        if let Some(entry_obj) = existing.as_object_mut() {
+            let props = entry_obj
+                .entry("properties")
+                .or_insert_with(|| Value::Object(Map::new()));
+            if !props.is_object() {
+                *props = Value::Object(Map::new());
+            }
+            if let Some(props_obj) = props.as_object_mut() {
+                for (k, v) in new_props {
+                    props_obj.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    } else {
+        let mut entry = Map::new();
+        entry.insert("properties".to_owned(), Value::Object(new_props.clone()));
+        if let Some(id) = entry_id {
+            entry.insert("selector".to_owned(), json!({ "id": id }));
+        }
+        arr.push(Value::Object(entry));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SetVisualAnalytics
+// ---------------------------------------------------------------------------
+
+/// Analytics pane feature kind stored in `Visual.objects`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AnalyticsKind {
+    Constant,
+    Min,
+    Max,
+    Average,
+    Median,
+    Percentile,
+    Trend,
+    ErrorBars,
+    Forecast,
+    Anomalies,
+}
+
+impl AnalyticsKind {
+    /// PBIR `Visual.objects` card key for this analytics kind.
+    pub fn card_name(self) -> &'static str {
+        match self {
+            AnalyticsKind::Constant => "yAxisConstantLine",
+            AnalyticsKind::Min => "minLine",
+            AnalyticsKind::Max => "maxLine",
+            AnalyticsKind::Average => "averageLine",
+            AnalyticsKind::Median => "medianLine",
+            AnalyticsKind::Percentile => "percentileLine",
+            AnalyticsKind::Trend => "trendLine",
+            AnalyticsKind::ErrorBars => "errorBars",
+            AnalyticsKind::Forecast => "forecast",
+            AnalyticsKind::Anomalies => "anomalyDetection",
+        }
+    }
+}
+
+/// Upserts or removes an analytics card entry on a visual (`Visual.objects`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetVisualAnalytics {
+    pub visual: ObjectId,
+    pub kind: AnalyticsKind,
+    /// Optional entry selector id (e.g. for multiple reference lines).
+    pub entry_id: Option<String>,
+    /// `Some(props)` merges into the matching entry's `properties` (creating the entry if absent);
+    /// `None` removes the matching entry.
+    pub properties: Option<Map<String, Value>>,
+}
+
+impl Command for SetVisualAnalytics {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        if let Some(id) = &self.entry_id
+            && id.trim().is_empty()
+        {
+            return Err(CommandError::Rejected(
+                "analytics entry_id must not be empty".into(),
+            ));
+        }
+
+        let v = &mut doc.reports[report].pages[page].visuals[visual];
+        let prev = v.objects.clone();
+        upsert_analytics_entry(
+            &mut v.objects,
+            self.kind.card_name(),
+            self.entry_id.as_deref(),
+            self.properties.as_ref(),
+        );
+        Ok(Applied::new(
+            RestoreVisualObjects {
+                visual: self.visual,
+                container: false,
+                objects: prev,
+                label: self.label(),
+            },
+            vec![ChangeEvent::ObjectChanged { id: self.visual }],
+        ))
+    }
+
+    fn label(&self) -> String {
+        if self.properties.is_some() {
+            format!("Set {} analytics", self.kind.card_name())
+        } else {
+            format!("Remove {} analytics", self.kind.card_name())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SetSmallMultiplesLayout
+// ---------------------------------------------------------------------------
+
+/// Maximum total facet cells (`rows * cols`) allowed for Small Multiples.
+pub const SMALL_MULTIPLES_MAX_CELLS: u32 = 36;
+
+/// Configures Small Multiples grid layout and formatting on a visual (`objects.smallMultiples`).
+/// Clamps `rows` and `cols` to at least `1` and ensures `rows * cols <= 36`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetSmallMultiplesLayout {
+    pub visual: ObjectId,
+    /// Grid row count (clamped to `1..=36` and `rows * cols <= 36`).
+    pub rows: Option<u32>,
+    /// Grid column count (clamped to `1..=36` and `rows * cols <= 36`).
+    pub cols: Option<u32>,
+    /// Whether facets share a synchronized Y-axis scale.
+    pub shared_y_axis: Option<bool>,
+    /// Inner padding between facet cells.
+    pub padding: Option<f64>,
+    /// Additional `smallMultiples` properties (border, header, background, etc.) to merge.
+    pub extra_properties: Option<Map<String, Value>>,
+}
+
+fn clamp_small_multiples_grid(
+    req_rows: Option<u32>,
+    req_cols: Option<u32>,
+    existing_rows: Option<u32>,
+    existing_cols: Option<u32>,
+) -> (Option<u32>, Option<u32>) {
+    match (req_rows, req_cols) {
+        (Some(r), Some(c)) => {
+            let r = r.clamp(1, SMALL_MULTIPLES_MAX_CELLS);
+            let mut c = c.clamp(1, SMALL_MULTIPLES_MAX_CELLS);
+            if r * c > SMALL_MULTIPLES_MAX_CELLS {
+                c = (SMALL_MULTIPLES_MAX_CELLS / r).max(1);
+            }
+            (Some(r), Some(c))
+        }
+        (Some(r), None) => {
+            let r = r.clamp(1, SMALL_MULTIPLES_MAX_CELLS);
+            let ec = existing_cols
+                .unwrap_or(1)
+                .clamp(1, SMALL_MULTIPLES_MAX_CELLS);
+            if r * ec > SMALL_MULTIPLES_MAX_CELLS {
+                let c = (SMALL_MULTIPLES_MAX_CELLS / r).max(1);
+                (Some(r), Some(c))
+            } else {
+                (Some(r), None)
+            }
+        }
+        (None, Some(c)) => {
+            let c = c.clamp(1, SMALL_MULTIPLES_MAX_CELLS);
+            let er = existing_rows
+                .unwrap_or(1)
+                .clamp(1, SMALL_MULTIPLES_MAX_CELLS);
+            if er * c > SMALL_MULTIPLES_MAX_CELLS {
+                let r = (SMALL_MULTIPLES_MAX_CELLS / c).max(1);
+                (Some(r), Some(c))
+            } else {
+                (None, Some(c))
+            }
+        }
+        (None, None) => (None, None),
+    }
+}
+
+impl Command for SetSmallMultiplesLayout {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        if let Some(p) = self.padding
+            && (!p.is_finite() || p < 0.0)
+        {
+            return Err(CommandError::Rejected(
+                "small multiples padding must be finite and non-negative".into(),
+            ));
+        }
+
+        let v = &mut doc.reports[report].pages[page].visuals[visual];
+        let prev = v.objects.clone();
+
+        let existing_rows = read_pbir_u32(&v.objects, "smallMultiples", "rows");
+        let existing_cols = read_pbir_u32(&v.objects, "smallMultiples", "columns");
+        let (clamped_rows, clamped_cols) =
+            clamp_small_multiples_grid(self.rows, self.cols, existing_rows, existing_cols);
+
+        if let Some(r) = clamped_rows {
+            upsert_object_property(
+                &mut v.objects,
+                "smallMultiples",
+                "rows",
+                None,
+                Some(pbir_number(f64::from(r))),
+            );
+        }
+        if let Some(c) = clamped_cols {
+            upsert_object_property(
+                &mut v.objects,
+                "smallMultiples",
+                "columns",
+                None,
+                Some(pbir_number(f64::from(c))),
+            );
+        }
+        if let Some(shared) = self.shared_y_axis {
+            upsert_object_property(
+                &mut v.objects,
+                "smallMultiples",
+                "sharedYAxis",
+                None,
+                Some(pbir_bool(shared)),
+            );
+        }
+        if let Some(pad) = self.padding {
+            upsert_object_property(
+                &mut v.objects,
+                "smallMultiples",
+                "padding",
+                None,
+                Some(pbir_number(pad)),
+            );
+        }
+        if let Some(extra) = &self.extra_properties {
+            for (k, val) in extra {
+                upsert_object_property(
+                    &mut v.objects,
+                    "smallMultiples",
+                    k,
+                    None,
+                    Some(val.clone()),
+                );
+            }
+        }
+
+        Ok(Applied::new(
+            RestoreVisualObjects {
+                visual: self.visual,
+                container: false,
+                objects: prev,
+                label: self.label(),
+            },
+            vec![ChangeEvent::ObjectChanged { id: self.visual }],
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Edit small multiples layout".to_owned()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SetPageCanvas
+// ---------------------------------------------------------------------------
+
+/// Standard Power BI page canvas size presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageSizeType {
+    /// 16:9 widescreen (`1280 x 720`).
+    #[serde(rename = "16:9", alias = "sixteenByNine", alias = "SixteenByNine")]
+    SixteenByNine,
+    /// 4:3 standard (`960 x 720`).
+    #[serde(rename = "4:3", alias = "fourByThree", alias = "FourByThree")]
+    FourByThree,
+    /// US Letter (`816 x 1056`).
+    #[serde(alias = "Letter")]
+    Letter,
+    /// Report tooltip (`320 x 240`).
+    #[serde(alias = "Tooltip")]
+    Tooltip,
+    /// Custom dimensions.
+    #[serde(alias = "Custom")]
+    Custom,
+}
+
+impl PageSizeType {
+    /// Default `(width, height)` in page units for fixed presets.
+    pub fn dimensions(self) -> Option<(f64, f64)> {
+        match self {
+            PageSizeType::SixteenByNine => Some((1280.0, 720.0)),
+            PageSizeType::FourByThree => Some((960.0, 720.0)),
+            PageSizeType::Letter => Some((816.0, 1056.0)),
+            PageSizeType::Tooltip => Some((320.0, 240.0)),
+            PageSizeType::Custom => None,
+        }
+    }
+
+    /// PBIR `pageSize.type` literal string.
+    pub fn pbir_name(self) -> &'static str {
+        match self {
+            PageSizeType::SixteenByNine => "SixteenByNine",
+            PageSizeType::FourByThree => "FourByThree",
+            PageSizeType::Letter => "Letter",
+            PageSizeType::Tooltip => "Tooltip",
+            PageSizeType::Custom => "Custom",
+        }
+    }
+}
+
+/// Canvas background or wallpaper (`outspace`) properties for [`SetPageCanvas`].
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageCanvasLayer {
+    pub color: Option<String>,
+    pub transparency: Option<f64>,
+    pub extra: Option<Map<String, Value>>,
+}
+
+/// Updates a page's canvas size (`Page.width`, `Page.height`, `objects.pageSize`),
+/// canvas background (`objects.background`), and wallpaper (`objects.outspace`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetPageCanvas {
+    pub page: ObjectId,
+    pub size_type: Option<PageSizeType>,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub background: Option<PageCanvasLayer>,
+    pub outspace: Option<PageCanvasLayer>,
+}
+
+fn validate_canvas_layer(layer: &PageCanvasLayer, name: &str) -> Result<(), CommandError> {
+    if let Some(t) = layer.transparency
+        && (!t.is_finite() || !(0.0..=100.0).contains(&t))
+    {
+        return Err(CommandError::Rejected(format!(
+            "{name} transparency must be between 0 and 100"
+        )));
+    }
+    Ok(())
+}
+
+fn apply_canvas_layer(objects: &mut Value, card: &str, layer: &PageCanvasLayer) {
+    if let Some(color) = &layer.color {
+        upsert_object_property(objects, card, "color", None, Some(pbir_color(color)));
+    }
+    if let Some(t) = layer.transparency {
+        upsert_object_property(objects, card, "transparency", None, Some(pbir_number(t)));
+    }
+    if let Some(extra) = &layer.extra {
+        for (k, v) in extra {
+            upsert_object_property(objects, card, k, None, Some(v.clone()));
+        }
+    }
+}
+
+impl Command for SetPageCanvas {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Page { report, page } = expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        if let Some(w) = self.width
+            && (!w.is_finite() || w <= 0.0)
+        {
+            return Err(CommandError::Rejected(
+                "page width must be finite and positive".into(),
+            ));
+        }
+        if let Some(h) = self.height
+            && (!h.is_finite() || h <= 0.0)
+        {
+            return Err(CommandError::Rejected(
+                "page height must be finite and positive".into(),
+            ));
+        }
+        if let Some(bg) = &self.background {
+            validate_canvas_layer(bg, "background")?;
+        }
+        if let Some(out) = &self.outspace {
+            validate_canvas_layer(out, "outspace")?;
+        }
+
+        let p = &mut doc.reports[report].pages[page];
+        let prev_objects = p.objects.clone();
+        let prev_width = p.width;
+        let prev_height = p.height;
+
+        let preset_dims = self.size_type.and_then(PageSizeType::dimensions);
+        if let Some(st) = self.size_type {
+            upsert_object_property(
+                &mut p.objects,
+                "pageSize",
+                "type",
+                None,
+                Some(pbir_string(st.pbir_name())),
+            );
+        }
+        if let Some(w) = self.width.or(preset_dims.map(|d| d.0)) {
+            p.width = w;
+            upsert_object_property(
+                &mut p.objects,
+                "pageSize",
+                "width",
+                None,
+                Some(pbir_number(w)),
+            );
+        }
+        if let Some(h) = self.height.or(preset_dims.map(|d| d.1)) {
+            p.height = h;
+            upsert_object_property(
+                &mut p.objects,
+                "pageSize",
+                "height",
+                None,
+                Some(pbir_number(h)),
+            );
+        }
+        if let Some(bg) = &self.background {
+            apply_canvas_layer(&mut p.objects, "background", bg);
+        }
+        if let Some(out) = &self.outspace {
+            apply_canvas_layer(&mut p.objects, "outspace", out);
+        }
+
+        Ok(Applied::new(
+            RestorePageFormat {
+                page: self.page,
+                objects: prev_objects,
+                width: prev_width,
+                height: prev_height,
+                label: self.label(),
+            },
+            vec![ChangeEvent::ObjectChanged { id: self.page }],
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Edit page canvas".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::History;
+    use crate::report::{Page, Report, Visual};
+
+    fn sample_doc() -> (Document, ObjectId, ObjectId) {
+        let mut doc = Document::default();
+        let visual = Visual {
+            name: "Visual1".into(),
+            visual_type: "lineChart".into(),
+            ..Visual::default()
+        };
+        let page = Page {
+            name: "Page1".into(),
+            visuals: vec![visual],
+            ..Page::default()
+        };
+        let rep = Report {
+            name: "Report".into(),
+            pages: vec![page],
+            ..Report::default()
+        };
+        doc.reports.push(rep);
+        doc.assign_ids();
+        let page_id = doc.reports[0].pages[0].id;
+        let visual_id = doc.reports[0].pages[0].visuals[0].id;
+        (doc, page_id, visual_id)
+    }
+
+    #[test]
+    fn analytics_upsert_remove_and_undo_preserves_unknown_fields() {
+        let (mut doc, _, visual_id) = sample_doc();
+        doc.reports[0].pages[0].visuals[0].objects = json!({
+            "yAxisConstantLine": [{
+                "selector": { "id": "c1" },
+                "properties": { "customUnknown": 42 },
+                "extraEntryField": "keep-me"
+            }]
+        });
+        let baseline = doc.clone();
+
+        let mut props = Map::new();
+        props.insert("value".into(), json!(100));
+        let mut history = History::new();
+        history
+            .execute(
+                &mut doc,
+                SetVisualAnalytics {
+                    visual: visual_id,
+                    kind: AnalyticsKind::Constant,
+                    entry_id: Some("c1".into()),
+                    properties: Some(props),
+                },
+            )
+            .unwrap();
+
+        let entry = &doc.reports[0].pages[0].visuals[0].objects["yAxisConstantLine"][0];
+        assert_eq!(entry["extraEntryField"], "keep-me");
+        assert_eq!(entry["properties"]["customUnknown"], 42);
+        assert_eq!(entry["properties"]["value"], 100);
+
+        history.undo(&mut doc).unwrap();
+        assert_eq!(doc, baseline);
+
+        history.redo(&mut doc).unwrap();
+        history
+            .execute(
+                &mut doc,
+                SetVisualAnalytics {
+                    visual: visual_id,
+                    kind: AnalyticsKind::Constant,
+                    entry_id: Some("c1".into()),
+                    properties: None,
+                },
+            )
+            .unwrap();
+        assert!(doc.reports[0].pages[0].visuals[0].objects.is_null());
+    }
+
+    #[test]
+    fn small_multiples_clamps_product_to_36_and_undoes() {
+        let (mut doc, _, visual_id) = sample_doc();
+        let baseline = doc.clone();
+        let mut history = History::new();
+
+        history
+            .execute(
+                &mut doc,
+                SetSmallMultiplesLayout {
+                    visual: visual_id,
+                    rows: Some(10),
+                    cols: Some(8),
+                    shared_y_axis: Some(true),
+                    padding: Some(6.0),
+                    extra_properties: None,
+                },
+            )
+            .unwrap();
+
+        let sm = &doc.reports[0].pages[0].visuals[0].objects;
+        let r = read_pbir_u32(sm, "smallMultiples", "rows").unwrap();
+        let c = read_pbir_u32(sm, "smallMultiples", "columns").unwrap();
+        assert_eq!(r, 10);
+        assert_eq!(c, 3);
+        assert!(r * c <= 36);
+
+        history.undo(&mut doc).unwrap();
+        assert_eq!(doc, baseline);
+    }
+
+    #[test]
+    fn page_canvas_sets_preset_background_outspace_and_undoes() {
+        let (mut doc, page_id, _) = sample_doc();
+        let baseline = doc.clone();
+        let mut history = History::new();
+
+        history
+            .execute(
+                &mut doc,
+                SetPageCanvas {
+                    page: page_id,
+                    size_type: Some(PageSizeType::FourByThree),
+                    width: None,
+                    height: None,
+                    background: Some(PageCanvasLayer {
+                        color: Some("#FFFFFF".into()),
+                        transparency: Some(10.0),
+                        extra: None,
+                    }),
+                    outspace: Some(PageCanvasLayer {
+                        color: Some("#F3F2F1".into()),
+                        transparency: Some(0.0),
+                        extra: None,
+                    }),
+                },
+            )
+            .unwrap();
+
+        let page = &doc.reports[0].pages[0];
+        assert_eq!(page.width, 960.0);
+        assert_eq!(page.height, 720.0);
+        assert!(page.objects.get("background").is_some());
+        assert!(page.objects.get("outspace").is_some());
+
+        history.undo(&mut doc).unwrap();
+        assert_eq!(doc, baseline);
+    }
+
+    #[test]
+    fn set_page_mobile_layout_preserves_state_and_round_trips_undo_redo() {
+        let (mut doc, page_id, v1_id) = sample_doc();
+        let mut v2 = Visual {
+            name: "Visual2".into(),
+            visual_type: "cardVisual".into(),
+            ..Visual::default()
+        };
+        v2.mobile = Some(Box::new(VisualMobileState {
+            schema: Some("https://example.com/mobile.json".into()),
+            position: Position {
+                x: 0.0,
+                y: 0.0,
+                z: 1.0,
+                width: 162.0,
+                height: 100.0,
+                tab_order: Some(1),
+                angle: None,
+            },
+            objects: json!({ "labels": [{ "properties": { "show": false } }] }),
+            container_objects: json!({ "title": [{ "properties": { "show": true } }] }),
+            extra: [("customProp".into(), PropValue::Json(json!("keep-me")))]
+                .into_iter()
+                .collect(),
+        }));
+        let mut v3 = Visual {
+            name: "Visual3".into(),
+            visual_type: "slicer".into(),
+            ..Visual::default()
+        };
+        v3.mobile = Some(Box::new(VisualMobileState {
+            position: Position {
+                x: 0.0,
+                y: 120.0,
+                z: 2.0,
+                width: 324.0,
+                height: 80.0,
+                tab_order: Some(2),
+                angle: None,
+            },
+            ..VisualMobileState::default()
+        }));
+        doc.reports[0].pages[0].visuals.push(v2);
+        doc.reports[0].pages[0].visuals.push(v3);
+        doc.assign_ids();
+
+        let v2_id = doc.reports[0].pages[0].visuals[1].id;
+        let baseline = doc.clone();
+        let mut history = History::new();
+
+        let pos1 = Position {
+            x: 0.0,
+            y: 0.0,
+            z: 1000.0,
+            width: 324.0,
+            height: 180.0,
+            tab_order: Some(1),
+            angle: None,
+        };
+        let pos2 = Position {
+            x: 18.0,
+            y: 200.0,
+            z: 2000.0,
+            width: 144.0,
+            height: 120.0,
+            tab_order: Some(2),
+            angle: None,
+        };
+
+        // Place v1, update v2's position (preserving its objects/extra), remove v3.
+        history
+            .execute(
+                &mut doc,
+                SetPageMobileLayout {
+                    page: page_id,
+                    layouts: vec![(v1_id, pos1.clone()), (v2_id, pos2.clone())],
+                },
+            )
+            .unwrap();
+
+        let visuals = &doc.reports[0].pages[0].visuals;
+        assert_eq!(visuals[0].mobile.as_ref().unwrap().position, pos1);
+        let v2_mobile = visuals[1].mobile.as_ref().unwrap();
+        assert_eq!(v2_mobile.position, pos2);
+        assert_eq!(
+            v2_mobile.schema.as_deref(),
+            Some("https://example.com/mobile.json")
+        );
+        assert_eq!(
+            v2_mobile.objects["labels"][0]["properties"]["show"],
+            json!(false)
+        );
+        assert_eq!(
+            v2_mobile.container_objects["title"][0]["properties"]["show"],
+            json!(true)
+        );
+        assert_eq!(
+            v2_mobile.extra.get("customProp"),
+            Some(&PropValue::Json(json!("keep-me")))
+        );
+        assert!(visuals[2].mobile.is_none());
+
+        let after_apply = doc.clone();
+
+        // Undo must restore the exact baseline (including v3's mobile state).
+        history.undo(&mut doc).unwrap();
+        assert_eq!(doc, baseline);
+
+        // Redo must restore the exact post-apply state.
+        history.redo(&mut doc).unwrap();
+        assert_eq!(doc, after_apply);
+    }
+
+    #[test]
+    fn set_page_mobile_layout_rejects_unknown_or_duplicate_visuals_without_mutating() {
+        let (mut doc, page_id, v1_id) = sample_doc();
+        let baseline = doc.clone();
+        let mut history = History::new();
+        let pos = Position {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            width: 108.0,
+            height: 120.0,
+            tab_order: None,
+            angle: None,
+        };
+
+        let bogus_id = ObjectId(999_999);
+        let err = history
+            .execute(
+                &mut doc,
+                SetPageMobileLayout {
+                    page: page_id,
+                    layouts: vec![(v1_id, pos.clone()), (bogus_id, pos.clone())],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, CommandError::NotFound(id) if id == bogus_id));
+        assert_eq!(doc, baseline);
+
+        let err_dup = history
+            .execute(
+                &mut doc,
+                SetPageMobileLayout {
+                    page: page_id,
+                    layouts: vec![(v1_id, pos.clone()), (v1_id, pos)],
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err_dup, CommandError::Rejected(_)));
+        assert_eq!(doc, baseline);
     }
 }

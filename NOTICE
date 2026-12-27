@@ -34,5 +34,5 @@ licenses, including:
 - Rust crates and npm packages under permissive licenses.
 
 The complete list, with license texts and attributions for the references used
-by the clean-room decoders, is in THIRD_PARTY_NOTICES.md (installed with the
+by the decoders, is in THIRD_PARTY_NOTICES.md (installed with the
 app as licenses/THIRD_PARTY_NOTICES.md and licenses/THIRD_PARTY_LICENSES.txt).

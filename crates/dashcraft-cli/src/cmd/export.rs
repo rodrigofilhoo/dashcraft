@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, anyhow, bail};
 use pbi_model::Model;
+use pbi_render::export::{
+    ExportPage, PdfOptions, PptxOptions, export_pdf, export_pptx, select_pages,
+};
+use pbi_render::layout::{FrameOptions, RenderMode};
+use pbi_render::query::{InteractionState, QueryEnv, QueryLimits};
+use pbi_render::visuals::{PageRenderOptions, render_report_page};
 use pbi_session::{
     CsvExportOptions, ExportSummary, MarkdownOptions, ModelDocOptions, ParquetCompression,
     ParquetExportOptions, Session, TableStatus, model_doc, model_to_markdown,
@@ -15,8 +21,8 @@ use pbi_session::{
 
 use crate::common::{Context, Status, open_document, with_stdout, write_file};
 use crate::data::{
-    DataArgs, cli_hint, open_session, print_problems, refresh, require_model, resolve_table,
-    runtime,
+    DataArgs, cli_hint, find_report, open_session, print_problems, refresh, require_model,
+    resolve_table, runtime,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -30,6 +36,10 @@ pub enum Format {
     /// Markdown data dictionary (with --model).
     #[value(alias = "markdown")]
     Md,
+    /// Multi-page PDF report export.
+    Pdf,
+    /// PowerPoint (.pptx) report export.
+    Pptx,
 }
 
 impl Format {
@@ -39,6 +49,8 @@ impl Format {
             Format::Parquet => "parquet",
             Format::Json => "json",
             Format::Md => "md",
+            Format::Pdf => "pdf",
+            Format::Pptx => "pptx",
         }
     }
 
@@ -50,6 +62,8 @@ impl Format {
             "parquet" | "pq" => Format::Parquet,
             "json" => Format::Json,
             "md" | "markdown" => Format::Md,
+            "pdf" => Format::Pdf,
+            "pptx" => Format::Pptx,
             _ => return None,
         })
     }
@@ -73,14 +87,43 @@ pub struct ExportArgs {
     #[arg(
         long,
         value_name = "NAME",
-        required_unless_present = "model",
-        conflicts_with = "model"
+        conflicts_with_all = ["model", "pdf", "pptx"]
     )]
     pub table: Option<String>,
     /// Export the model documentation (tables, columns, measures with DAX,
     /// relationships, M partitions, parameters, roles); no refresh needed.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["pdf", "pptx"])]
     pub model: bool,
+    /// Export the report as a multi-page PDF.
+    #[arg(long, conflicts_with_all = ["table", "model", "pptx"])]
+    pub pdf: bool,
+    /// Export the report as a PowerPoint (.pptx) deck.
+    #[arg(long, conflicts_with_all = ["table", "model", "pdf"])]
+    pub pptx: bool,
+    /// Report name for --pdf / --pptx (default: the first report).
+    #[arg(long, value_name = "NAME")]
+    pub report: Option<String>,
+    /// Rasterization DPI for --pdf / --pptx (default: 150).
+    #[arg(long, value_name = "DPI")]
+    pub dpi: Option<u32>,
+    /// Include hidden, tooltip, and drillthrough pages in --pdf / --pptx.
+    #[arg(long)]
+    pub include_hidden: bool,
+    /// Comma-separated page names or display names to export (--pdf / --pptx).
+    #[arg(long, value_delimiter = ',', value_name = "PAGES")]
+    pub pages: Vec<String>,
+    /// Keep pages in report order instead of placing the first/active page first.
+    #[arg(long)]
+    pub report_order: bool,
+    /// Prepend a cover slide with report title and timestamp (--pptx).
+    #[arg(long)]
+    pub cover: bool,
+    /// Fixed RFC3339 timestamp for deterministic PDF / PPTX metadata and cover slide.
+    #[arg(long, value_name = "RFC3339")]
+    pub now: Option<String>,
+    /// Use 9:16 mobile layout for --pdf / --pptx.
+    #[arg(long)]
+    pub mobile: bool,
     /// Output format (default: from the --out extension). csv/parquet with
     /// --table, json/md with --model.
     #[arg(long, value_enum)]
@@ -136,9 +179,16 @@ enum Target {
 pub fn run(args: &ExportArgs, ctx: &Context) -> anyhow::Result<Status> {
     let format = resolve_format(args)?;
     let target = target(&args.out, args.force, format)?;
-    match &args.table {
-        Some(table) => export_table(args, table, format, &target, ctx),
-        None => export_model(args, format, &target, ctx),
+    match format {
+        Format::Pdf | Format::Pptx => export_report(args, format, &target, ctx),
+        Format::Csv | Format::Parquet => {
+            let table = args
+                .table
+                .as_deref()
+                .ok_or_else(|| anyhow!("--table NAME is required for {}", format.name()))?;
+            export_table(args, table, format, &target, ctx)
+        }
+        Format::Json | Format::Md => export_model(args, format, &target, ctx),
     }
 }
 
@@ -147,28 +197,45 @@ fn resolve_format(args: &ExportArgs) -> anyhow::Result<Format> {
         (args.no_expressions, "--no-expressions"),
         (args.no_hidden, "--no-hidden"),
     ] {
-        if set && args.table.is_some() {
+        if set && !args.model {
             bail!("{flag} only applies to --model");
         }
     }
-    let format = match args.format {
-        Some(f) => f,
-        None => Format::from_path(&args.out).ok_or_else(|| {
-            anyhow!(
-                "cannot tell the format from '{}'; use --format csv|parquet (--table) or json|md (--model)",
-                args.out.display()
-            )
-        })?,
+    let format = if args.pdf {
+        Format::Pdf
+    } else if args.pptx {
+        Format::Pptx
+    } else {
+        match args.format {
+            Some(f) => f,
+            None => {
+                if args.table.is_none() && !args.model {
+                    bail!("one of --table NAME, --model, --pdf, or --pptx is required");
+                }
+                Format::from_path(&args.out).ok_or_else(|| {
+                    anyhow!(
+                        "cannot tell the format from '{}'; use --format csv|parquet|json|md|pdf|pptx",
+                        args.out.display()
+                    )
+                })?
+            }
+        }
     };
-    match (args.table.is_some(), format) {
-        (true, Format::Json | Format::Md) => bail!(
-            "--table exports csv or parquet, not {}; use --model for the model documentation",
+    if args.table.is_none() && !args.model && !matches!(format, Format::Pdf | Format::Pptx) {
+        bail!("pass --table NAME, --model, --pdf, or --pptx");
+    }
+    match (args.table.is_some(), args.model, format) {
+        (true, _, Format::Json | Format::Md | Format::Pdf | Format::Pptx) => bail!(
+            "--table exports csv or parquet, not {}; use --model or --pdf/--pptx",
             format.name()
         ),
-        (false, Format::Csv | Format::Parquet) => bail!(
+        (_, true, Format::Csv | Format::Parquet | Format::Pdf | Format::Pptx) => bail!(
             "--model exports json or md, not {}; use --table NAME for table data",
             format.name()
         ),
+        (false, false, Format::Csv | Format::Parquet) => {
+            bail!("--table NAME is required for {}", format.name())
+        }
         _ => {}
     }
     let only = |set: bool, flag: &str, wanted: Format| {
@@ -187,12 +254,17 @@ fn resolve_format(args: &ExportArgs) -> anyhow::Result<Format> {
     Ok(format)
 }
 
-/// Checks the output before any work: `-` (not for Parquet), or a file
+/// Checks the output before any work: `-` (not for binary formats), or a file
 /// that does not exist yet (or is empty) unless `force`.
 fn target(out: &Path, force: bool, format: Format) -> anyhow::Result<Target> {
     if out.as_os_str() == "-" {
-        if format == Format::Parquet {
-            bail!("Parquet is a binary format; write it to a file with --out FILE");
+        if let Some(label) = match format {
+            Format::Parquet => Some("Parquet"),
+            Format::Pdf => Some("PDF"),
+            Format::Pptx => Some("PPTX"),
+            Format::Csv | Format::Json | Format::Md => None,
+        } {
+            bail!("{label} is a binary format; write it to a file with --out FILE");
         }
         return Ok(Target::Stdout);
     }
@@ -258,7 +330,9 @@ fn export_table(
                     .map_err(|e| anyhow!(e))
             })?
         }
-        Format::Json | Format::Md => bail!("internal error: not a table format"),
+        Format::Json | Format::Md | Format::Pdf | Format::Pptx => {
+            bail!("internal error: not a table format")
+        }
     };
     if let Target::File { path, .. } = target {
         ctx.note(format!(
@@ -350,7 +424,9 @@ fn export_model(
                 ),
             },
         ),
-        Format::Csv | Format::Parquet => bail!("internal error: not a model format"),
+        Format::Csv | Format::Parquet | Format::Pdf | Format::Pptx => {
+            bail!("internal error: not a model format")
+        }
     };
     match target {
         Target::Stdout => with_stdout(|w| w.write_all(text.as_bytes()))?,
@@ -385,4 +461,109 @@ fn default_title(path: &Path, model: &Model) -> String {
                     .any(|generic| s.eq_ignore_ascii_case(generic))
         })
         .map_or_else(|| model.name.clone(), str::to_owned)
+}
+
+fn export_report(
+    args: &ExportArgs,
+    format: Format,
+    target: &Target,
+    ctx: &Context,
+) -> anyhow::Result<Status> {
+    let Target::File { path, overwrite } = target else {
+        bail!(
+            "{} is a binary format; write it to a file with --out FILE",
+            format.name()
+        );
+    };
+    let session = open_session(&args.path, &args.data)?;
+    let rt = runtime()?;
+    let mut refresh_failed = false;
+    if session.has_model() {
+        let rep = refresh(&rt, &session, None, &args.data, ctx)?;
+        refresh_failed = print_problems(ctx, &rep);
+    }
+    let ri = match args.report.as_deref() {
+        Some(name) => find_report(&session, name)?,
+        None => 0,
+    };
+    let doc = session.document();
+    let report = doc
+        .reports
+        .get(ri)
+        .ok_or_else(|| anyhow!("no report found"))?;
+    let theme = pbi_ops::resolve::theme(&session, ri);
+    let env = QueryEnv::from_session(&session).for_report(report, None);
+    let mode = if args.mobile {
+        RenderMode::Mobile
+    } else {
+        RenderMode::Desktop
+    };
+    let (selected_pages, warnings) = select_pages(
+        report,
+        0,
+        &args.pages,
+        args.include_hidden,
+        !args.report_order,
+    );
+    for warning in warnings {
+        ctx.note(format!("warning: {warning}"));
+    }
+    let mut scenes = Vec::with_capacity(selected_pages.len());
+    for page in selected_pages {
+        let (state, _) = InteractionState::from_page(page);
+        let opts = PageRenderOptions {
+            frames: FrameOptions {
+                mode,
+                ..FrameOptions::default()
+            },
+            limits: QueryLimits::default(),
+            ..PageRenderOptions::default()
+        };
+        let rendered = render_report_page(&env, report, page, &theme, &state, &opts);
+        scenes.push((page.display_name.clone(), rendered.scene));
+    }
+    if scenes.is_empty() {
+        bail!("report '{}' has no pages to export", report.name);
+    }
+    let refs: Vec<ExportPage<'_>> = scenes
+        .iter()
+        .map(|(name, scene)| ExportPage {
+            name: name.as_str(),
+            scene,
+        })
+        .collect();
+    let bytes = match format {
+        Format::Pdf => export_pdf(
+            &refs,
+            &PdfOptions {
+                dpi: args.dpi.unwrap_or(pbi_render::export::pdf::DEFAULT_PDF_DPI),
+                title: Some(report.name.clone()),
+                deterministic: true,
+                now: args.now.clone(),
+            },
+        )?,
+        Format::Pptx => export_pptx(
+            &refs,
+            &PptxOptions {
+                dpi: args
+                    .dpi
+                    .unwrap_or(pbi_render::export::pptx::DEFAULT_PPTX_DPI),
+                title: Some(report.name.clone()),
+                cover_slide: args.cover,
+                now: args.now.clone(),
+            },
+        )?,
+        _ => unreachable!(),
+    };
+    write_file(path, *overwrite, |w| {
+        w.write_all(&bytes).context("cannot write exported report")
+    })?;
+    ctx.note(format!(
+        "wrote {} ({} pages/slides, {} bytes)",
+        path.display(),
+        scenes.len(),
+        bytes.len()
+    ));
+    let _ = refresh_failed;
+    Ok(Status::of(&doc))
 }

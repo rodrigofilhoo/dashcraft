@@ -30,7 +30,7 @@
 //! inside the current chunk's output, output never exceeds the declared sizes, and every
 //! malformed input returns an [`Xpress8Error`].
 //!
-//! Clean-room note: original Rust written from the [MS-XCA] specification; the chunk
+//! References: written from the [MS-XCA] specification; the chunk
 //! framing and the identification of the codec as Microsoft's ESE `_xpress` library
 //! (`CODING_DIRECT2`, MIT) come from `xpress8-python` and pbixray (both MIT). See
 //! `crates/pbi-vertipaq/REFERENCES.md` and `FORMAT-NOTES.md` §4.1.

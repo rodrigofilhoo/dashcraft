@@ -38,6 +38,7 @@ mod serde_util;
 pub mod command;
 pub mod document;
 pub mod ids;
+pub mod mechanics_spec02;
 pub mod names;
 pub mod props;
 pub mod query;
@@ -49,23 +50,29 @@ pub mod semantic;
 pub(crate) mod test_support;
 
 pub use command::{
-    AddResourceItem, AddVisuals, AlignDirection, AlignVisuals, Applied, CALENDAR_OPTIONS_KEY,
-    CalendarOptions, ChangeEvent, Command, CommandError, CommandGroup, CreateBookmark,
-    CreateCalculationGroup, CreateColumn, CreateDataGroup, CreateHierarchy, CreateMeasure,
-    CreatePage, CreateRelationship, CreateRole, CreateTable, DATA_GROUP_ANNOTATION,
-    DataGroupBucket, DataGroupSpec, DeleteBookmark, DeleteColumn, DeleteHierarchy, DeleteMeasure,
-    DeletePage, DeleteRelationship, DeleteRole, DeleteTable, DeleteVisuals, DistributeAxis,
-    DistributeVisuals, DuplicatePage, EnableLocalModeling, GroupBookmarks, GroupVisuals, History,
-    HistoryResult, MergeVisualGroups, MoveMeasure, MoveVisual, RenameBookmark, RenameColumn,
-    RenameExpression, RenameMeasure, RenamePage, RenameTable, ReorderPages, ReorderVisualZ,
-    ReplaceModel, ReplaceObjects, SetCalculationGroup, SetColumnDataType, SetColumnProperties,
-    SetColumnSummarizeBy, SetDataCategory, SetDateTable, SetDescription, SetFilterDefinition,
-    SetLinguisticMetadata, SetMeasureExpression, SetMeasureProperties, SetPageExtraProp,
-    SetPageFormat, SetPageVisibility, SetRelationshipProperties, SetReportExtra, SetReportTheme,
-    SetSortByColumn, SetStructuredFormat, SetTableDefinition, SetVisualExtraProp, SetVisualFormat,
+    AddResourceItem, AddVisuals, AlignDirection, AlignVisuals, AnalyticsKind, Applied,
+    ApplySyncMatrix, CALENDAR_OPTIONS_KEY, CalendarOptions, ChangeEvent, ClearAllFilters, Command,
+    CommandError, CommandGroup, CreateBookmark, CreateCalculationGroup, CreateColumn,
+    CreateDataGroup, CreateFilter, CreateHierarchy, CreateMeasure, CreatePage, CreateRelationship,
+    CreateRole, CreateTable, DATA_GROUP_ANNOTATION, DataGroupBucket, DataGroupSpec, DeleteBookmark,
+    DeleteColumn, DeleteFilter, DeleteHierarchy, DeleteMeasure, DeletePage, DeleteRelationship,
+    DeleteRole, DeleteTable, DeleteVisuals, DistributeAxis, DistributeVisuals, DuplicatePage,
+    EnableLocalModeling, GroupBookmarks, GroupVisuals, History, HistoryResult, MergeVisualGroups,
+    MoveMeasure, MoveVisual, MoveVisualInTree, PageCanvasLayer, PageSizeType, RenameBookmark,
+    RenameColumn, RenameExpression, RenameMeasure, RenamePage, RenameTable, RenameVisualOrGroup,
+    ReorderBookmarks, ReorderFilters, ReorderPages, ReorderVisualZ, ReplaceModel, ReplaceObjects,
+    SMALL_MULTIPLES_MAX_CELLS, SetBookmarkOptions, SetCalculationGroup, SetColumnDataType,
+    SetColumnProperties, SetColumnSummarizeBy, SetDataCategory, SetDateTable, SetDescription,
+    SetFilterDefinition, SetFilterSortOrder, SetLinguisticMetadata, SetMeasureExpression,
+    SetMeasureProperties, SetPageBinding, SetPageCanvas, SetPageExtraProp, SetPageFormat,
+    SetPageMobileLayout, SetPageVisibility, SetRelationshipProperties, SetReportExtra,
+    SetReportTheme, SetSmallMultiplesLayout, SetSortByColumn, SetStructuredFormat, SetTabOrder,
+    SetTableDefinition, SetVisualAction, SetVisualAnalytics, SetVisualExtraProp, SetVisualFormat,
     SetVisualFormatting, SetVisualInteractions, SetVisualObjects, SetVisualPosition,
-    SetVisualProjections, SetVisualType, Snapshot, StructuredFormat, UngroupVisuals,
-    UpdateBookmark, UpdateDataGroup, UpdateRole, ZOrderMode, order_model_changes,
+    SetVisualProjections, SetVisualSortDefinition, SetVisualTextRuns, SetVisualTooltipConfig,
+    SetVisualType, SetVisualVisibility, SetVisualZOrder, Snapshot, StructuredFormat,
+    SyncPageTarget, UngroupBookmarks, UngroupVisuals, UpdateBookmark, UpdateDataGroup,
+    UpdateFilter, UpdateRole, ZOrderMode, order_model_changes,
 };
 pub use document::{
     Diagnostic, Document, ModelStatus, ObjectKind, ObjectPath, ObjectRef, PartInfo, Severity,
@@ -78,13 +85,14 @@ pub use names::{
 };
 pub use props::{Annotation, Origin, PropValue, PropertyBag, RawObject};
 pub use query::{
-    AggregationFunction, ComparisonKind, Condition, FieldExpr, Filter, FilterKind, Literal,
-    LiteralError, LiteralValue, PropertyVariation, SortDirection, SortItem,
+    AggregationFunction, ComparisonKind, Condition, FieldExpr, Filter, FilterKind, FilterSortOrder,
+    Literal, LiteralError, LiteralValue, PropertyVariation, SortDirection, SortItem,
 };
 pub use report::{
     Bookmark, DatasetReference, DisplayOption, InteractionKind, MAX_GROUP_DEPTH, MeasureReference,
     Page, PageRect, Position, Projection, Report, ReportMeasure, ResourceItem, ResourcePackage,
-    ResourceRef, ThemeRef, Visual, VisualInteraction, VisualKind,
+    ResourceRef, SyncGroup, ThemeRef, Visual, VisualInteraction, VisualKind, VisualMobileState,
+    generate_pbir_id,
 };
 pub use rewrite::{Rename, renames_between};
 pub use semantic::{

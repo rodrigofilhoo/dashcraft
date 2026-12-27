@@ -137,9 +137,11 @@ mod filters;
 mod identifiers;
 mod options;
 pub mod pq;
+pub mod pq_synthesis;
 mod query;
 mod recalc;
 pub mod refresh;
+mod relative;
 mod removed;
 mod report;
 pub mod security;
@@ -163,8 +165,9 @@ pub use export::{
     model_to_markdown, write_csv, write_parquet,
 };
 pub use filters::{
-    ColumnFilterSpec, FilterSpec, UnsupportedFilter, filters_from, filters_from_page,
-    filters_from_report,
+    ColumnFilterSpec, FilterSpec, MAX_CLIPBOARD_FILTER_VALUES, TopNSpec, UnsupportedFilter,
+    filters_from, filters_from_page, filters_from_report, parse_clipboard_filter_values,
+    parse_top_n, resolve_top_n_filter,
 };
 pub use identifiers::{IdentifierGenerator, RandomIdentifiers, SequentialIdentifiers};
 pub use options::{
@@ -178,11 +181,16 @@ pub use pbi_m::{
     Clock, EvalOptions, FixedClock, LimitKind, LocalFileEntry, LocalFileResolver, MError,
     SystemClock, compress_deflate_base64,
 };
-pub use query::{MeasureValue, value_to_json};
+pub use pq_synthesis::{ColumnExample, ColumnFromExamplesResult, infer_column_from_examples};
+pub use query::{DistinctValueItem, DistinctValuesPage, MeasureValue, value_to_json};
 pub use refresh::mquery::m_environment;
+pub use relative::{
+    RelativeAnchor, RelativeDateSpec, RelativePeriod, TimeUnit, is_relative, range_of, resolve,
+    resolve_with_snapshot,
+};
 pub use report::{
-    ColumnRefresh, LOAD_MANUALLY_HINT, OFFLINE_HINT, Recalculated, RefreshEvent, RefreshKind,
-    RefreshReport, TableRefresh, TableStatus,
+    CellLoadError, ColumnRefresh, LOAD_MANUALLY_HINT, LoadErrorReport, OFFLINE_HINT, Recalculated,
+    RefreshEvent, RefreshKind, RefreshReport, TableLoadErrors, TableRefresh, TableStatus,
 };
 pub use security::{VIEW_AS_FAILED, ViewAs};
 pub use session::{

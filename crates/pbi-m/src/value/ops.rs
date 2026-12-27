@@ -8,6 +8,10 @@ use chrono::{NaiveDateTime, NaiveTime, TimeDelta};
 
 use crate::ast::{BinaryOp, UnaryOp};
 use crate::merror::{LimitKind, MError};
+use crate::value::decimal::{
+    decimal_add, decimal_cmp, decimal_div, decimal_from_f64, decimal_mul, decimal_sub,
+    decimal_to_f64,
+};
 use crate::value::format::describe;
 use crate::value::{Lazy, ListValue, TableValue, Value, ValueKind};
 
@@ -43,6 +47,14 @@ pub(crate) fn equals(f: &dyn Forcer, a: &Value, b: &Value, depth: usize) -> Resu
         (Value::Null, Value::Null) => true,
         (Value::Logical(x), Value::Logical(y)) => x == y,
         (Value::Number(x), Value::Number(y)) => x == y,
+        (Value::Decimal(x), Value::Decimal(y)) => decimal_cmp(*x, *y) == Ordering::Equal,
+        (Value::Decimal(x), Value::Number(y)) | (Value::Number(y), Value::Decimal(x)) => {
+            if let Some(dy) = decimal_from_f64(*y) {
+                decimal_cmp(*x, dy) == Ordering::Equal
+            } else {
+                decimal_to_f64(*x) == *y
+            }
+        }
         (Value::Text(x), Value::Text(y)) => x == y,
         (Value::Date(x), Value::Date(y)) => x == y,
         (Value::Time(x), Value::Time(y)) => x == y,
@@ -118,6 +130,13 @@ fn tables_equal(
 pub(crate) fn compare(a: &Value, b: &Value, op: &str) -> Result<Option<Ordering>, MError> {
     Ok(match (a.plain(), b.plain()) {
         (Value::Number(x), Value::Number(y)) => x.partial_cmp(y),
+        (Value::Decimal(x), Value::Decimal(y)) => Some(decimal_cmp(*x, *y)),
+        (Value::Decimal(x), Value::Number(y)) => decimal_from_f64(*y)
+            .map(|dy| decimal_cmp(*x, dy))
+            .or_else(|| decimal_to_f64(*x).partial_cmp(y)),
+        (Value::Number(x), Value::Decimal(y)) => decimal_from_f64(*x)
+            .map(|dx| decimal_cmp(dx, *y))
+            .or_else(|| x.partial_cmp(&decimal_to_f64(*y))),
         (Value::Text(x), Value::Text(y)) => Some(x.cmp(y)),
         (Value::Logical(x), Value::Logical(y)) => Some(x.cmp(y)),
         (Value::Date(x), Value::Date(y)) => Some(x.cmp(y)),
@@ -147,6 +166,25 @@ pub(crate) fn sort_compare(a: &Value, b: &Value) -> Ordering {
             // NaN sorts before all numbers.
             x.is_nan().cmp(&y.is_nan()).reverse()
         }),
+        (Value::Decimal(x), Value::Decimal(y)) => decimal_cmp(*x, *y),
+        (Value::Decimal(x), Value::Number(y)) => decimal_from_f64(*y)
+            .map(|dy| decimal_cmp(*x, dy))
+            .unwrap_or_else(|| {
+                decimal_to_f64(*x).partial_cmp(y).unwrap_or(if y.is_nan() {
+                    Ordering::Greater
+                } else {
+                    Ordering::Equal
+                })
+            }),
+        (Value::Number(x), Value::Decimal(y)) => decimal_from_f64(*x)
+            .map(|dx| decimal_cmp(dx, *y))
+            .unwrap_or_else(|| {
+                x.partial_cmp(&decimal_to_f64(*y)).unwrap_or(if x.is_nan() {
+                    Ordering::Less
+                } else {
+                    Ordering::Equal
+                })
+            }),
         _ => compare(a, b, "<").ok().flatten().unwrap_or(Ordering::Equal),
     }
 }
@@ -204,6 +242,35 @@ pub(crate) fn arithmetic(op: BinaryOp, a: &Value, b: &Value) -> Result<Value, ME
         (BinaryOp::Subtract, V::Number(x), V::Number(y)) => V::Number(x - y),
         (BinaryOp::Multiply, V::Number(x), V::Number(y)) => V::Number(x * y),
         (BinaryOp::Divide, V::Number(x), V::Number(y)) => V::Number(x / y),
+        (
+            BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply | BinaryOp::Divide,
+            V::Decimal(_) | V::Number(_),
+            V::Decimal(_) | V::Number(_),
+        ) => {
+            let dx = a.as_decimal();
+            let dy = b.as_decimal();
+            let res = match (op, dx, dy) {
+                (BinaryOp::Add, Some(x), Some(y)) => decimal_add(x, y),
+                (BinaryOp::Subtract, Some(x), Some(y)) => decimal_sub(x, y),
+                (BinaryOp::Multiply, Some(x), Some(y)) => decimal_mul(x, y),
+                (BinaryOp::Divide, Some(x), Some(y)) => decimal_div(x, y),
+                _ => None,
+            };
+            match res {
+                Some(d) => V::Decimal(d),
+                None => {
+                    let fx = a.as_number().unwrap_or(f64::NAN);
+                    let fy = b.as_number().unwrap_or(f64::NAN);
+                    match op {
+                        BinaryOp::Add => V::Number(fx + fy),
+                        BinaryOp::Subtract => V::Number(fx - fy),
+                        BinaryOp::Multiply => V::Number(fx * fy),
+                        BinaryOp::Divide => V::Number(fx / fy),
+                        _ => unreachable!(),
+                    }
+                }
+            }
+        }
 
         (BinaryOp::Add, V::Date(d), V::Duration(t))
         | (BinaryOp::Add, V::Duration(t), V::Date(d)) => date_add(*d, *t)?,
@@ -285,8 +352,13 @@ pub(crate) fn unary(op: UnaryOp, v: &Value) -> Result<Value, MError> {
     match (op, v.plain()) {
         (_, Value::Null) => Ok(Value::Null),
         (UnaryOp::Plus, Value::Number(n)) => Ok(Value::Number(*n)),
+        (UnaryOp::Plus, Value::Decimal(d)) => Ok(Value::Decimal(*d)),
         (UnaryOp::Plus, Value::Duration(d)) => Ok(Value::Duration(*d)),
         (UnaryOp::Minus, Value::Number(n)) => Ok(Value::Number(-n)),
+        (UnaryOp::Minus, Value::Decimal(d)) => Ok(Value::Decimal(crate::value::decimal::Decimal {
+            mantissa: -d.mantissa,
+            scale: d.scale,
+        })),
         (UnaryOp::Minus, Value::Duration(d)) => Ok(Value::Duration(-*d)),
         (UnaryOp::Not, Value::Logical(b)) => Ok(Value::Logical(!b)),
         (UnaryOp::Not, other) => Err(MError::expression(format!(
@@ -342,6 +414,11 @@ pub(crate) fn hash_value<H: Hasher>(v: &Value, ignore_case: bool, h: &mut H) {
         Value::Number(n) => {
             let n = if *n == 0.0 { 0.0 } else { *n };
             n.to_bits().hash(h);
+        }
+        Value::Decimal(d) => {
+            let f = decimal_to_f64(*d);
+            let f = if f == 0.0 { 0.0 } else { f };
+            f.to_bits().hash(h);
         }
         Value::Text(t) => {
             if ignore_case {

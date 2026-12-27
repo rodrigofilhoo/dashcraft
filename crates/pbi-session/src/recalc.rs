@@ -272,6 +272,7 @@ impl Run<'_> {
                             name: table.name.clone(),
                             kind: RefreshKind::Calculated,
                             rows,
+                            error_rows: 0,
                             duration_ms,
                             status: TableStatus::Ok,
                             columns: Vec::new(),

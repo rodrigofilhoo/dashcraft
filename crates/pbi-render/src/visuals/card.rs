@@ -67,6 +67,9 @@
 
 use pbi_engine::Value;
 
+use crate::conditional::{
+    ExtendedCfSpec, evaluate_dataview_paint, evaluate_dataview_text, evaluate_text_expr,
+};
 use crate::dataview::{CellValue, DataView, DataViewKind};
 use crate::layout::TextAlign;
 use crate::scene::{
@@ -136,11 +139,15 @@ pub fn card_tiles(dv: &DataView) -> Vec<CardTile> {
             let Some(t) = dv.table.as_ref() else {
                 return out;
             };
+            let is_hidden = |m: usize| dv.meta(m).is_some_and(|c| c.hidden);
             let is_ref = |m: usize| {
-                dv.meta(m)
-                    .is_some_and(|c| c.roles.iter().any(|r| is_reference_role(r)))
+                !is_hidden(m)
+                    && dv
+                        .meta(m)
+                        .is_some_and(|c| c.roles.iter().any(|r| is_reference_role(r)))
             };
-            let is_cat = |m: usize| dv.meta(m).is_some_and(|c| !c.is_measure) && !is_ref(m);
+            let is_cat =
+                |m: usize| !is_hidden(m) && dv.meta(m).is_some_and(|c| !c.is_measure) && !is_ref(m);
             let cols: Vec<(usize, usize)> = t.columns.iter().copied().enumerate().collect();
             let cats: Vec<usize> = cols
                 .iter()
@@ -152,7 +159,7 @@ pub fn card_tiles(dv: &DataView) -> Vec<CardTile> {
             let mut vals: Vec<(usize, usize)> = cols
                 .iter()
                 .copied()
-                .filter(|(_, m)| !is_cat(*m) && !is_ref(*m))
+                .filter(|(_, m)| !is_hidden(*m) && !is_cat(*m) && !is_ref(*m))
                 .collect();
             if vals.is_empty() && cats.is_empty() {
                 vals = refs.clone();
@@ -300,7 +307,7 @@ fn line_at(
 
 fn new_card(ctx: &VisualCtx<'_>) -> Option<Group> {
     let dv = data_view(ctx)?;
-    let tiles = card_tiles(dv);
+    let mut tiles = card_tiles(dv);
     let area = ctx.frame.content;
     if tiles.is_empty() || area.width <= 0.0 || area.height <= 0.0 {
         return None;
@@ -318,7 +325,77 @@ fn new_card(ctx: &VisualCtx<'_>) -> Option<Group> {
     let rows = n.div_ceil(cols);
     let inner = area.inset(outer);
     let tw = ((inner.width - gap * (cols - 1) as f64) / cols as f64).max(0.0);
-    let style = TileStyle::new(ctx, &o);
+    let mut style = TileStyle::new(ctx, &o);
+    let ext = ExtendedCfSpec::parse(ctx.visual);
+    if !ext.is_empty() {
+        if let Some(rule) = ext.visual_rule("value", "fontColor", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, ctx.theme)
+        {
+            style.value.color = paint.color;
+        }
+        if let Some(rule) = ext
+            .visual_rule("label", "fontColor", None)
+            .or_else(|| ext.visual_rule("label", "color", None))
+            .or_else(|| ext.visual_rule("labels", "color", None))
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, ctx.theme)
+        {
+            style.label.color = paint.color;
+        }
+        if let Some(rule) = ext.visual_rule("fillCustom", "fillColor", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, ctx.theme)
+        {
+            let t = o
+                .number("fillCustom", "transparency")
+                .unwrap_or(0.0)
+                .clamp(0.0, 100.0);
+            let p = Paint::with_transparency(paint.color, t);
+            style.fill = p.is_visible().then_some(p);
+        } else if let Some(rule) = ext.visual_rule("cardCalloutArea", "backgroundFillColor", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, ctx.theme)
+        {
+            style.fill = paint.is_visible().then_some(paint);
+        }
+        if let Some(rule) = ext
+            .visual_rule("border", "color", None)
+            .or_else(|| ext.visual_rule("outline", "lineColor", None))
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, ctx.theme)
+            && let Some(border) = &mut style.border
+        {
+            border.color = paint.color;
+        }
+        if let Some(rule) = ext.visual_rule("accentBar", "color", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, ctx.theme)
+            && let Some((c, _)) = &mut style.accent
+        {
+            *c = paint.color;
+        }
+    }
+    let callout_text_fx = ext
+        .visual_text_rule("value", "text", None)
+        .and_then(|r| evaluate_dataview_text(r, dv))
+        .or_else(|| {
+            o.get("value", "text")
+                .and_then(|p| evaluate_text_expr(&p.value, dv))
+        });
+    let label_text_fx = ext
+        .visual_text_rule("label", "text", None)
+        .or_else(|| ext.visual_text_rule("labels", "text", None))
+        .and_then(|r| evaluate_dataview_text(r, dv))
+        .or_else(|| {
+            o.get("label", "text")
+                .or_else(|| o.get("labels", "text"))
+                .and_then(|p| evaluate_text_expr(&p.value, dv))
+        });
+    if callout_text_fx.is_some() || label_text_fx.is_some() {
+        for tile in &mut tiles {
+            if let Some(ref t) = callout_text_fx {
+                tile.value = t.clone();
+            }
+            if let Some(ref t) = label_text_fx {
+                tile.label = t.clone();
+            }
+        }
+    }
     // Several rows of tiles never shrink below their content (the rest
     // overflows the visual and is clipped); a single row fills the visual.
     let fit = ((inner.height - gap * (rows - 1) as f64) / rows as f64).max(0.0);
@@ -650,14 +727,37 @@ fn tile_text(ctx: &VisualCtx<'_>, g: &mut Group, tile: &CardTile, inner: Rect, s
 
 fn legacy_card(ctx: &VisualCtx<'_>) -> Option<Group> {
     let dv = data_view(ctx)?;
-    let tile = card_tiles(dv).into_iter().next()?;
+    let mut tile = card_tiles(dv).into_iter().next()?;
     let c = ctx.frame.content;
     if c.width <= 0.0 || c.height <= 0.0 {
         return None;
     }
     let o = ctx.theme.visual(ctx.visual).objects();
     let mut value = o.text_style("labels", "callout");
-    let label = o.text_style("categoryLabels", "largeLightLabel");
+    let mut label = o.text_style("categoryLabels", "largeLightLabel");
+    let ext = ExtendedCfSpec::parse(ctx.visual);
+    if !ext.is_empty() {
+        if let Some(rule) = ext.visual_rule("labels", "color", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, ctx.theme)
+        {
+            value.color = paint.color;
+        }
+        if let Some(rule) = ext.visual_rule("categoryLabels", "color", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, ctx.theme)
+        {
+            label.color = paint.color;
+        }
+    }
+    if let Some(t) = ext
+        .visual_text_rule("categoryLabels", "text", None)
+        .and_then(|r| evaluate_dataview_text(r, dv))
+        .or_else(|| {
+            o.get("categoryLabels", "text")
+                .and_then(|p| evaluate_text_expr(&p.value, dv))
+        })
+    {
+        tile.label = t;
+    }
     let show_label = o.bool("categoryLabels", "show").unwrap_or(true) && !tile.label.is_empty();
     // The service shrinks the callout until it fits the width.
     let fonts = ctx.fonts;
@@ -709,9 +809,26 @@ fn multi_row_card(ctx: &VisualCtx<'_>) -> Option<Group> {
     }
     let o = ctx.theme.visual(ctx.visual).objects();
     let theme = ctx.theme;
-    let value_style = o.text_style("dataLabels", "largeLabel");
-    let label_style = o.text_style("categoryLabels", "lightLabel");
+    let mut value_style = o.text_style("dataLabels", "largeLabel");
+    let mut label_style = o.text_style("categoryLabels", "lightLabel");
     let title_style = o.text_style("cardTitle", "largeLabel");
+    let ext = ExtendedCfSpec::parse(ctx.visual);
+    let mut card_bg = None;
+    if !ext.is_empty() {
+        if let Some(rule) = ext.visual_rule("labels", "color", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+        {
+            value_style.color = paint.color;
+        }
+        if let Some(rule) = ext.visual_rule("categoryLabels", "color", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+        {
+            label_style.color = paint.color;
+        }
+        if let Some(rule) = ext.visual_rule("card", "background", None) {
+            card_bg = evaluate_dataview_paint(rule, dv, theme);
+        }
+    }
     let show_labels = o.bool("categoryLabels", "show").unwrap_or(true);
     let bar = o.bool("card", "barShow").unwrap_or(true).then(|| {
         (
@@ -745,6 +862,11 @@ fn multi_row_card(ctx: &VisualCtx<'_>) -> Option<Group> {
         };
     let fonts = ctx.fonts;
     let mut g = Group::new();
+    if let Some(bg) = card_bg
+        && bg.is_visible()
+    {
+        g.push(RectNode::new(c).fill(bg));
+    }
     let mut y = c.y;
     for row in t.rows.iter().take(MAX_ROWS) {
         if y >= c.bottom() {
@@ -850,6 +972,7 @@ fn kpi(ctx: &VisualCtx<'_>) -> Option<Group> {
             other => other.as_f64().filter(|v| v.is_finite()),
         }
     };
+    let ext = ExtendedCfSpec::parse(ctx.visual);
     let (v, gl) = (as_f64(value_cell), as_f64(goal_cell));
     let high_is_good = !o
         .text("status", "direction")
@@ -860,16 +983,25 @@ fn kpi(ctx: &VisualCtx<'_>) -> Option<Group> {
         (Some(v), Some(goal)) => {
             let good = if high_is_good { v >= goal } else { v <= goal };
             Some(if good {
-                o.color("status", "goodColor")
+                ext.visual_rule("status", "goodColor", None)
+                    .and_then(|r| evaluate_dataview_paint(r, dv, theme))
+                    .map(|p| p.color)
+                    .or_else(|| o.color("status", "goodColor"))
                     .or_else(|| theme.named_color("good"))
                     .unwrap_or(Color::rgb(0x1A, 0xAB, 0x40))
             } else {
-                o.color("status", "badColor")
+                ext.visual_rule("status", "badColor", None)
+                    .and_then(|r| evaluate_dataview_paint(r, dv, theme))
+                    .map(|p| p.color)
+                    .or_else(|| o.color("status", "badColor"))
                     .or_else(|| theme.named_color("bad"))
                     .unwrap_or(Color::rgb(0xD6, 0x45, 0x54))
             })
         }
-        _ => None,
+        _ => ext
+            .visual_rule("status", "neutralColor", None)
+            .and_then(|r| evaluate_dataview_paint(r, dv, theme))
+            .map(|p| p.color),
     };
     let mut g = Group::new();
     let trend_color = status.unwrap_or_else(|| theme.data_color(0));
@@ -893,7 +1025,12 @@ fn kpi(ctx: &VisualCtx<'_>) -> Option<Group> {
         g.push(PathNode::new(d).fill(Paint::new(trend_color, (1.0 - t / 100.0) * 0.3)));
     }
     let mut value_style = o.text_style("indicator", "callout");
-    if let Some(color) = status {
+    if let Some(color) = ext
+        .visual_rule("indicator", "color", None)
+        .and_then(|r| evaluate_dataview_paint(r, dv, theme))
+        .map(|p| p.color)
+        .or(status)
+    {
         value_style.color = color;
     }
     let fonts = ctx.fonts;
@@ -903,7 +1040,13 @@ fn kpi(ctx: &VisualCtx<'_>) -> Option<Group> {
         value_style.size_pt = (value_style.size_pt * 0.9).max(8.0);
     }
     let vm = family_metrics(&value_style);
-    let goal_style = o.text_style("goals", "lightLabel");
+    let mut goal_style = o.text_style("goals", "lightLabel");
+    if let Some(paint) = ext
+        .visual_rule("goals", "color", None)
+        .and_then(|r| evaluate_dataview_paint(r, dv, theme))
+    {
+        goal_style.color = paint.color;
+    }
     let gm = family_metrics(&goal_style);
     let top_area = c.height - trend_h;
     let block = vm.line_height_px(&value_style) + gm.line_height_px(&goal_style);

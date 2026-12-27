@@ -13,19 +13,28 @@
 //! [`MError::Unsupported`].
 
 mod azure;
+pub mod excel_legacy;
+pub mod host;
 mod local;
 mod map;
+pub mod pdf;
 
 use std::fmt;
 
 use chrono::{DateTime, Utc};
 
 pub(crate) use azure::azure_storage_blobs;
+pub use host::{
+    DataSourceHost, FoldAgg, FoldAggFn, FoldBinOp, FoldDialect, FoldExpr, FoldHandle,
+    FoldInspection, FoldJoinKind, FoldPlan, FoldStatus, FoldStep, NativeQueryResult,
+    NoDataSourceHost,
+};
 pub(crate) use local::{
     excel_workbook, file_contents, folder_contents, folder_files, parquet_document, xml_document,
     xml_tables,
 };
 pub use map::MapBlobResolver;
+pub(crate) use pdf::pdf_tables;
 
 use crate::merror::{LimitKind, MError, ResolverError, ResolverErrorKind};
 

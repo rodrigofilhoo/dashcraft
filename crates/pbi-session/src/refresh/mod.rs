@@ -30,7 +30,7 @@ use crate::error::SessionError;
 use crate::options::{ProgressFn, RefreshMode, RefreshOptions, RefreshSource};
 use crate::report::{
     ColumnRefresh, DAX_UNSUPPORTED_HINT, LOAD_MANUALLY_HINT, OFFLINE_HINT, RefreshEvent,
-    RefreshKind, RefreshReport, TableRefresh, TableStatus,
+    RefreshKind, RefreshReport, TableLoadErrors, TableRefresh, TableStatus,
 };
 use crate::session::Session;
 
@@ -158,6 +158,8 @@ pub(crate) struct Run {
     states: Vec<NodeState>,
     /// Data / calculated-table step result per model table.
     tables: Vec<Option<TableRefresh>>,
+    /// Cell-level load errors per model table.
+    load_errors: Vec<Option<TableLoadErrors>>,
     /// Calculated column results per model table.
     columns: Vec<Vec<ColumnRefresh>>,
     diagnostics: Vec<Diagnostic>,
@@ -171,6 +173,7 @@ pub(crate) struct Run {
     _cancel_on_drop: DropGuard,
     progress: Option<ProgressFn>,
     mode: RefreshMode,
+    data_source_host: Option<Arc<dyn pbi_m::DataSourceHost>>,
     start: Instant,
 }
 
@@ -216,6 +219,7 @@ impl Run {
             plan,
             engine,
             tables: vec![None; tables],
+            load_errors: vec![None; tables],
             columns: vec![Vec::new(); tables],
             diagnostics,
             cache: None,
@@ -224,6 +228,7 @@ impl Run {
             cancel,
             progress,
             mode: RefreshMode::SchemaAndData,
+            data_source_host: session.data_source_host(),
             start: Instant::now(),
         })
     }
@@ -279,8 +284,14 @@ impl Run {
         };
         self.set_state(Node::Table(i), state);
         let name = self.table_name(i);
+        let error_rows = self
+            .load_errors
+            .get(i)
+            .and_then(|e| e.as_ref())
+            .map_or(0, |e| e.error_row_count);
         let entry = TableRefresh {
             rows: self.engine.row_count(&name).unwrap_or(0),
+            error_rows,
             name,
             kind,
             duration_ms: millis(elapsed),
@@ -469,6 +480,10 @@ impl Run {
         let engine = pbi_m::Engine::new(EvalOptions {
             resolver: session.resolver(),
             local_files: session.local_files(),
+            data_source_host: self
+                .data_source_host
+                .clone()
+                .or_else(|| session.data_source_host()),
             clock: session.clock(),
             limits: session.limits().m,
             cancel: Arc::clone(&flag),
@@ -510,7 +525,19 @@ impl Run {
         while let Some(joined) = set.join_next().await {
             let (i, result, elapsed) = joined?;
             let status = match result {
-                Ok(batch) => self.store(i, batch),
+                Ok(evaluated) => {
+                    if evaluated.error_row_count > 0 || !evaluated.sample_errors.is_empty() {
+                        let table_name = self.table_name(i);
+                        if let Some(slot) = self.load_errors.get_mut(i) {
+                            *slot = Some(TableLoadErrors {
+                                table: table_name,
+                                error_row_count: evaluated.error_row_count,
+                                sample_errors: evaluated.sample_errors,
+                            });
+                        }
+                    }
+                    self.store(i, evaluated.batch)
+                }
                 Err(MError::Cancelled) => {
                     cancelled = true;
                     continue;
@@ -778,6 +805,7 @@ impl Run {
                     name,
                     kind: RefreshKind::Calculated,
                     rows,
+                    error_rows: 0,
                     duration_ms: 0,
                     status: TableStatus::Ok,
                     columns,
@@ -807,7 +835,8 @@ impl Run {
             }
         });
         let progress = self.progress.take();
-        session.commit(self.engine, &report.tables, derived);
+        let load_errors: Vec<TableLoadErrors> = self.load_errors.into_iter().flatten().collect();
+        session.commit(self.engine, &report.tables, &load_errors, derived);
         if let Some(p) = progress {
             p(RefreshEvent::Finished {
                 duration_ms: report.duration_ms,
@@ -886,7 +915,21 @@ fn seeds(
     tables: Option<&[String]>,
 ) -> Result<Vec<usize>, SessionError> {
     let Some(names) = tables else {
-        return Ok((0..plan.nodes.len()).collect());
+        return Ok(plan
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| {
+                let table_idx = match node {
+                    Node::Table(i) | Node::Column(i, _) => *i,
+                };
+                model
+                    .tables
+                    .get(table_idx)
+                    .is_none_or(|t| !t.exclude_from_model_refresh)
+            })
+            .map(|(k, _)| k)
+            .collect());
     };
     let mut seeds = Vec::with_capacity(names.len());
     for name in names {
@@ -964,6 +1007,9 @@ impl Session {
         )?;
         run.start = start;
         run.mode = opts.mode;
+        if let Some(host) = opts.data_source_host.clone() {
+            run.data_source_host = Some(host);
+        }
         if let Some(cache) = cache {
             run.set_cache(cache);
         }

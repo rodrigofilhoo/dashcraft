@@ -372,6 +372,7 @@ fn write_json(it: &Interp, v: &Value, out: &mut String) -> Result<(), MError> {
         Value::Logical(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) if !n.is_finite() => out.push_str("null"),
         Value::Number(n) => out.push_str(&number_to_text(if *n == 0.0 { 0.0 } else { *n })),
+        Value::Decimal(d) => out.push_str(&d.normalize().to_string()),
         Value::Text(t) => write_json_string(t, out),
         Value::Date(d) => write_json_string(&json_date(*d), out),
         Value::Time(t) => write_json_string(&json_time(*t), out),

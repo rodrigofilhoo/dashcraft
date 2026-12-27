@@ -154,10 +154,16 @@
   .dc-doc-tabs-strip {
     display: flex;
     flex: 1 1 auto;
+    align-items: stretch;
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
+  }
+
+  .dc-doc-tabs-strip :global(.dc-tooltip-trigger) {
+    align-self: stretch;
+    align-items: stretch;
   }
 
   .dc-doc-tab {
@@ -166,8 +172,10 @@
     flex: none;
     align-items: center;
     gap: var(--dc-space-gap-inline);
+    height: 100%;
+    box-sizing: border-box;
     max-width: var(--dc-size-plot-width);
-    padding: 0 var(--dc-space-pad-roomy);
+    padding: 0 var(--dc-space-pad-roomy) var(--dc-stroke-heavy);
     border: 0;
     border-right: var(--dc-stroke-thin) solid var(--dc-line-border);
     background: transparent;

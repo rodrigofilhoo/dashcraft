@@ -18,7 +18,7 @@ use super::colors::series_colors;
 use super::format::{NumberStyle, data_label};
 use super::labels::{DataLabels, baseline_centered, width};
 use super::scale::{self, LinearScale};
-use super::{ChartCtx, ChartKind};
+use super::{ChartCtx, ChartKind, PlotGeometry, x_scale_from_axis};
 
 /// Most hit circles emitted per series.
 pub const MAX_HIT_POINTS: usize = 2_000;
@@ -27,6 +27,11 @@ const AREA_OPACITY: f64 = 0.4;
 
 /// Renders a line, area or stacked area chart.
 pub fn render(cc: &ChartCtx<'_>) -> Group {
+    render_with_geometry(cc).0
+}
+
+/// Renders a line, area or stacked area chart and returns its computed [`PlotGeometry`].
+pub fn render_with_geometry(cc: &ChartCtx<'_>) -> (Group, Option<PlotGeometry>) {
     let mut g = Group::new();
     let data = cc.data;
     let fonts = cc.fonts();
@@ -36,7 +41,7 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
         area = legend.draw(&mut g, area, fonts).plot;
     }
     if area.is_empty() {
-        return g;
+        return (g, None);
     }
     let (primary, _) = split_series(data, false);
     let secondary: Vec<usize> = data
@@ -48,7 +53,9 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
         .collect();
     let stacked = cc.kind == ChartKind::StackedArea;
     let fill = matches!(cc.kind, ChartKind::Area | ChartKind::StackedArea);
-    let domain = line_domain(cc, &primary, stacked, fill);
+    let domain = cc
+        .shared_y_domain
+        .unwrap_or_else(|| line_domain(cc, &primary, stacked, fill));
     let domain2 = (!secondary.is_empty()).then(|| line_domain(cc, &secondary, false, false));
     let fmt = |idx: &[usize]| {
         NumberStyle::from_format(
@@ -82,7 +89,16 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
             cc, &layout, &secondary, &colors, scale, false, false,
         ));
     }
-    g
+    (
+        g,
+        Some(PlotGeometry {
+            rect: layout.plot,
+            horizontal: false,
+            x_scale: x_scale_from_axis(&layout.x),
+            y_scale: layout.y.scale,
+            secondary_y_scale: layout.y2.as_ref().map(|a| a.scale),
+        }),
+    )
 }
 
 /// Value domain of lines: stacks for stacked areas; 0 included for areas
@@ -255,8 +271,18 @@ pub fn draw_series(
             );
         }
         for (n, (x, y, _, i)) in runs.iter().flatten().enumerate() {
-            if ls.markers {
-                points.push(PathNode::new(circle(*x, *y, ls.marker_r)).fill(Paint::solid(color)));
+            let point_color = series.conditional_fill(*i).or_else(|| {
+                let mut fields = cc.data.category_fields(*i);
+                if let (Some(meta), Some(sv)) = (&cc.data.series_meta, &series.series_value) {
+                    fields.push((meta, sv));
+                }
+                cc.data_point_colors().scoped_color(&fields)
+            });
+            let marker_color = point_color.unwrap_or(color);
+            if ls.markers || point_color.is_some() {
+                points.push(
+                    PathNode::new(circle(*x, *y, ls.marker_r)).fill(Paint::solid(marker_color)),
+                );
             }
             if n < MAX_HIT_POINTS {
                 let mut hit = Group::new().with_id(cc.hit(*s, *i));

@@ -21,6 +21,7 @@ pbi-core = { path = "../crates/pbi-core" }
 pbi-dax = { path = "../crates/pbi-dax" }
 pbi-m = { path = "../crates/pbi-m" }
 pbi-model = { path = "../crates/pbi-model" }
+pbi-net = { path = "../crates/pbi-net" }
 pbi-pbir = { path = "../crates/pbi-pbir" }
 pbi-session = { path = "../crates/pbi-session" }
 pbi-tmdl = { path = "../crates/pbi-tmdl" }
@@ -154,6 +155,48 @@ bench = false
 [[bin]]
 name = "people"
 path = "fuzz_targets/people.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "data_mashup"
+path = "fuzz_targets/data_mashup.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "excel_legacy"
+path = "fuzz_targets/excel_legacy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pdf_tables"
+path = "fuzz_targets/pdf_tables.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "web_page_html"
+path = "fuzz_targets/web_page_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "odata_edm"
+path = "fuzz_targets/odata_edm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xmla_response"
+path = "fuzz_targets/xmla_response.rs"
 test = false
 doc = false
 bench = false

@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-11-05
 - Deciders: DashCraft maintainers
-- Related: [ADR-0003](0003-vertipaq-xpress9-cleanroom.md), [ADR-0004](0004-desktop-ready-architecture.md),
+- Related: [ADR-0003](0003-vertipaq-xpress9.md), [ADR-0004](0004-desktop-ready-architecture.md),
   [ADR-0011](0011-desktop-ground-truth.md), [ADR-0012](0012-revisioned-document-state.md),
   [ADR-0013](0013-save-conflicts-and-recovery.md)
 

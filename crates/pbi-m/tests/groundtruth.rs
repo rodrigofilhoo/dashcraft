@@ -159,6 +159,15 @@ fn encode(v: &Value) -> Result<Json, MError> {
         ),
         Value::Number(n) if n.fract() == 0.0 && n.abs() < 9e15 => Json::from(*n as i64),
         Value::Number(n) => Json::from(*n),
+        Value::Decimal(d) => {
+            if d.scale == 0
+                && let Ok(i) = i64::try_from(d.mantissa)
+            {
+                Json::from(i)
+            } else {
+                Json::from(v.as_number().unwrap_or(f64::NAN))
+            }
+        }
         Value::Text(t) => Json::from(t.as_ref()),
         Value::Date(d) => tag("date", Json::from(d.format("%Y-%m-%d").to_string())),
         Value::DateTime(dt) => tag(

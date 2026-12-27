@@ -6,7 +6,7 @@ people and for AI coding agents (Copilot CLI, Claude, Codex, …). `CLAUDE.md`-s
 
 ## 1. What this is
 
-DashCraft is a clean-room, offline, cross-platform (macOS, Windows, Linux) Rust app and CLI that
+DashCraft is an offline, cross-platform (macOS, Windows, Linux) Rust app and CLI that
 opens Power BI files (PBIP, PBIX, PBIT and related formats): readers, model tree, M and DAX
 engines, data grid, exports, linter, report renderer (SVG/PNG) and an interactive canvas in a
 Power BI Desktop-style shell. v1 is read-only; the architecture is built to grow into a Rust
@@ -141,9 +141,8 @@ intended, change `xtask/src/layers.rs` and the graph in `docs/ARCHITECTURE.md` t
 - **Data engine** (ADR-0002): Arrow 59.2 + DataFusion 55.2. `pbi-dax` (formula engine) owns DAX
   semantics and asks `pbi-engine` (storage engine) for row sets, group-bys and aggregates over
   Arrow; DataFusion serves SQL (grid filters, `Session::sql`).
-- **XPress9 / VertiPaq** (ADR-0003): clean-room Rust decoders, no encoders; `pbixray` (MIT) and
-  Microsoft Open Specifications are references only. Shipping PBIX data decoding needs the legal
-  review of the UNVERIFIED rows.
+- **XPress9 / VertiPaq** (ADR-0003): Rust decoders, no encoders; `pbixray` (MIT) and
+  Microsoft Open Specifications are references.
 - **Renderer** (ADR-0005): semantic query → Power BI-shaped DataView → built-in Rust visuals →
   scene graph → SVG (app) and PNG via `resvg` (CLI, golden tests). DIN has no open
   metric-compatible font.

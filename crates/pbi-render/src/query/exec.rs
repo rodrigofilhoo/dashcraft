@@ -201,31 +201,41 @@ pub(crate) fn run_visual(
     state: &InteractionState,
     limits: &QueryLimits,
 ) -> Result<DataView, VisualQueryError> {
-    let shape = shape_of(visual);
-    if shape == Shape::Empty {
-        return Ok(DataView::empty());
-    }
     if limits.cancel.is_cancelled() {
         return Err(VisualQueryError::new(visual, "the query was cancelled").cancelled());
     }
+    let shape = shape_of(visual);
+    let spec = CfSpec::parse(visual);
+    let ext_spec = ExtendedCfSpec::parse(visual);
+    let has_ext_inputs = !ext_spec.query_field_inputs().is_empty();
+    if shape == Shape::Empty && !has_ext_inputs {
+        return Ok(DataView::empty());
+    }
     let builder = env.builder();
-    let mut fields = plan_fields(&env.model, &builder, visual, shape)
-        .map_err(|e| VisualQueryError::new(visual, e.message).with_field(e.field))?;
-    if fields.is_empty() {
+    let mut fields = if shape == Shape::Empty {
+        Vec::new()
+    } else {
+        plan_fields(&env.model, &builder, visual, shape)
+            .map_err(|e| VisualQueryError::new(visual, e.message).with_field(e.field))?
+    };
+    if fields.is_empty() && !has_ext_inputs {
         return Ok(DataView::empty());
     }
     let visible = fields.len();
     let filters = visual_filters(env, report, page, visual, state, limits);
     let mut warnings = filters.warnings.clone();
     let cf_warning = |m: String| QueryWarning::new(WarningScope::Visual, m).not_applied();
-    let spec = CfSpec::parse(visual);
-    let ext_spec = ExtendedCfSpec::parse(visual);
     warnings.extend(spec.diagnostics.iter().cloned().map(cf_warning));
     if (matches!(shape, Shape::Table | Shape::Matrix | Shape::Chart) && !spec.is_empty())
         || !ext_spec.is_empty()
     {
         let problems = plan_cf_inputs(&env.model, &builder, &spec, &ext_spec, &mut fields);
         warnings.extend(problems.into_iter().map(cf_warning));
+    }
+    if fields.is_empty() {
+        let mut dv = DataView::empty();
+        dv.warnings = warnings;
+        return Ok(dv);
     }
     let mut exec = Exec {
         env,
@@ -241,13 +251,17 @@ pub(crate) fn run_visual(
     };
     exec.check_hidden()?;
     exec.build_having();
-    let result = match shape {
-        Shape::Card => exec.card(),
-        Shape::Slicer => exec.slicer(state),
-        Shape::Table => exec.table(),
-        Shape::Matrix => exec.matrix(),
-        Shape::Chart => exec.chart(),
-        Shape::Empty => Ok(DataView::empty()),
+    let result = if exec.visible == 0 {
+        exec.card()
+    } else {
+        match shape {
+            Shape::Card => exec.card(),
+            Shape::Slicer => exec.slicer(state),
+            Shape::Table => exec.table(),
+            Shape::Matrix => exec.matrix(),
+            Shape::Chart => exec.chart(),
+            Shape::Empty => Ok(DataView::empty()),
+        }
     };
     match result {
         Ok(mut dv) => {
@@ -736,11 +750,15 @@ impl Exec<'_> {
 
     fn card(&mut self) -> Result<DataView, VisualQueryError> {
         let values = self.indices(RoleKind::Value);
-        let layout = self.layout(&[], &values, &[], true);
+        let hidden = self.hidden();
+        let all_values: Vec<usize> = values.iter().chain(&hidden).copied().collect();
+        let layout = self.layout(&[], &all_values, &[], true);
         let rows = self.run(&layout)?;
         self.infer_types(&rows, &layout);
-        let row = rows.into_iter().next();
-        if let [only] = values.as_slice() {
+        if hidden.is_empty()
+            && let [only] = values.as_slice()
+        {
+            let row = rows.into_iter().next();
             let cell = match &row {
                 Some(r) => self.cell_at(r, &layout, *only, true),
                 None => self.cell(Value::Blank, *only, true),
@@ -751,6 +769,8 @@ impl Exec<'_> {
                 ..DataView::default()
             });
         }
+        let hidden_cols = self.hidden_values(&hidden, &rows, &layout, None);
+        let row = rows.into_iter().next();
         let rows = row
             .map(|r| {
                 values
@@ -766,7 +786,7 @@ impl Exec<'_> {
                 columns: values,
                 rows,
                 totals: None,
-                hidden: Vec::new(),
+                hidden: hidden_cols,
             }),
             ..DataView::default()
         })
@@ -785,10 +805,12 @@ impl Exec<'_> {
                 .collect();
         }
         self.mark_sort(&keys);
-        let layout = self.layout(&groups, &[], &keys, true);
+        let hidden = self.hidden();
+        let layout = self.layout(&groups, &hidden, &keys, true);
         let mut rows = self.run(&layout)?;
         self.truncate(&mut rows, self.limits.max_rows);
         let categories = self.category_columns(&rows, &layout);
+        let hidden_cols = self.hidden_values(&hidden, &rows, &layout, None);
 
         let cols: Vec<ColumnRef> = groups
             .iter()
@@ -838,7 +860,7 @@ impl Exec<'_> {
                 categories,
                 values: Vec::new(),
                 series_meta_idx: None,
-                hidden: Vec::new(),
+                hidden: hidden_cols,
             }),
             slicer: Some(slicer),
             ..DataView::default()

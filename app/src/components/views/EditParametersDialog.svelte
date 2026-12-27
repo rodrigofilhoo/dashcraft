@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Dialog, EmptyState, Text, TextField } from '../../lib/craft'
+  import { Button, Dialog, DialogFooter, EmptyState, Text, TextField } from '../../lib/craft'
   import { runOp } from '../../lib/pqHelpers'
   import type { QueryEntryOut } from '../../lib/ops.gen'
 
@@ -88,7 +88,7 @@
 </script>
 
 {#if open}
-<Dialog title="Edit Parameters" onclose={() => (open = false)}>
+<Dialog title="Edit Parameters" width={560} onclose={() => (open = false)}>
   <div class="params-dlg">
     {#if loading}
       <Text role="body" shade="muted">Loading parameters…</Text>
@@ -117,8 +117,10 @@
     {#if error}
       <Text role="label" tone="bad">{error}</Text>
     {/if}
+  </div>
 
-    <div class="actions">
+  {#snippet footer()}
+    <DialogFooter>
       <Button variant="secondary" onclick={() => (open = false)} disabled={saving}>Cancel</Button>
       {#if params.length > 0}
         <Button variant="secondary" onclick={() => void save(false)} disabled={saving}>Save</Button>
@@ -126,25 +128,25 @@
           {saving ? 'Applying…' : 'Save & Refresh'}
         </Button>
       {/if}
-    </div>
-  </div>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 {/if}
 
 <style>
   .params-dlg {
-    --dc-const-param-w: 500px;
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-section);
-    width: min(var(--dc-const-param-w), 85vw);
+    width: 100%;
   }
 
   .param-list {
+    --dc-const-param-list-h: 340px; /* const: altura máxima da lista de parâmetros */
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-inline);
-    max-height: 340px;
+    max-height: var(--dc-const-param-list-h);
     overflow: auto;
   }
 
@@ -162,11 +164,5 @@
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-tight);
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--dc-space-gap-inline);
   }
 </style>

@@ -116,6 +116,7 @@ fn read_table(value: &Value, pointer: String, cx: &mut ReadCx) -> Result<Table, 
     let description = r.take("description", &OPT_MULTI)?;
     let is_hidden = r.take("isHidden", &FLAG)?;
     let is_private = r.take("isPrivate", &FLAG)?;
+    let exclude_from_model_refresh = r.take("excludeFromModelRefresh", &FLAG)?;
     let data_category = r.take("dataCategory", &OPT_SINGLE)?;
     let lineage_tag = r.take("lineageTag", &OPT_SINGLE)?;
     let source_lineage_tag = r.take("sourceLineageTag", &OPT_SINGLE)?;
@@ -148,6 +149,7 @@ fn read_table(value: &Value, pointer: String, cx: &mut ReadCx) -> Result<Table, 
         source_lineage_tag,
         is_hidden,
         is_private,
+        exclude_from_model_refresh,
         data_category,
         columns,
         measures,

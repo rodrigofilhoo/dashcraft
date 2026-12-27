@@ -24,7 +24,7 @@ use pbi_model::rewrite::{Rename, renamed_native_query_ref};
 use pbi_model::{
     Diagnostic, DisplayOption, FieldExpr, Filter, InteractionKind, Origin, Page, Position,
     PropertyBag, Report, ResourceItem, ResourcePackage, ResourceRef, SortDirection, SortItem,
-    ThemeRef, Visual, VisualInteraction, VisualKind, names_eq,
+    ThemeRef, Visual, VisualInteraction, VisualKind, VisualMobileState, names_eq,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -206,6 +206,8 @@ json_object! {
         "columnProperties" => column_properties: IndexMap<String, LegacyColumnPropertiesJson>,
         "objects" => objects: Value,
         "vcObjects" => vc_objects: Value,
+        "mobileObjects" => mobile_objects: Value,
+        "mobileVcObjects" => mobile_vc_objects: Value,
         /// `{"mode": "hidden"}` for hidden visuals.
         "display" => display: Value,
         "drillFilterOtherVisuals" => drill_filter_other_visuals: bool,
@@ -695,6 +697,45 @@ fn legacy_visual(
         return out;
     };
     put_extra(&mut out.extra, "config.", &config.extra);
+    if let Some(mobile_layout) = config.layouts.as_ref().and_then(|ls| {
+        ls.iter()
+            .find(|l| l.id.as_ref().and_then(num_i64) == Some(1))
+    }) {
+        let mut extra = PropertyBag::new();
+        let position = mobile_layout
+            .position
+            .as_ref()
+            .map_or_else(Position::default, |pos| {
+                put_extra(&mut extra, "position.", &pos.extra);
+                Position {
+                    x: pos.x_f64(),
+                    y: pos.y_f64(),
+                    z: pos.z_f64(),
+                    width: pos.width_f64(),
+                    height: pos.height_f64(),
+                    tab_order: pos.tab_order_i64(),
+                    angle: pos.angle_f64(),
+                }
+            });
+        put_extra(&mut extra, "layout.", &mobile_layout.extra);
+        let (objects, container_objects) = config
+            .single_visual
+            .as_ref()
+            .map(|sv| {
+                (
+                    sv.mobile_objects.clone().unwrap_or(Value::Null),
+                    sv.mobile_vc_objects.clone().unwrap_or(Value::Null),
+                )
+            })
+            .unwrap_or((Value::Null, Value::Null));
+        out.mobile = Some(Box::new(VisualMobileState {
+            schema: None,
+            position,
+            objects,
+            container_objects,
+            extra,
+        }));
+    }
     if let Some(group) = &config.single_visual_group {
         out.kind = VisualKind::Group;
         out.display_name = group.display_name.clone();
@@ -1034,6 +1075,16 @@ pub fn visual_to_legacy(
             objects: (!visual.objects.is_null()).then(|| visual.objects.clone()),
             vc_objects: (!visual.container_objects.is_null())
                 .then(|| visual.container_objects.clone()),
+            mobile_objects: visual
+                .mobile
+                .as_ref()
+                .filter(|m| !m.objects.is_null())
+                .map(|m| m.objects.clone()),
+            mobile_vc_objects: visual
+                .mobile
+                .as_ref()
+                .filter(|m| !m.container_objects.is_null())
+                .map(|m| m.container_objects.clone()),
             display: visual
                 .is_hidden
                 .then(|| serde_json::json!({"mode": "hidden"})),
@@ -1045,13 +1096,33 @@ pub fn visual_to_legacy(
         (Some(sv), None)
     };
 
+    let mut layouts = vec![LegacyVisualLayoutJson {
+        id: Some(Number::from(0)),
+        position: Some(layout_pos),
+        ..LegacyVisualLayoutJson::default()
+    }];
+    if let Some(mobile) = &visual.mobile {
+        let mut pos_extra = JsonMap::new();
+        let mut layout_extra = JsonMap::new();
+        for (k, v) in &mobile.extra {
+            if let Some(rest) = k.strip_prefix("position.") {
+                pos_extra.insert(rest.to_owned(), v.to_json());
+            } else if let Some(rest) = k.strip_prefix("layout.") {
+                layout_extra.insert(rest.to_owned(), v.to_json());
+            }
+        }
+        let mpos = position_to_json(&mobile.position, pos_extra, &format!("{path}.mobile"))?;
+        layouts.push(LegacyVisualLayoutJson {
+            id: Some(Number::from(1)),
+            position: Some(mpos),
+            extra: layout_extra,
+            ..LegacyVisualLayoutJson::default()
+        });
+    }
+
     let config = LegacyVisualConfigJson {
         name: (!visual.name.is_empty()).then(|| visual.name.clone()),
-        layouts: Some(vec![LegacyVisualLayoutJson {
-            id: Some(Number::from(0)),
-            position: Some(layout_pos),
-            ..LegacyVisualLayoutJson::default()
-        }]),
+        layouts: Some(layouts),
         single_visual,
         single_visual_group,
         parent_group_name: visual.parent_group_name.clone(),
@@ -1540,6 +1611,126 @@ impl LegacyReport {
         Ok(())
     }
 
+    /// Syncs a visual's mobile layout (`layouts[id = 1]`, `mobileObjects`,
+    /// `mobileVcObjects`), preserving `id = 0` (desktop) and other layout entries.
+    ///
+    /// # Errors
+    /// [`PbirError::Legacy`] if the page/visual is missing or [`PbirError::Serialize`]
+    /// if serialization fails.
+    pub fn sync_visual_mobile(
+        &mut self,
+        page_name: &str,
+        visual: &Visual,
+    ) -> Result<(), PbirError> {
+        let visual_name = visual.name.clone();
+        let path = format!("legacy visual `{visual_name}` on page `{page_name}`");
+        let (vc, vp) = self.visual_mut(page_name, &visual_name).ok_or_else(|| {
+            PbirError::Legacy(format!(
+                "visual `{visual_name}` on page `{page_name}` not found"
+            ))
+        })?;
+        let cfg = vp
+            .config
+            .as_mut()
+            .ok_or_else(|| PbirError::Legacy(format!("{path} has no config")))?;
+        let layouts = cfg.layouts.get_or_insert_with(Vec::new);
+        if let Some(mobile) = &visual.mobile {
+            let mut pos_extra = JsonMap::new();
+            for (k, v) in &mobile.extra {
+                if let Some(rest) = k.strip_prefix("position.") {
+                    pos_extra.insert(rest.to_owned(), v.to_json());
+                }
+            }
+            let mpos = position_to_json(&mobile.position, pos_extra, &format!("{path}.mobile"))?;
+            if let Some(existing) = layouts
+                .iter_mut()
+                .find(|l| l.id.as_ref().and_then(num_i64) == Some(1))
+            {
+                existing.position = Some(mpos);
+            } else {
+                layouts.push(LegacyVisualLayoutJson {
+                    id: Some(Number::from(1)),
+                    position: Some(mpos),
+                    ..LegacyVisualLayoutJson::default()
+                });
+            }
+            if let Some(sv) = cfg.single_visual.as_mut() {
+                sv.mobile_objects = (!mobile.objects.is_null()).then(|| mobile.objects.clone());
+                sv.mobile_vc_objects =
+                    (!mobile.container_objects.is_null()).then(|| mobile.container_objects.clone());
+            }
+        } else {
+            layouts.retain(|l| l.id.as_ref().and_then(num_i64) != Some(1));
+            if let Some(sv) = cfg.single_visual.as_mut() {
+                sv.mobile_objects = None;
+                sv.mobile_vc_objects = None;
+            }
+        }
+        vc.config = Some(encode_json_string(cfg, &format!("{path}.config"))?);
+        Ok(())
+    }
+
+    /// Updates a visual's `visualType` and/or `projections` in `Report/Layout`
+    /// and removes cached `query` and `dataTransforms` so Power BI Desktop
+    /// regenerates the query on open.
+    ///
+    /// # Errors
+    /// [`PbirError::Legacy`] if the page/visual is missing or [`PbirError::Serialize`]
+    /// if serialization fails.
+    pub fn sync_visual_type_and_projections(
+        &mut self,
+        page_name: &str,
+        visual: &Visual,
+        visual_type_changed: bool,
+        projections_changed: bool,
+    ) -> Result<(), PbirError> {
+        if !visual_type_changed && !projections_changed {
+            return Ok(());
+        }
+        let visual_name = visual.name.clone();
+        let path = format!("legacy visual `{visual_name}` on page `{page_name}`");
+        let (vc, vp) = self.visual_mut(page_name, &visual_name).ok_or_else(|| {
+            PbirError::Legacy(format!(
+                "visual `{visual_name}` on page `{page_name}` not found"
+            ))
+        })?;
+        let cfg = vp
+            .config
+            .as_mut()
+            .ok_or_else(|| PbirError::Legacy(format!("{path} has no config")))?;
+        if let Some(sv) = cfg.single_visual.as_mut() {
+            if visual_type_changed {
+                sv.visual_type = Some(visual.visual_type.clone());
+            }
+            if projections_changed {
+                let mut projections: IndexMap<String, Vec<LegacyProjectionJson>> = IndexMap::new();
+                for p in &visual.projections {
+                    let mut p_extra = JsonMap::new();
+                    for (pk, pv) in &p.extra {
+                        p_extra.insert(pk.clone(), pv.to_json());
+                    }
+                    projections
+                        .entry(p.role.clone())
+                        .or_default()
+                        .push(LegacyProjectionJson {
+                            query_ref: (!p.query_ref.is_empty()).then(|| p.query_ref.clone()),
+                            active: p.active,
+                            extra: p_extra,
+                            ..LegacyProjectionJson::default()
+                        });
+                }
+                sv.projections = (!projections.is_empty()).then_some(projections);
+            }
+        }
+        // Clear cached query and dataTransforms so Power BI Desktop regenerates them.
+        vp.query = None;
+        vc.query = None;
+        vp.data_transforms = None;
+        vc.data_transforms = None;
+        vc.config = Some(encode_json_string(cfg, &format!("{path}.config"))?);
+        Ok(())
+    }
+
     /// Removes a visual container (and its parts) from the named section.
     ///
     /// # Errors
@@ -1710,5 +1901,73 @@ mod tests {
             enum_name(Some(&serde_json::json!("FitToWidth")), &DISPLAY_OPTIONS).as_deref(),
             Some("FitToWidth")
         );
+    }
+
+    #[test]
+    fn legacy_mobile_layout_round_trips_and_preserves_desktop_and_tablet() {
+        let config_val = serde_json::json!({
+            "name": "v1",
+            "layouts": [
+                {"id": 0, "position": {"x": 10, "y": 20, "z": 1000, "width": 300, "height": 200}},
+                {"id": 1, "position": {"x": 0, "y": 40, "z": 1000, "width": 324, "height": 120, "tabOrder": 2}},
+                {"id": 2, "position": {"x": 5, "y": 5, "z": 1000, "width": 500, "height": 300}}
+            ],
+            "singleVisual": {
+                "visualType": "card",
+                "mobileObjects": {"labels": [{"properties": {}}]},
+                "mobileVcObjects": {"title": [{"properties": {}}]}
+            }
+        });
+        let layout_json = serde_json::json!({
+            "id": 0,
+            "sections": [{
+                "name": "p1",
+                "displayName": "Page 1",
+                "visualContainers": [{
+                    "x": 10, "y": 20, "z": 1000, "width": 300, "height": 200,
+                    "config": serde_json::to_string(&config_val).unwrap()
+                }]
+            }]
+        });
+        let bytes = serde_json::to_vec(&layout_json).unwrap();
+        let mut legacy = read_legacy_layout(&bytes).unwrap();
+        let (ast, diags) = legacy_to_report_ast(&legacy);
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+
+        let mut v1 = ast.pages[0].visual("v1").unwrap().clone();
+        let mobile = v1.mobile.as_ref().expect("PhonePortrait layout id=1");
+        assert_eq!(mobile.position.x, 0.0);
+        assert_eq!(mobile.position.y, 40.0);
+        assert_eq!(mobile.position.width, 324.0);
+        assert_eq!(mobile.position.height, 120.0);
+        assert_eq!(mobile.position.tab_order, Some(2));
+        assert!(!mobile.objects.is_null());
+        assert!(!mobile.container_objects.is_null());
+
+        // Update mobile position and sync: desktop (id=0) and tablet (id=2) must remain intact.
+        v1.mobile.as_mut().unwrap().position.y = 80.0;
+        legacy.sync_visual_mobile("p1", &v1).unwrap();
+        let (_, vp) = legacy.visual_mut("p1", "v1").unwrap();
+        let layouts = vp.config.as_ref().unwrap().layouts.as_ref().unwrap();
+        assert_eq!(layouts.len(), 3);
+        assert_eq!(layouts[0].id.as_ref().and_then(num_i64), Some(0));
+        assert_eq!(layouts[1].position.as_ref().unwrap().y_f64(), 80.0);
+        assert_eq!(layouts[2].id.as_ref().and_then(num_i64), Some(2));
+
+        // Clear mobile layout: id=1 and mobileObjects/mobileVcObjects are removed, id=0 and id=2 stay.
+        v1.mobile = None;
+        legacy.sync_visual_mobile("p1", &v1).unwrap();
+        let (_, vp) = legacy.visual_mut("p1", "v1").unwrap();
+        let cfg = vp.config.as_ref().unwrap();
+        let layouts = cfg.layouts.as_ref().unwrap();
+        assert_eq!(layouts.len(), 2);
+        assert!(
+            layouts
+                .iter()
+                .all(|l| l.id.as_ref().and_then(num_i64) != Some(1))
+        );
+        let sv = cfg.single_visual.as_ref().unwrap();
+        assert!(sv.mobile_objects.is_none());
+        assert!(sv.mobile_vc_objects.is_none());
     }
 }

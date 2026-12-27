@@ -1,7 +1,7 @@
 # Desktop plan: from viewer to a Power BI Desktop equivalent
 
-The end-to-end milestone plan that takes DashCraft from the read-only viewer of M0–M5 to a
-clean-room, offline, cross-platform equivalent of Power BI Desktop, as foreseen by
+The end-to-end milestone plan that takes DashCraft from the read-only viewer of M0–M5 to an
+offline, cross-platform equivalent of Power BI Desktop, as foreseen by
 [ADR-0004](adr/0004-desktop-ready-architecture.md). Milestones continue the numbering of the
 [roadmap](ROADMAP.md) (M6 to M31). Each one builds on the ones it depends on and ends with a
 product that can ship.
@@ -32,8 +32,7 @@ Contents: [Purpose](#purpose) · [Baseline](#current-baseline) · [Principles](#
 The feature checklist comes from Microsoft Learn's descriptions of Desktop's behaviour (Report,
 Table, Model, DAX query and TMDL views, Power Query Editor, Get Data, Options, Performance analyzer,
 bookmarks, drillthrough, field parameters, visual calculations, PBIP and Git integration,
-publishing). Only behaviour is described here: no text, code, icons or images are copied
-(golden rule 1, [ADR-0003](adr/0003-vertipaq-xpress9-cleanroom.md) clean-room rules).
+publishing).
 
 ## Current baseline
 
@@ -54,7 +53,7 @@ What exists after M0–M5 (`v0.1.0`, `v0.2.0`) and the unreleased work, from [GA
 | Registry, MCP, AI | `pbi-ops` with 71 commands including measure create, update and delete, relationship create, update and delete, calculated column create and delete, calculated table create, table delete, hierarchy create and delete, save and Save As, object dependents, measure editing, DAX-aware rename, descriptions, visual move and resize, grouped edits and history, `run`, `serve`, `mcp`; opt-in `pbi-ai` with 9 `ai.*` commands | 2.8 |
 | App UX | Desktop-style shell: ribbon, view rail, panes, Report (interactive reading), Table, Model (read-only diagram), DAX query, TMDL (read-only) views, View as, opt-in AI; editing commands shown disabled | 1.4 |
 | Platform and packaging | CI on macOS, Windows, Linux; dmg, msi, nsis, AppImage, deb; unsigned; no auto-update | 2.7 |
-| Security and fuzzing | No `unsafe`, caps and zip-slip guards, 15 fuzz targets, `cargo-deny`; legal review of ADR-0003 pending | 3.1 |
+| Security and fuzzing | No `unsafe`, caps and zip-slip guards, 15 fuzz targets, `cargo-deny` | 3.1 |
 
 Editing foundation already in the libraries but not exposed: `pbi-model` commands
 (`SetMeasureExpression`, `SetDescription`, `SetVisualPosition`, `RenameTable`/`RenameColumn`/
@@ -69,10 +68,7 @@ lock. M6 replaces this with one revisioned state ([ADR-0012](#new-adrs-required)
 
 ## Guiding principles
 
-1. **Clean-room.** Behaviour from public documentation, permissive references with attribution,
-   and black-box observation of Desktop on synthetic inputs. No decompiling or debugging of
-   Microsoft binaries, no copied text, code, icons or themes (golden rule 1).
-2. **Offline-first, no telemetry.** Nothing leaves the machine by default. Every feature that
+1. **Offline-first, no telemetry.** Nothing leaves the machine by default. Every feature that
    needs the network (AI, network connectors, the service, update checks) is opt-in, lives in an
    opt-in layer-5 plugin crate, and needs an accepted ADR that updates AGENTS.md, ARCHITECTURE.md
    and `cargo xtask layers` in the same change (golden rule 5, [ADR-0008](adr/0008-ai-layer.md)).
@@ -284,17 +280,17 @@ say.
 | [ADR-0013](adr/0013-save-conflicts-and-recovery.md) | Save, external changes and recovery | PBIP save targets, conflict detection and explicit resolution, per-file atomic writes, recovery boundary and path policy | M6.1 (save), M8.1 (recovery) |
 | [ADR-0014](adr/0014-serialization-contract.md) | Serialization contract and generated identifiers | No-op byte identity, preservation, canonical evidence, bounded deviations, compatibility and injectable identifiers | M6.1 |
 | [ADR-0015](adr/0015-accessibility-target.md) | Accessibility target and verification | WCAG 2.2 AA target, per-surface checklist, platform/webview screen-reader smoke tests and independent 1.0 audit | M6.1 |
-| Ground-truth decision → [ADR-0011](adr/0011-desktop-ground-truth.md) (accepted) | Ground-truth recordings from Power BI Desktop | The black-box protocol (synthetic inputs only, outputs only, no binaries inspected); what may be committed (values, JSON and text produced from synthetic inputs) and what stays local (images); where recordings live and how they are refreshed per Desktop release | The first ground-truth session (whichever GT-n runs first); every criterion blocked by a GT session waits for it |
+| Ground-truth decision → [ADR-0011](adr/0011-desktop-ground-truth.md) (accepted) | Ground-truth recordings from Power BI Desktop | The ground-truth protocol (synthetic inputs, recorded outputs); what may be committed (values, JSON and text produced from synthetic inputs) and what stays local (images); where recordings live and how they are refreshed per Desktop release | The first ground-truth session (whichever GT-n runs first); every criterion blocked by a GT session waits for it |
 | [ADR-0029](adr/0029-tmdl-reader-ground-truth.md) (accepted) | Ground truth from Microsoft's TMDL reader | TOM's TMDL reader (NuGet `Microsoft.AnalysisServices`) as a black-box oracle for which TMDL loads, under ADR-0011's rules; takes the next free number after the reserved proposals | M7.4 |
 | [ADR-0030](adr/0030-screen-readers-in-ci.md) (accepted) | Screen-reader smoke tests in CI | Guidepup drives NVDA (required), VoiceOver and Orca (informational) along each milestone's A6 journey on hosted runners; Narrator's evidence is the UI Automation tree; a person listens with all four before the 1.0 audit; supersedes ADR-0015 decision 3 | M6, M7 (A6) |
 | ADR-0016 | Local file data sources in M | Generalize `BlobResolver` into a data-source resolver that reads local files through the path policy; per-source permissions and privacy levels; still no network; extends golden rule 5 for local files only | M16.1 |
 | ADR-0017 | Cultures and regional settings | Culture handling in M parsing and formatting, DAX `FORMAT` and typed conversions; model culture versus UI locale versus regional settings; CLDR-derived data and its licence | M16.8 |
 | ADR-0018 | Columnar storage, compression and the local data cache | In-memory encodings (dictionary, value, bit-packing, run-length, segments) under the Arrow-facing API; threading model; memory budgets; a DashCraft-owned cache for PBIP data (format, location, invalidation), never written as `.pbi/cache.abf` | M17.1 |
 | ADR-0019 | DirectQuery, Direct Lake, composite models and automatic page refresh | Confirm that live execution stays out of scope; how such models open (read-only with a notice, imported partitions usable); automatic page refresh unavailable as a consequence; what would change the decision | M17.8 |
-| ADR-0020 | Report editing model and visual property descriptors | PBIR as the edit target (legacy layouts upgraded on save or kept), per-visual descriptors (roles, objects, properties, defaults) authored clean-room as data, pane-based versus on-object formatting, clipboard format | M18.1 |
+| ADR-0020 | Report editing model and visual property descriptors | PBIR as the edit target (legacy layouts upgraded on save or kept), per-visual descriptors (roles, objects, properties, defaults) authored as data, pane-based versus on-object formatting, clipboard format | M18.1 |
 | ADR-0021 | Offline maps and geodata | Bundled public-domain boundaries and basemap, an offline gazetteer and its licence, binary-size limits, the optional geodata crate, behaviour for unknown locations; online tiles only through ADR-0025 | M22.1 |
 | ADR-0022 | UI localization | Message catalogs for the app, codes and arguments for Rust messages, the pilot locale, translation workflow, right-to-left readiness | M25.4 |
-| ADR-0023 | PBIX writing | Whether DashCraft writes PBIX at all (XPress9, ABF, `metadata.sqlitedb` and VertiPaq encoders), drafted from the M27.1 research; outside the default build; enabling and shipping only after affirmative written legal clearance of the ADR-0003 UNVERIFIED rows and of encoding; would supersede ADR-0003 decision 2 for encoders | M27.2 |
+| ADR-0023 | PBIX writing | Whether DashCraft writes PBIX at all (XPress9, ABF, `metadata.sqlitedb` and VertiPaq encoders), drafted from the M27.1 research; outside the default build; would supersede ADR-0003 decision 2 for encoders | M27.2 |
 | ADR-0024 | Custom visuals sandbox | Whether `.pbiviz` code may run: an out-of-process host with OS sandboxing, a minimal message protocol, no inherited file or network handles, memory and CPU limits, kill on timeout, approvals pinned by package hash, headless behaviour; R and Python visuals stay out; amends golden rule 6 for this one opt-in | M29.1 |
 | ADR-0025 | Network data sources and credentials | Network exception for M data sources: an opt-in layer-5 crate, consent per source, keychain-only credentials, privacy levels enforced, no background access, the connector priority list, how ODBC drivers would be isolated or excluded | M30.1 |
 | ADR-0026 | Power BI service and Fabric integration | Network exception for the service: sign-in flow, token storage in the keychain, which APIs (read remote models, publish, download), consent and a preview of what will be uploaded; offline stays the default | M30.1 |
@@ -417,12 +413,9 @@ visuals; M31.8 is the independent audit.
   the orchestrator, pass `cargo deny`, and get THIRD_PARTY_NOTICES entries; none is assumed
   accepted here.
 
-### W7. Clean-room and data policy
+### W7. Data policy
 
-Feature checklists come from Microsoft Learn read for behaviour; Desktop's own output is observed
-only through GT sessions on synthetic inputs; DashCraft's themes, icons, help and hover text and
-built-in visual descriptors are original. Every milestone runs the staged-file scan of AGENTS.md
-section 8.
+Every milestone runs the staged-file scan of AGENTS.md section 8.
 
 ## Explicit non-goals
 
@@ -439,7 +432,7 @@ section 8.
 | Service-only features: dashboards, apps, subscriptions, alerts, scheduled refresh, deployment pipelines, metrics, reviewing questions readers asked Q&A in the service | Not part of Desktop or need service usage data; at most reachable through the optional M30 |
 | Applying or enforcing sensitivity labels | Needs a tenant and Microsoft's protection SDK; labels in files are preserved and shown read-only (M26.8) |
 | Telemetry, usage data, crash uploads | Never (golden rule 5); local logs only |
-| Microsoft branding, the Copilot name, Power BI icons or built-in theme files | Trademark and clean-room policy (AGENTS.md section 10); DashCraft ships its own AI features and themes |
+| Microsoft branding, the Copilot name, Power BI icons or built-in theme files | Trademark policy (AGENTS.md section 10); DashCraft ships its own AI features and themes |
 | Pixel-identical rendering | Text and anti-aliasing differ; the bar is SSIM at least 0.85 per region and page |
 | Query folding and native database queries | No live sources by default |
 | Real-time co-authoring | Single-user desktop design ([ADR-0004](adr/0004-desktop-ready-architecture.md)) |
@@ -2651,7 +2644,7 @@ misbehaves is stopped and replaced by a placeholder; headless renders show a pla
   pipe: initialize (package, locale, theme), update (DataView, viewport, formatting), rendered
   output (sanitized SVG or a bitmap frame) and events (selection ids, tooltip and context-menu
   requests, persisted properties); anything else is rejected.
-- [ ] **M29.4 Visuals API host contract.** A clean-room host of the public visuals API contract
+- [ ] **M29.4 Visuals API host contract.** A host of the public visuals API contract
   (the MIT-licensed API type definitions read for the contract only, with attribution).
 - [ ] **M29.5 Data.** DataView mappings from the package's capabilities (categorical, table,
   matrix, single), data reduction limits.

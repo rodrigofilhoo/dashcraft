@@ -187,6 +187,9 @@ pub struct DocSummary {
     pub reports: Vec<ReportBrief>,
     /// Reader diagnostics.
     pub diagnostics: DiagnosticCounts,
+    /// `true` when backed by a file or folder on disk (`false` for an unsaved `doc.new`).
+    #[serde(default)]
+    pub has_disk_path: bool,
 }
 
 /// The summary of `entry`.
@@ -230,6 +233,7 @@ pub async fn summary(entry: &DocEntry) -> DocSummary {
             })
             .collect(),
         diagnostics,
+        has_disk_path: session.has_disk_path(),
     }
 }
 
@@ -315,6 +319,141 @@ impl Command for DocOpen {
             options,
         )?;
         Ok(summary(&entry).await)
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// `doc.new`.
+#[derive(Debug)]
+pub struct DocNew;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocNewParams {
+    /// Optional report / project name (defaults to `Untitled` / `Untitled (N)`).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Optional built-in theme id (defaults to base theme `CY26SU08`).
+    #[serde(default)]
+    pub theme_id: Option<String>,
+    /// Optional first page width in page units (default `1280`).
+    #[serde(default)]
+    pub page_width: Option<f64>,
+    /// Optional first page height in page units (default `720`).
+    #[serde(default)]
+    pub page_height: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DocNewOut {
+    /// The new document id (`d1`, …).
+    pub doc_id: String,
+    /// Initial document revision.
+    pub revision: u64,
+    /// Always `true` until saved via `doc.saveAs`.
+    pub dirty: bool,
+    /// Report display name.
+    pub report_name: String,
+    /// Internal name of the initial page (`ReportSection1`).
+    pub page_id: String,
+    /// Display name of the initial page (`Page 1`).
+    pub page_name: String,
+}
+
+impl Command for DocNew {
+    type Params = DocNewParams;
+    type Output = DocNewOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "doc.new",
+            title: "New blank report",
+            summary: "Creates a new in-memory blank PBIP document (empty semantic model compatibility 1600 + PBIR report with Page 1 and base theme CY26SU08).",
+            category: Category::Workspace,
+            examples: &[
+                ("Default blank report", "{}"),
+                (
+                    "Named report with custom size",
+                    r#"{"name": "Sales Overview", "pageWidth": 1280, "pageHeight": 720}"#,
+                ),
+            ],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let untitled_count = u32::try_from(
+            ws.documents()
+                .iter()
+                .filter(|d| {
+                    d.session()
+                        .document()
+                        .reports
+                        .first()
+                        .is_some_and(|r| r.name.starts_with("Untitled"))
+                })
+                .count(),
+        )
+        .unwrap_or(0);
+
+        let name = p.name.clone();
+        let theme_id = p.theme_id.clone();
+        let page_width = p.page_width;
+        let page_height = p.page_height;
+        let (opened, _steps) = tokio::task::spawn_blocking(move || {
+            pbi_core::new_blank_pbip(
+                name.as_deref(),
+                theme_id.as_deref(),
+                page_width,
+                page_height,
+                untitled_count,
+            )
+        })
+        .await?
+        .map_err(|e| OpError::invalid_params(e.to_string()))?;
+
+        let mut session_options = SessionOptions {
+            local_files: Some(Arc::new(crate::workspace::PathPolicyLocalResolver::new(
+                ws.policy().clone(),
+            ))),
+            ..SessionOptions::default()
+        };
+        ws.apply_open_hook(&mut session_options);
+
+        let report_name = opened
+            .document
+            .reports
+            .first()
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| "Untitled".to_owned());
+        let (page_id, page_name) = opened
+            .document
+            .reports
+            .first()
+            .and_then(|r| r.pages.first())
+            .map(|pg| (pg.name.clone(), pg.display_name.clone()))
+            .unwrap_or_else(|| ("ReportSection1".to_owned(), "Page 1".to_owned()));
+
+        let session = Session::new_blank(opened, session_options)
+            .map_err(|e| OpError::internal(e.to_string()))?;
+        let revision = session.document_revision();
+        let dirty = session.is_document_dirty();
+        let entry = ws.insert(
+            session,
+            PathBuf::new(),
+            report_name.clone(),
+            DocOptions::default(),
+        )?;
+        Ok(DocNewOut {
+            doc_id: entry.id().to_owned(),
+            revision,
+            dirty,
+            report_name,
+            page_id,
+            page_name,
+        })
     }
 }
 

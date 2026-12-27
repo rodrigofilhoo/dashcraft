@@ -13,7 +13,12 @@
 //! status color (up arrows green, down arrows red, …). Unknown names give
 //! no icon.
 
-use crate::scene::{Clip, Color, Group, Paint, PathBuilder, PathData, PathNode, Rect, Stroke};
+use crate::images::{ImageLocation, ImageRef, decode_data_uri, decode_image};
+use crate::scene::{
+    Clip, Color, Group, ImageFit, ImageNode, Node, Paint, PathBuilder, PathData, PathNode, Rect,
+    Stroke,
+};
+use crate::theme::ThemeResolver;
 
 /// Status colors of the icons.
 pub const GREEN: Color = Color::rgb(0x1A, 0xAB, 0x40);
@@ -410,6 +415,181 @@ fn star_path(cx: f64, cy: f64, r: f64) -> PathData {
     b.build()
 }
 
+/// Canonical built-in icon names recognized by [`Icon::parse`].
+pub fn builtin_catalog() -> &'static [&'static str] {
+    &[
+        "circle_green",
+        "circle_yellow",
+        "circle_red",
+        "circle_gray",
+        "trafficLightRimmedGreen",
+        "trafficLightRimmedYellow",
+        "trafficLightRimmedRed",
+        "square_green",
+        "square_yellow",
+        "square_red",
+        "diamond_yellow",
+        "diamond_red",
+        "triangle_up_green",
+        "triangle_down_red",
+        "dash_yellow",
+        "arrow_up",
+        "arrow_down",
+        "arrow_right",
+        "arrow_left",
+        "arrow_up_right",
+        "arrow_down_right",
+        "flag_green",
+        "flag_yellow",
+        "flag_red",
+        "check_green",
+        "cross_red",
+        "exclamation_circle",
+        "warning_triangle",
+        "star_0",
+        "star_1",
+        "star_2",
+        "star_3",
+        "star_4",
+        "signal_0",
+        "signal_1",
+        "signal_2",
+        "signal_3",
+        "signal_4",
+    ]
+}
+
+/// A custom SVG icon resolved from a `data:image/svg+xml` URI or a
+/// `RegisteredResources` package item, sanitized through `usvg`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CustomIcon {
+    /// Sanitized `data:image/svg+xml;base64,…` URI.
+    pub href: String,
+    /// Intrinsic width from the sanitized SVG.
+    pub width: f64,
+    /// Intrinsic height from the sanitized SVG.
+    pub height: f64,
+}
+
+impl CustomIcon {
+    /// Parses and sanitizes raw SVG bytes (stripping scripts and external
+    /// references via `usvg`).
+    pub fn from_svg_bytes(bytes: &[u8]) -> Option<Self> {
+        let res = decode_image(bytes).ok()?;
+        if !res.href.starts_with("data:image/svg+xml") {
+            return None;
+        }
+        Some(Self {
+            href: res.href,
+            width: res.width,
+            height: res.height,
+        })
+    }
+
+    /// Parses and sanitizes a `data:image/svg+xml` URI (either `;base64,` or
+    /// `;utf8,` / plain SVG payload).
+    pub fn from_data_uri(uri: &str) -> Option<Self> {
+        let trimmed = uri.trim().trim_matches('\'').trim();
+        let rest = trimmed.strip_prefix("data:")?;
+        let (meta, payload) = rest.split_once(',')?;
+        let meta_lower = meta.to_ascii_lowercase();
+        if !meta_lower.starts_with("image/svg+xml") {
+            return None;
+        }
+        if meta_lower.ends_with(";base64") {
+            let res = decode_data_uri(trimmed)?;
+            if !res.href.starts_with("data:image/svg+xml") {
+                return None;
+            }
+            return Some(Self {
+                href: res.href,
+                width: res.width,
+                height: res.height,
+            });
+        }
+        let decoded = percent_decode(payload);
+        Self::from_svg_bytes(decoded.as_bytes())
+    }
+
+    /// Resolves and sanitizes an SVG icon from a report resource package
+    /// (e.g. `RegisteredResources`).
+    pub fn from_theme(theme: &ThemeResolver, package: &str, item: &str) -> Option<Self> {
+        let image_ref = ImageRef {
+            location: ImageLocation::Package {
+                package: package.to_owned(),
+                item: item.to_owned(),
+            },
+            scaling: None,
+        };
+        let res = theme.image(&image_ref)?;
+        if !res.href.starts_with("data:image/svg+xml") {
+            return None;
+        }
+        Some(Self {
+            href: res.href.clone(),
+            width: res.width,
+            height: res.height,
+        })
+    }
+
+    /// Draws the custom SVG icon inside the `size`×`size` box at `(x, y)`.
+    pub fn draw(&self, x: f64, y: f64, size: f64) -> Group {
+        let mut g = Group::new().with_class("pbi-cf-icon");
+        let s = size.max(1.0);
+        g.push(Node::Image(ImageNode {
+            rect: Rect::new(x, y, s, s),
+            href: self.href.clone(),
+            fit: ImageFit::Contain,
+        }));
+        g
+    }
+}
+
+/// Either a built-in catalog [`Icon`] or a sanitized [`CustomIcon`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResolvedIcon {
+    Builtin(Icon),
+    Custom(CustomIcon),
+}
+
+impl ResolvedIcon {
+    /// Draws the icon inside the `size`×`size` box at `(x, y)`.
+    pub fn draw(&self, x: f64, y: f64, size: f64) -> Group {
+        match self {
+            ResolvedIcon::Builtin(icon) => icon.draw(x, y, size),
+            ResolvedIcon::Custom(custom) => custom.draw(x, y, size),
+        }
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn default_color(shape: IconShape) -> Color {
     match shape {
         IconShape::ArrowUp | IconShape::TriangleUp | IconShape::Check => GREEN,
@@ -432,6 +612,7 @@ fn default_color(shape: IconShape) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
 
     #[test]
     fn icon_names() {
@@ -498,6 +679,36 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn custom_svg_data_uri_is_sanitized_and_drawn() {
+        let raw_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><script>alert(1)</script><circle cx="8" cy="8" r="6" fill="red"/></svg>"#;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(raw_svg.as_bytes());
+        let data_b64 = format!("data:image/svg+xml;base64,{encoded}");
+        let icon = CustomIcon::from_data_uri(&data_b64).expect("valid svg data uri");
+        assert!(icon.href.starts_with("data:image/svg+xml;base64,"));
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(
+                icon.href
+                    .strip_prefix("data:image/svg+xml;base64,")
+                    .unwrap(),
+            )
+            .unwrap();
+        let sanitized = String::from_utf8(decoded).unwrap();
+        assert!(!sanitized.contains("<script"));
+
+        let utf8_uri = "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%3E%3Crect%20width%3D%2212%22%20height%3D%2212%22%20fill%3D%22blue%22%2F%3E%3C%2Fsvg%3E";
+        let icon2 = CustomIcon::from_data_uri(utf8_uri).expect("utf8 svg data uri");
+        let g = icon2.draw(4.0, 6.0, 16.0);
+        assert_eq!(g.children.len(), 1);
+        assert!(matches!(g.children[0], Node::Image(_)));
+
+        assert!(CustomIcon::from_data_uri("https://example.com/a.svg").is_none());
+        assert!(!builtin_catalog().is_empty());
+        for name in builtin_catalog() {
+            assert!(Icon::parse(name).is_some(), "catalog icon {name} failed");
         }
     }
 }

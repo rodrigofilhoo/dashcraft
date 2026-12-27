@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use base64::Engine as _;
+use pbi_render::layout::{FrameOptions, RenderMode};
 use pbi_render::png::{PngOptions, render_png};
 use pbi_render::query::{InteractionState, QueryEnv, QueryLimits, SlicerSelection};
 use pbi_render::scene::{Color, Group, HitKind, Node, Scene, Transform};
@@ -29,6 +30,24 @@ pub const MAX_SCALE: f32 = 16.0;
 /// Largest inline result (SVG text or PNG bytes before base64); pass
 /// `outputPath` for bigger renders.
 pub const MAX_INLINE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Layout mode for rendering (`desktop` or `mobile`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LayoutMode {
+    #[default]
+    Desktop,
+    Mobile,
+}
+
+impl From<LayoutMode> for RenderMode {
+    fn from(m: LayoutMode) -> Self {
+        match m {
+            LayoutMode::Desktop => Self::Desktop,
+            LayoutMode::Mobile => Self::Mobile,
+        }
+    }
+}
 
 /// Output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -88,6 +107,9 @@ pub struct RenderPageParams {
     /// Replace an existing `outputPath`.
     #[serde(default)]
     pub overwrite: bool,
+    /// Layout mode: `desktop` (default) or `mobile` (9:16).
+    #[serde(default)]
+    pub layout: LayoutMode,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -224,6 +246,7 @@ struct Request {
     slicers: Vec<SlicerParam>,
     output_path: Option<PathBuf>,
     overwrite: bool,
+    layout: RenderMode,
 }
 
 fn scale_of(format: RenderFormat, scale: Option<f32>) -> Result<f32, OpError> {
@@ -396,8 +419,9 @@ async fn render(
     let cancel = ctx.cancel_token().child_token();
     let visual = req.visual.clone();
     let format = req.format;
+    let layout_mode = req.layout;
     let started = Instant::now();
-    let (bytes, rendered, report) = tokio::task::spawn_blocking(move || {
+    let (bytes, rendered, report, scene_size) = tokio::task::spawn_blocking(move || {
         // The report and its data of one revision.
         let revision = session.revision_snapshot();
         let report = resolve::report_in(&revision.document, ri)?;
@@ -408,6 +432,10 @@ async fn render(
         let theme = resolve::theme(&session, ri);
         let env = QueryEnv::from_revision(&revision).for_report(&report, None);
         let opts = PageRenderOptions {
+            frames: FrameOptions {
+                mode: layout_mode,
+                ..FrameOptions::default()
+            },
             limits: QueryLimits {
                 cancel: cancel.clone(),
                 ..QueryLimits::default()
@@ -423,6 +451,7 @@ async fn render(
             Some(v) => crop(scene, v)?,
             None => scene,
         };
+        let scene_size = (scene.width, scene.height);
         let bytes = match format {
             RenderFormat::Svg => to_svg(&scene, &SvgOptions::default()).into_bytes(),
             RenderFormat::Png => render_png(
@@ -434,7 +463,7 @@ async fn render(
             )
             .map_err(|e| OpError::internal(format!("cannot rasterize the page: {e}")))?,
         };
-        Ok::<_, OpError>((bytes, rendered, report))
+        Ok::<_, OpError>((bytes, rendered, report, scene_size))
     })
     .await??;
     let page = report
@@ -452,8 +481,8 @@ async fn render(
             index: pi + 1,
             name: page.name.clone(),
             display_name: page.display_name.clone(),
-            width: page.width,
-            height: page.height,
+            width: scene_size.0,
+            height: scene_size.1,
         },
         visual: req.visual,
         format: req.format,
@@ -542,6 +571,7 @@ impl Command for RenderPage {
                 slicers: p.slicers,
                 output_path: p.output_path,
                 overwrite: p.overwrite,
+                layout: p.layout.into(),
             },
             ctx,
         )
@@ -587,6 +617,7 @@ impl Command for RenderVisual {
                 slicers: p.slicers,
                 output_path: p.output_path,
                 overwrite: p.overwrite,
+                layout: RenderMode::Desktop,
             },
             ctx,
         )

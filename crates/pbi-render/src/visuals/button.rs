@@ -34,6 +34,11 @@
 use pbi_model::Visual;
 use serde::{Deserialize, Serialize};
 
+use crate::conditional::{
+    ExtendedCfSpec, evaluate_dataview_paint, evaluate_dataview_text, evaluate_dataview_url,
+    evaluate_text_expr,
+};
+use crate::dataview::DataView;
 use crate::images::{ImageScaling, place};
 use crate::layout::TextAlign;
 use crate::scene::{
@@ -175,6 +180,27 @@ pub fn action(visual: &Visual, theme: &ThemeResolver) -> Option<ButtonAction> {
     })
 }
 
+/// The button's action (`visualLink`), with optional conditional-formatting
+/// evaluation for `visualLink.webUrl` against `data`.
+pub fn action_with_data(
+    visual: &Visual,
+    theme: &ThemeResolver,
+    data: Option<&DataView>,
+) -> Option<ButtonAction> {
+    let mut act = action(visual, theme)?;
+    if let (ButtonAction::WebUrl { url }, Some(dv)) = (&mut act, data) {
+        let ext = ExtendedCfSpec::parse(visual);
+        if let Some(rule) = ext
+            .visual_url_rule("visualLink", "webUrl", None)
+            .or_else(|| ext.visual_url_rule("visualLink", "url", None))
+            && let Some(resolved) = evaluate_dataview_url(rule, dv)
+        {
+            *url = resolved;
+        }
+    }
+    Some(act)
+}
+
 /// The button's `visualLink.tooltip`, if any.
 pub fn tooltip(visual: &Visual, theme: &ThemeResolver) -> Option<String> {
     link_text(visual, theme, "tooltip")
@@ -188,13 +214,25 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
     }
     let props = ctx.theme.visual(ctx.visual);
     let o = props.objects();
+    let dv = ctx.data.and_then(|r| r.as_ref().ok());
+    let ext = ExtendedCfSpec::parse(ctx.visual);
+    let fill_cf = dv.and_then(|d| {
+        ext.visual_rule("fill", "fillColor", None)
+            .and_then(|r| evaluate_dataview_paint(r, d, ctx.theme))
+            .map(|p| p.color)
+    });
+    let line_cf = dv.and_then(|d| {
+        ext.visual_rule("outline", "lineColor", None)
+            .and_then(|r| evaluate_dataview_paint(r, d, ctx.theme))
+            .map(|p| p.color)
+    });
     let mut g = Group::new()
         .with_id(HitId::button(ctx.visual.name.clone()))
         .with_class("pbi-button")
         .with_clip(Clip::rect(area));
     // Invisible, so the hit region covers the whole button.
     g.push(RectNode::new(area).fill(Paint::new(Color::BLACK, 0.0)));
-    button_shape(ctx, &o, area, false, None, None, &mut g);
+    button_shape(ctx, &o, area, false, fill_cf, line_cf, &mut g);
     if let Some((image, scaling)) = o.image("fill", "image") {
         let mut layer = Group::new().with_clip(Clip::rect(area));
         for node in place(&image, area, scaling.unwrap_or(ImageScaling::Fit)) {
@@ -207,7 +245,17 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
     let text = o
         .bool("text", "show")
         .unwrap_or(false)
-        .then(|| o.text("text", "text"))
+        .then(|| {
+            dv.and_then(|d| {
+                ext.visual_text_rule("text", "text", None)
+                    .and_then(|r| evaluate_dataview_text(r, d))
+                    .or_else(|| {
+                        o.get("text", "text")
+                            .and_then(|p| evaluate_text_expr(&p.value, d))
+                    })
+            })
+            .or_else(|| o.text("text", "text"))
+        })
         .flatten()
         .filter(|t| !t.trim().is_empty());
     let icon = if !o.bool("icon", "show").unwrap_or(true) {
@@ -250,8 +298,13 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
                 c.height,
             );
         }
-        let color = o
-            .color("icon", "lineColor")
+        let color = dv
+            .and_then(|d| {
+                ext.visual_rule("icon", "lineColor", None)
+                    .and_then(|r| evaluate_dataview_paint(r, d, ctx.theme))
+                    .map(|p| p.color)
+            })
+            .or_else(|| o.color("icon", "lineColor"))
             .or_else(|| ctx.theme.named_color("foregroundNeutralSecondary"))
             .unwrap_or(Color::rgb(0x60, 0x5E, 0x5C));
         let weight = o
@@ -264,14 +317,19 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
             .unwrap_or(0.0)
             .clamp(0.0, 100.0);
         let stroke = Stroke::new(color, weight).with_opacity(1.0 - t / 100.0);
-        let fill = o
-            .color("icon", "fillColor")
-            .map(|c| {
-                let t = o
-                    .number("icon", "transparency")
-                    .unwrap_or(0.0)
-                    .clamp(0.0, 100.0);
-                Paint::with_transparency(c, t)
+        let fill = dv
+            .and_then(|d| {
+                ext.visual_rule("icon", "fillColor", None)
+                    .and_then(|r| evaluate_dataview_paint(r, d, ctx.theme))
+            })
+            .or_else(|| {
+                o.color("icon", "fillColor").map(|c| {
+                    let t = o
+                        .number("icon", "transparency")
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 100.0);
+                    Paint::with_transparency(c, t)
+                })
             })
             .filter(Paint::is_visible);
         match &icon_image {
@@ -290,7 +348,13 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
         }
     }
     if let Some(text) = text {
-        let style = o.text_style("text", "label");
+        let mut style = o.text_style("text", "label");
+        if let Some(d) = dv
+            && let Some(rule) = ext.visual_rule("text", "fontColor", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, d, ctx.theme)
+        {
+            style.color = paint.color;
+        }
         let m = family_metrics(&style);
         if text_box.width > 0.0 && text_box.height >= m.line_height_px(&style) * 0.5 {
             let align = o

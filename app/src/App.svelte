@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
+  import { toggleSelectionIds } from './lib/canvasLayout'
   import type { ExplainTarget } from './components/ai/ExplainPane.svelte'
   import type { AiSuggestedMeasure, AiSuggestedVisual } from './components/ai/AiAssistantPane.svelte'
   import type { HelpTopicId } from './components/help/HelpDialog.svelte'
@@ -7,7 +8,8 @@
   import DiagnosticsPanel from './components/DiagnosticsPanel.svelte'
   import DropOverlay from './components/DropOverlay.svelte'
   import PowerQueryDialog from './components/PowerQueryDialog.svelte'
-  import { Button, Dialog, Icon, IconButton, NotificationBar, Select, Spinner, Surface, Text, Toolbar, Tooltip } from './lib/craft'
+  import { Button, Dialog, Icon, IconButton, NotificationBar, NumberField, Select, Spinner, Surface, Text, Toolbar, Tooltip } from './lib/craft'
+  import { ColorPicker } from './components/format'
   import PropertiesPane, { type PropertyEdit } from './components/PropertiesPane.svelte'
   import RefreshPanel from './components/RefreshPanel.svelte'
   import RelationshipsDialog, { type RelationshipDraft } from './components/views/RelationshipsDialog.svelte'
@@ -18,12 +20,12 @@
   import QnaSetupDialog from './components/views/QnaSetupDialog.svelte'
   import Toasts, { type Toast } from './components/Toasts.svelte'
   import ViewAsDialog from './components/ViewAsDialog.svelte'
-  import DataPane, { fieldKey, type DataTarget } from './components/panes/DataPane.svelte'
+  import DataPane, { fieldKey, type DataTarget, type DragFieldPayload } from './components/panes/DataPane.svelte'
   import BookmarksPane from './components/panes/BookmarksPane.svelte'
   import FiltersPane from './components/panes/FiltersPane.svelte'
   import SelectionPane from './components/panes/SelectionPane.svelte'
   import VisualizationsPane from './components/panes/VisualizationsPane.svelte'
-  import Backstage, { type BackstageSection } from './components/shell/Backstage.svelte'
+  import Backstage, { type BackstageSection, type ExportReportOptions } from './components/shell/Backstage.svelte'
   import FormulaBar from './components/shell/FormulaBar.svelte'
   import PageTabs from './components/shell/PageTabs.svelte'
   import Pane from './components/shell/Pane.svelte'
@@ -38,6 +40,7 @@
   import TmdlView from './components/views/TmdlView.svelte'
   import * as ai from './lib/ai'
   import * as backend from './lib/backend'
+  import type { PageSizePresetParam } from './lib/ops.gen'
   import type {
     BlobMapDto,
     BookmarkOut,
@@ -55,8 +58,10 @@
     RefreshSource,
     RenderedPage,
     SecurityRoles,
+    SortClauseInput,
     TableDto,
     TableStatus,
+    TextParagraphInput,
     TmdlViewDto,
     ViewAsResult,
     ViewAsState,
@@ -89,7 +94,7 @@
   import VisualCalcBar, { type VisualCalcEntry } from './components/views/VisualCalcBar.svelte'
   import SparklineDialog, { type SparklineItem } from './components/views/SparklineDialog.svelte'
   import type { CfApplyPayload, CfTarget } from './components/views/ConditionalFormattingDialog.svelte'
-  import type { ColumnDto } from './lib/bindings'
+  import { commands, events, type ColumnDto } from './lib/bindings'
   import { ModelChangeQueue } from './lib/modelDebounce'
   import ModelingDialogs, { type ModelingDialogRequest } from './components/views/ModelingDialogs.svelte'
   import ThemeDialogs, { type BuiltInThemeItem } from './components/views/ThemeDialogs.svelte'
@@ -159,7 +164,8 @@
   // Report view.
   let reportId = $state<number | null>(null)
   let pageId = $state<number | null>(null)
-  let selectedVisualId = $state<number | null>(null)
+  let selectedVisualIds = $state<number[]>([])
+  const selectedVisualId = $derived(selectedVisualIds.length > 0 ? selectedVisualIds[selectedVisualIds.length - 1] : null)
   let zoomMode = $state<ZoomMode>('fitPage')
   let zoomPercent = $state(100)
   let effectiveZoom = $state(100)
@@ -175,6 +181,16 @@
   /** Pages left by navigation and drillthrough, for Back (a cross-report drillthrough changes the report). */
   let navHistory = $state<{ report: number; page: number }[]>([])
   let webLink = $state<string | null>(null)
+  let pageCanvasDialog = $state<{
+    section: 'size' | 'background' | 'wallpaper'
+    preset: PageSizePresetParam
+    width: number
+    height: number
+    bgColor: string
+    bgTransparency: number
+    wpColor: string
+    wpTransparency: number
+  } | null>(null)
   // Bookmarks pane: the report's bookmarks (loaded when the pane opens), the last one applied and
   // the slideshow's position.
   let bookmarks = $state.raw<BookmarkOut[] | null>(null)
@@ -222,6 +238,23 @@
   let powerQuery = $state<{ initial: number | null } | null>(null)
   let pqOpen = $state(false)
   let pqInitialQuery = $state<string | null>(null)
+
+  async function openPowerQuery(initialQuery: string | null) {
+    if (!doc) return
+    if (backend.hasBackend) {
+      try {
+        const res = await commands.openPowerQueryWindow(doc.summary.docId, doc.summary.fileName, initialQuery)
+        if (res.status === 'error') {
+          toast('error', `Could not open Power Query window: ${res.error.message}`)
+        }
+      } catch (e) {
+        toast('error', `Could not open Power Query window: ${String(e)}`)
+      }
+      return
+    }
+    pqInitialQuery = initialQuery
+    pqOpen = true
+  }
   let enterDataOpen = $state(false)
   let getDataOpen = $state(false)
   let netConnOpen = $state(false)
@@ -481,9 +514,10 @@
             name: selectedVisual.name,
             visualType: selectedVisual.visualType,
             isGroup: selectedVisual.visualType === '' || selectedVisual.visualType === 'group',
+            drillFilterOtherVisuals: selectedVisual.drillFilterOtherVisuals,
           }
         : null,
-      selectedVisualCount: selectedVisual ? 1 : 0,
+      selectedVisualCount: selectedVisualIds.length,
       editInteractionsMode,
       mobileLayoutMode,
       canvasMode,
@@ -520,8 +554,7 @@
           recentSourcesOpen = true
         },
         transformData: () => {
-          pqInitialQuery = null
-          pqOpen = true
+          void openPowerQuery(null)
         },
         editParameters: () => {
           editParamsOpen = true
@@ -657,6 +690,9 @@
         openSparklineDialog: () => {
           sparklineOpen = true
         },
+        setPageCanvasSize: (preset) => void setPageCanvasSize(preset),
+        openPageCanvasDialog: (section) => openPageCanvasDialog(section),
+        toggleVisualAnalytics: (kind) => void toggleVisualAnalytics(kind),
       },
       pageOptions: { gridlines, snapToGrid, lockObjects },
       visualsPaused,
@@ -818,7 +854,7 @@
     detailsError = null
     reportId = null
     pageId = null
-    selectedVisualId = null
+    selectedVisualIds = []
     pageFilters = null
     measureValues = null
     canvasInfo = null
@@ -896,6 +932,31 @@
     if (backend.hasBackend && summary.onOpen !== 'none') {
       templateNote = summary.onOpen === 'query' && views.tree.expressions.some((e) => e.isParameter)
       void startRefresh(null, summary.onOpen === 'query' ? 'query' : 'cache')
+    }
+  }
+
+  /** Creates a new blank PBIP report in memory (`doc.new`); asks first about unsaved edits. */
+  async function newBlankReport() {
+    if (!backend.hasBackend) return
+    if (!(await confirmDiscard())) return
+    const seq = ++openSeq
+    busy = true
+    busyLabel = 'Creating blank report…'
+    status = { message: busyLabel, isError: false }
+    try {
+      const created = await backend.newBlankDocument()
+      if (seq !== openSeq) {
+        if (created.ok) void backend.closeDocument(created.value.summary.docId, true)
+        return
+      }
+      if (!created.ok) {
+        fail(created.error)
+        return
+      }
+      activeView = 'report'
+      showDocument(created.value)
+    } finally {
+      if (seq === openSeq) busy = false
     }
   }
 
@@ -1023,8 +1084,9 @@
       activeReport?.pages.find((p) => p.name === activeReport.startPage) ??
       activeReport?.pages[0] ??
       null
-    if (selectedVisualId != null && !activePage?.visuals.some((v) => v.id === selectedVisualId)) {
-      selectedVisualId = null
+    const valid = selectedVisualIds.filter((id) => activePage?.visuals.some((v) => v.id === id))
+    if (valid.length !== selectedVisualIds.length) {
+      selectedVisualIds = valid
     }
     tmdl = null
     tmdlError = null
@@ -1089,7 +1151,8 @@
   function defaultHomeTable(explicit?: TableDto): TableDto | null {
     if (explicit) return explicit
     const tables = doc?.tree.tables ?? []
-    return tables.find((t) => !t.hidden) ?? tables[0] ?? null
+    const visible = tables.filter((t) => !t.hidden).sort((a, b) => a.name.localeCompare(b.name))
+    return visible[0] ?? tables[0] ?? null
   }
 
   async function createNewMeasure(explicit?: TableDto) {
@@ -1286,6 +1349,28 @@
     await afterEdit()
   }
 
+  async function moveVisualsBatch(
+    edits: Array<{ visualName: string; x: number; y: number; width?: number; height?: number }>,
+    label: string,
+  ) {
+    if (!doc || !report || !page || edits.length === 0) return
+    const res = await backend.applyEdits(
+      edits.map((e) => ({
+        type: 'setVisualPosition' as const,
+        report: report.name,
+        page: page.name,
+        visual: e.visualName,
+        x: e.x,
+        y: e.y,
+        ...(e.width !== undefined ? { width: e.width } : {}),
+        ...(e.height !== undefined ? { height: e.height } : {}),
+      })),
+      label,
+    )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
   async function switchVisualType(visualType: string) {
     if (!doc || !selectedVisual) return
     const res = await execute('report.visual.setType' as never, { docId: doc.summary.docId, visualId: selectedVisual.id, visualType } as never)
@@ -1339,6 +1424,94 @@
       'report.visual.projection.rename' as never,
       { docId: doc.summary.docId, visualId: selectedVisual.id, role, index, displayName } as never,
     )
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  /** Power BI Data-pane checkbox toggle: binds to selected visual or auto-creates a visual; unchecks removes from selected visual. */
+  async function toggleDataPaneField(payload: DragFieldPayload, isUsed: boolean) {
+    if (!doc || !report || !page || !canEditReport) return
+    if (selectedVisual && isUsed) {
+      const byRole = new Map<string, number>()
+      for (const f of selectedVisual.fields) {
+        const idx = byRole.get(f.role) ?? 0
+        if (f.table === payload.table && f.field === payload.name) {
+          await removeVisualField(f.role, idx)
+          return
+        }
+        byRole.set(f.role, idx + 1)
+      }
+    }
+    const res = await backend.autoBindField(report.id, page.id, {
+      visual: selectedVisual?.name ?? null,
+      table: payload.table,
+      field: payload.name,
+      fieldKind: payload.kind,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    selectVisual(res.value.visualId)
+  }
+
+  /** Dragging a field from the Data pane onto the empty report canvas auto-creates the best visual at the drop position. */
+  async function autoBindFieldOnCanvas(payload: DragFieldPayload, pos: { x: number; y: number }) {
+    if (!doc || !report || !page || !canEditReport) return
+    const res = await backend.autoBindField(report.id, page.id, {
+      visual: null,
+      table: payload.table,
+      field: payload.name,
+      fieldKind: payload.kind,
+      position: pos,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    selectVisual(res.value.visualId)
+  }
+
+  async function saveTextboxParagraphs(visualName: string, paragraphs: TextParagraphInput[]) {
+    if (!doc || !report || !page || !canEditReport) return
+    const res = await backend.setVisualTextbox(report.id, page.id, visualName, paragraphs)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function persistVisualSort(visualName: string, clauses: SortClauseInput[]) {
+    if (!doc || !report || !page || !canEditReport) return
+    const res = await backend.setVisualSort(report.id, page.id, visualName, clauses, false)
+    if (!res.ok) return fail(res.error)
+    status = { message: 'Saved default sort', isError: false }
+    await afterEdit()
+  }
+
+  async function updatePageBinding(params: {
+    bindingType: 'normal' | 'tooltip' | 'drillthrough'
+    fields: Array<{ table: string; field: string; fieldKind?: string }>
+    crossReport: boolean
+    keepAllFilters: boolean
+  }) {
+    if (!doc || !report || !page || !canEditReport) return
+    const res = await backend.setPageBinding(report.id, page.id, params)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function updateVisualAction(params: {
+    enabled: boolean
+    actionType: string
+    targetPage?: string | null
+    bookmarkId?: string | null
+    webUrl?: string | null
+    tooltip?: string | null
+  }) {
+    if (!doc || !report || !page || !selectedVisual || !canEditReport) return
+    const res = await backend.setVisualAction(report.id, page.id, selectedVisual.name, params)
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function updateVisualTooltip(params: { mode: 'default' | 'reportPage' | 'off'; tooltipPage?: string | null }) {
+    if (!doc || !report || !page || !selectedVisual || !canEditReport) return
+    const res = await backend.setVisualTooltip(report.id, page.id, selectedVisual.name, params)
     if (!res.ok) return fail(res.error)
     await afterEdit()
   }
@@ -1481,6 +1654,82 @@
     await afterEdit()
   }
 
+  async function setPageCanvasSize(preset: PageSizePresetParam) {
+    if (!doc || !report || !page) return
+    const res = await backend.setPageCanvas(report.id, page.id, { preset })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+    await refreshVisuals()
+  }
+
+  function readCssToken(name: string): string {
+    return typeof getComputedStyle !== 'undefined'
+      ? getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+      : ''
+  }
+
+  function openPageCanvasDialog(section: 'size' | 'background' | 'wallpaper') {
+    if (!page) return
+    pageCanvasDialog = {
+      section,
+      preset: '16:9',
+      width: page.width ?? 1280,
+      height: page.height ?? 720,
+      bgColor: readCssToken('--dc-report-page-bg'),
+      bgTransparency: 0,
+      wpColor: readCssToken('--dc-report-surface-hover'),
+      wpTransparency: 0,
+    }
+  }
+
+  async function applyPageCanvasDialog() {
+    if (!doc || !report || !page || !pageCanvasDialog) return
+    const d = pageCanvasDialog
+    const payload: Parameters<typeof backend.setPageCanvas>[2] = {}
+    if (d.section === 'size') {
+      payload.preset = d.preset
+      if (d.preset === 'custom') {
+        payload.width = Math.max(100, Number(d.width) || 1280)
+        payload.height = Math.max(100, Number(d.height) || 720)
+      }
+    } else if (d.section === 'background') {
+      payload.background = { color: d.bgColor, transparency: Math.min(100, Math.max(0, Number(d.bgTransparency) || 0)) }
+    } else {
+      payload.wallpaper = { color: d.wpColor, transparency: Math.min(100, Math.max(0, Number(d.wpTransparency) || 0)) }
+    }
+    const res = await backend.setPageCanvas(report.id, page.id, payload)
+    if (!res.ok) return fail(res.error)
+    pageCanvasDialog = null
+    await afterEdit()
+    await refreshVisuals()
+  }
+
+  async function toggleVisualAnalytics(kind: 'anomalies' | 'forecast') {
+    if (!doc || !report || !page || !selectedVisual) return
+    const listed = await backend.listVisualAnalytics(report.id, page.id, selectedVisual.name)
+    if (!listed.ok) return fail(listed.error)
+    if (!listed.value.supportedKinds.includes(kind)) {
+      toast('info', `${kind === 'anomalies' ? 'Find anomalies' : 'Forecast'} is not supported for ${selectedVisual.visualType}.`)
+      return
+    }
+    const existing = kind === 'anomalies' ? listed.value.anomalies : listed.value.forecast
+    if (existing) {
+      const del = await backend.deleteVisualAnalytics(report.id, page.id, selectedVisual.name, { kind, id: existing.id })
+      if (!del.ok) return fail(del.error)
+      toast('info', `${kind === 'anomalies' ? 'Find anomalies' : 'Forecast'} removed from ${selectedVisual.name}.`)
+    } else {
+      const config =
+        kind === 'forecast'
+          ? { show: true, forecastLength: 10, confidenceLevel: 0.95 }
+          : { show: true, sensitivity: 70 }
+      const up = await backend.upsertVisualAnalytics(report.id, page.id, selectedVisual.name, { kind, config })
+      if (!up.ok) return fail(up.error)
+      toast('info', `${kind === 'anomalies' ? 'Find anomalies' : 'Forecast'} enabled on ${selectedVisual.name}.`)
+    }
+    await afterEdit()
+    await refreshVisuals()
+  }
+
   async function setVisualInteraction(sourceVisual: string, targetVisual: string, mode: 'filter' | 'highlight' | 'none') {
     if (!doc || !report || !page) return
     const res = await execute('report.interactions.set' as never, {
@@ -1509,12 +1758,12 @@
   }
 
   async function reorderVisualZ(mode: 'forward' | 'front' | 'backward' | 'back') {
-    if (!doc || !report || !page || !selectedVisual) return
+    if (!doc || !report || !page || selectedVisualIds.length === 0) return
     const res = await execute('report.visual.reorderZ' as never, {
       docId: doc.summary.docId,
       report: report.name,
       pageId: page.id,
-      visualIds: [selectedVisual.id],
+      visualIds: selectedVisualIds,
       mode,
     } as never)
     if (!res.ok) return fail(res.error)
@@ -1522,12 +1771,12 @@
   }
 
   async function alignVisuals(direction: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom') {
-    if (!doc || !report || !page || !selectedVisual) return
+    if (!doc || !report || !page || selectedVisualIds.length === 0) return
     const res = await execute('report.visual.align' as never, {
       docId: doc.summary.docId,
       report: report.name,
       pageId: page.id,
-      visualIds: [selectedVisual.id],
+      visualIds: selectedVisualIds,
       direction,
     } as never)
     if (!res.ok) return fail(res.error)
@@ -1535,12 +1784,12 @@
   }
 
   async function distributeVisuals(axis: 'horizontal' | 'vertical') {
-    if (!doc || !report || !page || !selectedVisual) return
+    if (!doc || !report || !page || selectedVisualIds.length < 3) return
     const res = await execute('report.visual.distribute' as never, {
       docId: doc.summary.docId,
       report: report.name,
       pageId: page.id,
-      visualIds: [selectedVisual.id],
+      visualIds: selectedVisualIds,
       axis,
     } as never)
     if (!res.ok) return fail(res.error)
@@ -1548,12 +1797,12 @@
   }
 
   async function groupVisuals() {
-    if (!doc || !report || !page || !selectedVisual) return
+    if (!doc || !report || !page || selectedVisualIds.length < 2) return
     const res = await execute('report.visual.group' as never, {
       docId: doc.summary.docId,
       report: report.name,
       pageId: page.id,
-      visualIds: [selectedVisual.id],
+      visualIds: selectedVisualIds,
     } as never)
     if (!res.ok) return fail(res.error)
     await afterEdit()
@@ -1572,24 +1821,27 @@
   }
 
   async function mergeVisualGroups() {
-    if (!doc || !report || !page || !selectedVisual) return
+    if (!doc || !report || !page || selectedVisualIds.length < 2) return
     const res = await execute('report.visual.mergeGroups' as never, {
       docId: doc.summary.docId,
       report: report.name,
       pageId: page.id,
-      groupIds: [selectedVisual.id],
+      groupIds: selectedVisualIds,
     } as never)
     if (!res.ok) return fail(res.error)
     await afterEdit()
   }
 
-  async function saveMobileLayout(layout: { visuals: Array<{ name: string; x: number; y: number; width: number; height: number; hidden: boolean }> }) {
+  async function saveMobileLayout(layout: {
+    visuals: Array<{ name: string; x: number; y: number; width: number; height: number; z?: number; tabOrder?: number | null; hidden: boolean }>
+    autoStack?: boolean
+  }) {
     if (!doc || !report || !page) return
     const res = await execute('report.page.setMobileLayout' as never, {
       docId: doc.summary.docId,
       report: report.name,
       pageId: page.id,
-      layout,
+      ...(layout.autoStack ? { autoStack: true } : { placed: layout.visuals }),
     } as never)
     if (!res.ok) return fail(res.error)
     await afterEdit()
@@ -1653,19 +1905,326 @@
     await afterEdit()
   }
 
-  async function setSlicerSyncGroup(visualName: string, groupName: string | null, syncFilter: boolean, syncVisible: boolean) {
+  async function ungroupBookmarks(groupId: string) {
+    if (!doc || !report) return
+    const res = await ops.reportBookmarkUngroup({ docId: doc.summary.docId, report: report.name, groupId })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function reorderBookmarks(orderedIds: string[], groupId?: string | null) {
+    if (!doc || !report) return
+    const res = await ops.reportBookmarkReorder({
+      docId: doc.summary.docId,
+      report: report.name,
+      orderedIds,
+      groupId: groupId ?? null,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setBookmarkOptions(
+    bookmark: string,
+    patch: { captureData?: boolean; captureDisplay?: boolean; captureCurrentPage?: boolean; targetVisuals?: 'all' | { selected: string[] } },
+  ) {
+    if (!doc || !report) return
+    const res = await ops.reportBookmarkSetOptions({
+      docId: doc.summary.docId,
+      report: report.name,
+      bookmark,
+      ...patch,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function loadSlicerSyncMatrix(pageName: string, visualName: string) {
+    if (!doc || !report) return null
+    const res = await ops.reportSlicerGetSyncMatrix({
+      docId: doc.summary.docId,
+      report: report.name,
+      page: pageName,
+      visual: visualName,
+    })
+    if (!res.ok) {
+      fail(res.error)
+      return null
+    }
+    return {
+      groupName: res.value.groupName ?? null,
+      suggestedGroupName: res.value.suggestedGroupName,
+      fieldChanges: res.value.fieldChanges,
+      filterChanges: res.value.filterChanges,
+      rows: res.value.rows.map((r) => ({
+        pageName: r.pageName,
+        pageDisplayName: r.pageDisplayName,
+        sync: r.sync,
+        visible: r.visible,
+        disabledReason: r.disabledReason ?? null,
+      })),
+    }
+  }
+
+  async function applySlicerSyncMatrix(
+    pageName: string,
+    visualName: string,
+    groupName: string,
+    fieldChanges: boolean,
+    filterChanges: boolean,
+    pages: { pageId: string; sync: boolean; visible: boolean }[],
+  ) {
+    if (!doc || !report) return
+    const res = await ops.reportSlicerApplySyncMatrix({
+      docId: doc.summary.docId,
+      report: report.name,
+      sourcePage: pageName,
+      sourceVisual: visualName,
+      groupName,
+      fieldChanges,
+      filterChanges,
+      pages: pages.map((p) => ({ page: p.pageId, sync: p.sync, visible: p.visible })),
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function selectionSetVisibility(visualIds: number[], hidden: boolean) {
     if (!doc || !report || !page) return
-    const res = await execute('report.slicer.setSyncGroup' as never, {
+    const res = await ops.reportSelectionSetVisibility({
       docId: doc.summary.docId,
       report: report.name,
       pageId: page.id,
-      visual: visualName,
-      groupName,
-      syncFilter,
-      syncVisible,
-    } as never)
+      visualIds,
+      hidden,
+    })
     if (!res.ok) return fail(res.error)
     await afterEdit()
+  }
+
+  async function selectionRename(visualId: number, displayName: string) {
+    if (!doc || !report || !page) return
+    const res = await ops.reportSelectionRename({
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualId,
+      displayName,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function selectionSetZOrder(orderedVisualIds: number[]) {
+    if (!doc || !report || !page) return
+    const res = await ops.reportSelectionSetZOrder({
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      orderedVisualIds,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function selectionSetTabOrder(opts: {
+    orderedVisualIds?: number[]
+    entries?: { visualId: number; tabOrder: number }[]
+    resetByPosition?: boolean
+  }) {
+    if (!doc || !report || !page) return
+    const res = await ops.reportSelectionSetTabOrder({
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      ...opts,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function selectionMoveInTree(visualIds: number[], targetGroupId: number | null, merge?: boolean) {
+    if (!doc || !report || !page) return
+    const res = await ops.reportSelectionMoveInTree({
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualIds,
+      targetGroupId,
+      merge,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function selectionGroupVisuals(visualIds: number[]) {
+    if (!doc || !report || !page) return
+    const res = await ops.reportVisualGroup({
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      visualIds,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function selectionUngroupVisual(groupId: number) {
+    if (!doc || !report || !page) return
+    const res = await ops.reportVisualUngroup({
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      groupId,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function selectionMergeGroups(visualIds: number[]) {
+    if (!doc || !report || !page) return
+    const res = await ops.reportVisualMergeGroups({
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page.id,
+      groupIds: visualIds,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function createReportFilter(
+    scope: 'report' | 'page' | 'visual',
+    table: string,
+    field: string,
+    fieldKind: 'column' | 'measure' | 'hierarchyLevel',
+  ) {
+    if (!doc || !report) return
+    const res = await ops.reportFilterCreate({
+      docId: doc.summary.docId,
+      report: report.name,
+      scope,
+      pageId: scope === 'report' ? null : (page?.id ?? null),
+      visualId: scope === 'visual' ? (selectedVisual?.id ?? null) : null,
+      table,
+      field,
+      fieldKind,
+      filterType: 'categorical',
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function updateReportFilter(
+    scope: 'report' | 'page' | 'visual',
+    filterName: string,
+    patch: {
+      filterType?: string
+      config?: Record<string, unknown> | null
+      clearCondition?: boolean
+      displayName?: string
+      isLocked?: boolean
+      isHidden?: boolean
+      requireSingleSelection?: boolean
+      isInvertedSelectionMode?: boolean
+    },
+  ) {
+    if (!doc || !report) return
+    const res = await ops.reportFilterUpdate({
+      docId: doc.summary.docId,
+      report: report.name,
+      scope,
+      pageId: scope === 'report' ? null : (page?.id ?? null),
+      visualId: scope === 'visual' ? (selectedVisual?.id ?? null) : null,
+      filterName,
+      filterType: (patch.filterType ?? null) as never,
+      config: (patch.config ?? null) as never,
+      clearCondition: patch.clearCondition,
+      displayName: patch.displayName ?? null,
+      isLocked: patch.isLocked ?? null,
+      isHidden: patch.isHidden ?? null,
+      requireSingleSelection: patch.requireSingleSelection ?? null,
+      isInvertedSelectionMode: patch.isInvertedSelectionMode ?? null,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function deleteReportFilter(scope: 'report' | 'page' | 'visual', filterName: string) {
+    if (!doc || !report) return
+    const res = await ops.reportFilterDelete({
+      docId: doc.summary.docId,
+      report: report.name,
+      scope,
+      pageId: scope === 'report' ? null : (page?.id ?? null),
+      visualId: scope === 'visual' ? (selectedVisual?.id ?? null) : null,
+      filterName,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function reorderReportFilters(scope: 'report' | 'page' | 'visual', orderedNames: string[]) {
+    if (!doc || !report) return
+    const res = await ops.reportFilterReorder({
+      docId: doc.summary.docId,
+      report: report.name,
+      scope,
+      pageId: scope === 'report' ? null : (page?.id ?? null),
+      visualId: scope === 'visual' ? (selectedVisual?.id ?? null) : null,
+      orderedNames,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function setFilterSortOrder(scope: 'report' | 'page' | 'visual', sortOrder: 'ascending' | 'descending' | 'custom') {
+    if (!doc || !report) return
+    const res = await ops.reportFilterSetSortOrder({
+      docId: doc.summary.docId,
+      report: report.name,
+      scope,
+      pageId: scope === 'report' ? null : (page?.id ?? null),
+      visualId: scope === 'visual' ? (selectedVisual?.id ?? null) : null,
+      sortOrder,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function clearAllReportFilters(scope: 'report' | 'page' | 'visual') {
+    if (!doc || !report) return
+    const res = await ops.reportFilterClearAll({
+      docId: doc.summary.docId,
+      report: report.name,
+      scope,
+      pageId: scope === 'report' ? null : (page?.id ?? null),
+      visualId: scope === 'visual' ? (selectedVisual?.id ?? null) : null,
+    })
+    if (!res.ok) return fail(res.error)
+    await afterEdit()
+  }
+
+  async function loadFilterValues(table: string, column: string, search: string, offset: number, limit: number) {
+    if (!doc || !report) return { values: [], totalDistinct: 0, hasMore: false }
+    const res = await ops.reportFilterValues({
+      docId: doc.summary.docId,
+      report: report.name,
+      pageId: page?.id ?? null,
+      visualId: selectedVisual?.id ?? null,
+      table,
+      column,
+      search,
+      offset,
+      limit,
+      applyContextFilters: false,
+    })
+    if (!res.ok) throw new Error(res.error)
+    return {
+      values: res.value.values.map((v) => ({ value: v.value, label: v.label, count: v.count })),
+      totalDistinct: res.value.totalDistinct,
+      hasMore: res.value.hasMore,
+    }
   }
 
   async function seeVisualData() {
@@ -1852,6 +2411,7 @@
    */
   async function saveDocument(): Promise<boolean> {
     if (!doc || !canEditDoc || saving) return false
+    if (!doc.summary.hasDiskPath) return saveAsProject(false)
     if (!editing.canSaveInPlace(doc.summary.format)) return saveAsProject(true)
     const fileName = doc.summary.fileName
     saving = true
@@ -2192,8 +2752,8 @@
     const json = serializeVisualClipboard(res.value.payload)
     lastWrittenVisualJson = json
     void writeSystemClipboard(json)
-    if (selectedVisualId === target.id || res.value.visuals.includes(selectedVisual?.name ?? '')) {
-      selectedVisualId = null
+    if (selectedVisualIds.includes(target.id) || res.value.visuals.includes(selectedVisual?.name ?? '')) {
+      selectedVisualIds = []
       if (selected === target.id) {
         selected = null
         details = null
@@ -2260,8 +2820,8 @@
       fail(res.error)
       return
     }
-    if (selectedVisualId === target.id || res.value.deleted.includes(selectedVisual?.name ?? '')) {
-      selectedVisualId = null
+    if (selectedVisualIds.includes(target.id) || res.value.deleted.includes(selectedVisual?.name ?? '')) {
+      selectedVisualIds = []
       if (selected === target.id) {
         selected = null
         details = null
@@ -2481,9 +3041,16 @@
     }
   }
 
-  function selectVisual(id: number | null) {
-    selectedVisualId = id
-    if (id != null) void select(id)
+  function selectVisual(id: number | null, additive = false) {
+    selectedVisualIds = toggleSelectionIds(selectedVisualIds, id, additive)
+    const primary = selectedVisualIds.length > 0 ? selectedVisualIds[selectedVisualIds.length - 1] : null
+    if (primary != null) void select(primary)
+  }
+
+  function setSelectedVisualIds(ids: number[]) {
+    selectedVisualIds = [...ids]
+    const primary = selectedVisualIds.length > 0 ? selectedVisualIds[selectedVisualIds.length - 1] : null
+    if (primary != null) void select(primary)
   }
 
   /** Shows a page of the current report; the page left is pushed on the Back history. */
@@ -2497,13 +3064,13 @@
     if (remember && current && (current.page !== id || current.report !== toReport)) navHistory = [...navHistory.slice(-49), current]
     if (toReport != null) reportId = toReport
     pageId = id
-    selectedVisualId = null
+    selectedVisualIds = []
   }
 
   function selectReport(id: number) {
     reportId = id
     pageId = null
-    selectedVisualId = null
+    selectedVisualIds = []
     navHistory = []
   }
 
@@ -2634,7 +3201,11 @@
         break
       }
       case 'webUrl':
-        webLink = action.url
+        if (backend.isSafeWebUrl(action.url)) {
+          webLink = action.url
+        } else {
+          toast('warning', 'Blocked unsafe web URL scheme.')
+        }
         break
       case 'bookmark': {
         // The backend has already applied the bookmark's slicer and cross-filter state.
@@ -3175,10 +3746,15 @@
     if (granted) void refreshAi()
   }
 
-  /** File → Export: the document as a PBIP project or a PBIT template (`convert.*`). */
-  async function exportDocument(kind: 'pbip' | 'pbit') {
+  /** File → Export: PBIP, PBIT, PDF, or PowerPoint (.pptx). */
+  async function exportDocument(kind: 'pbip' | 'pbit' | 'pdf' | 'pptx', opts?: ExportReportOptions) {
     if (!doc) return
     const stem = doc.summary.fileName.replace(/\.[^.]+$/, '')
+    const useMobile = opts?.mobile ?? mobileLayoutMode
+    const selectedPages = opts?.pages
+      ? opts.pages.split(',').map((s) => s.trim()).filter(Boolean)
+      : []
+    const pagesParam = selectedPages.length > 0 ? selectedPages : null
     try {
       if (kind === 'pbip') {
         const folder = await backend.pickFolder('Export as a Power BI project: choose an empty folder')
@@ -3186,17 +3762,129 @@
         const result = await backend.exportPbip(folder)
         if (result.ok) toast('info', `Exported ${plural(result.value.files.length, 'file')} to ${folder}.`)
         else fail(result.error)
-      } else {
+      } else if (kind === 'pbit') {
         const path = await backend.pickSavePath('Export as a Power BI template', `${stem}.pbit`, [{ name: 'Power BI template', extensions: ['pbit'] }])
         if (!path) return
         const result = await backend.exportPbit(path, report?.id ?? null)
         if (result.ok) toast('info', `Exported the template of ${result.value.report} to ${baseName(path)}.`)
         else fail(result.error)
+      } else if (kind === 'pdf') {
+        const path = await backend.pickSavePath('Export report to PDF', `${stem}.pdf`, [{ name: 'PDF document', extensions: ['pdf'] }])
+        if (!path) return
+        busy = true
+        busyLabel = 'Exporting report to PDF…'
+        const result = await execute('export.pdf' as never, {
+          docId: doc.summary.docId,
+          report: report?.name ?? null,
+          outputPath: path,
+          overwrite: true,
+          pages: pagesParam,
+          includeHidden: opts?.includeHidden ?? false,
+          currentPageFirst: opts?.currentPageFirst ?? true,
+          activePage: page?.name ?? null,
+          useCurrentState: opts?.useCurrentState ?? true,
+          dpi: opts?.dpi ?? 192,
+          layout: useMobile ? 'mobile' : 'desktop',
+        } as never)
+        busy = false
+        if (result.ok) {
+          const out = result.value as { pageCount?: number }
+          toast('info', `Exported ${plural(out.pageCount ?? 1, 'page')} to ${baseName(path)}.`)
+        } else {
+          fail(result.error)
+        }
+      } else {
+        const path = await backend.pickSavePath('Export report to PowerPoint', `${stem}.pptx`, [{ name: 'PowerPoint presentation', extensions: ['pptx'] }])
+        if (!path) return
+        busy = true
+        busyLabel = 'Exporting report to PowerPoint…'
+        const result = await execute('export.pptx' as never, {
+          docId: doc.summary.docId,
+          report: report?.name ?? null,
+          outputPath: path,
+          overwrite: true,
+          pages: pagesParam,
+          includeHidden: opts?.includeHidden ?? false,
+          currentPageFirst: opts?.currentPageFirst ?? true,
+          activePage: page?.name ?? null,
+          useCurrentState: opts?.useCurrentState ?? true,
+          coverSlide: opts?.coverSlide ?? false,
+          dpi: opts?.dpi ?? 192,
+          layout: useMobile ? 'mobile' : 'desktop',
+        } as never)
+        busy = false
+        if (result.ok) {
+          const out = result.value as { slideCount?: number }
+          toast('info', `Exported ${plural(out.slideCount ?? 1, 'slide')} to ${baseName(path)}.`)
+        } else {
+          fail(result.error)
+        }
       }
       backstage = null
     } catch (e) {
+      busy = false
       fail(`Export failed: ${String(e)}`)
     }
+  }
+
+  async function printReport(opts?: ExportReportOptions) {
+    if (!doc || !report) return
+    const useMobile = opts?.mobile ?? mobileLayoutMode
+    const selectedPages = opts?.pages
+      ? opts.pages.split(',').map((s) => s.trim()).filter(Boolean)
+      : []
+    const pagesParam = selectedPages.length > 0 ? selectedPages : null
+    try {
+      busy = true
+      busyLabel = 'Preparing print PDF…'
+      const result = await execute('export.print' as never, {
+        docId: doc.summary.docId,
+        report: report.name,
+        pages: pagesParam,
+        includeHidden: opts?.includeHidden ?? false,
+        currentPageFirst: opts?.currentPageFirst ?? true,
+        activePage: page?.name ?? null,
+        useCurrentState: opts?.useCurrentState ?? true,
+        dpi: opts?.dpi ?? 192,
+        layout: useMobile ? 'mobile' : 'desktop',
+        openAfterExport: true,
+      } as never)
+      busy = false
+      if (result.ok) {
+        const out = result.value as { pageCount?: number; outputPath?: string }
+        toast('info', `Prepared print PDF (${plural(out.pageCount ?? 1, 'page')}) at ${out.outputPath ?? 'print job'}.`)
+        backstage = null
+      } else {
+        fail(result.error)
+      }
+    } catch (e) {
+      busy = false
+      fail(`Print failed: ${String(e)}`)
+    }
+  }
+
+  let printSvg = $state<string | null>(null)
+
+  async function printCurrentPage() {
+    if (!doc || !report || !page) return
+    const res = await execute('render.page' as never, {
+      docId: doc.summary.docId,
+      report: report.name,
+      page: page.name,
+      format: 'svg',
+      layout: mobileLayoutMode ? 'mobile' : 'desktop',
+    } as never)
+    if (!res.ok) return fail(res.error)
+    const svg = (res.value as { svg?: string }).svg
+    if (!svg) return
+    printSvg = svg
+    backstage = null
+    requestAnimationFrame(() => {
+      window.print()
+      setTimeout(() => {
+        printSvg = null
+      }, 500)
+    })
   }
 
   async function pickAndOpen(kind: 'file' | 'folder') {
@@ -3248,6 +3936,9 @@
     ) {
       event.preventDefault()
       void deleteVisual(selectedVisual)
+    } else if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'n') {
+      event.preventDefault()
+      if (backend.hasBackend) void newBlankReport()
     } else if (mod && !event.altKey && event.key.toLowerCase() === 'o') {
       event.preventDefault()
       if (backend.hasBackend) void pickAndOpen(event.shiftKey ? 'folder' : 'file')
@@ -3261,6 +3952,11 @@
     } else if (event.key === 'F5' && activeView === 'dax') {
       event.preventDefault()
       void daxView?.run()
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
+      if (report && page) {
+        event.preventDefault()
+        void printCurrentPage()
+      }
     } else if (event.key === 'Escape') {
       if (backstage) backstage = null
       else if (diagnosticsOpen) diagnosticsOpen = false
@@ -3276,6 +3972,7 @@
     let unlisten: (() => void) | undefined
     let unlistenOpen: (() => void) | undefined
     let unlistenClose: (() => void) | undefined
+    let unlistenPqApplied: (() => void) | undefined
     daxTabs = [newTab(1, defaultQuery())]
     daxSeq = 1
 
@@ -3291,6 +3988,17 @@
         const stopClose = await backend.onCloseRequested(() => confirmDiscard())
         if (disposed) stopClose()
         else unlistenClose = stopClose
+        if (backend.hasBackend) {
+          const stopPq = await events.powerQueryApplied.listen((event) => {
+            if (!event.payload.applied) return
+            if (doc && event.payload.docId !== doc.summary.docId) return
+            void refreshHistory()
+            void dataChanged()
+            void startRefresh(null, 'query')
+          })
+          if (disposed) stopPq()
+          else unlistenPqApplied = stopPq
+        }
         blobMap = await backend.blobMap()
         if (blobMap?.error) toast('warning', `Blob map not used: ${blobMap.error}`)
         if (!backend.hasBackend) {
@@ -3329,6 +4037,7 @@
       unlisten?.()
       unlistenOpen?.()
       unlistenClose?.()
+      unlistenPqApplied?.()
     }
   })
 </script>
@@ -3387,6 +4096,8 @@
         current={activeView === 'table' ? (dataTable?.name ?? null) : null}
         contextItems={dataContext}
         {initialShowHidden}
+        canEdit={canEditReport}
+        ontogglefield={(payload, isUsed) => void toggleDataPaneField(payload, isUsed)}
       />
     {/key}
   </Pane>
@@ -3503,6 +4214,12 @@
               <h2>Open a Power BI file</h2>
               <Text as="p" role="body" shade="muted">PBIX, PBIT, PBIP, BIM and TMDL files or a PBIP / TMDL folder — read offline, nothing leaves this computer.</Text>
               <div class="welcome-actions">
+                <Tooltip text="Ctrl+N">
+                  <Button variant="secondary" onclick={() => void newBlankReport()} disabled={!backend.hasBackend}>
+                    <Icon name="report" size="lg" />
+                    <span>Blank report</span>
+                  </Button>
+                </Tooltip>
                 <Tooltip text="Ctrl+O">
                   <Button variant="secondary" onclick={() => pickAndOpen('file')} disabled={!backend.hasBackend}>
                     <Icon name="open" size="lg" />
@@ -3536,10 +4253,13 @@
               />
             {/if}
             <ReportView
+              docId={doc.summary.docId}
               {report}
               {page}
               {selectedVisualId}
+              {selectedVisualIds}
               onselectvisual={selectVisual}
+              onselectvisuals={setSelectedVisualIds}
               onselect={(id) => void select(id)}
               {zoomMode}
               {zoomPercent}
@@ -3574,7 +4294,11 @@
               onformatpaintercancel={cancelFormatPainter}
               onvisualcontextaction={visualContextAction}
               onmovevisual={(name, x, y) => void moveVisualPosition(name, x, y)}
+              onmovevisuals={(edits, label) => void moveVisualsBatch(edits, label)}
               onresizevisual={(name, x, y, w, h) => void resizeVisualPosition(name, x, y, w, h)}
+              ondropfield={(payload, pos) => void autoBindFieldOnCanvas(payload, pos)}
+              onsavetextbox={(name, paragraphs) => void saveTextboxParagraphs(name, paragraphs)}
+              onpersistsort={(name, clauses) => void persistVisualSort(name, clauses)}
             />
           {:else if activeView === 'table'}
             <TableView
@@ -3662,6 +4386,8 @@
             pages={report.pages}
             activeId={page?.id ?? null}
             canEdit={canEditReport}
+            {mobileLayoutMode}
+            ontogglelayout={(mobile) => (mobileLayoutMode = mobile)}
             onselect={selectPage}
             oncreate={() => void createReportPage()}
             onduplicate={(id) => void duplicateReportPage(id)}
@@ -3674,7 +4400,7 @@
       {/if}
     </main>
 
-    {#if doc}
+  {#if doc}
       {@render explainPane()}
       {#if aiPaneOpen}
         <Pane
@@ -3707,6 +4433,7 @@
               error={bookmarksError}
               active={activeBookmark}
               canEdit={canEditReport}
+              selectedVisualNames={selectedVisual ? [selectedVisual.name] : []}
               onapply={(name) => void applyBookmark(name)}
               onview={() => void startSlideshow()}
               oncreate={(name) => void createBookmark(name)}
@@ -3714,12 +4441,21 @@
               onrename={(bm, n) => void renameBookmark(bm, n)}
               ondelete={(bm) => void deleteBookmark(bm)}
               ongroup={(gn, bms) => void groupBookmarks(gn, bms)}
+              onungroup={(gid) => void ungroupBookmarks(gid)}
+              onreorder={(ids, gid) => void reorderBookmarks(ids, gid)}
+              onsetoptions={(bm, patch) => void setBookmarkOptions(bm, patch)}
             />
           </Pane>
         {/if}
         {#if panes.syncSlicers}
           <Pane title="Sync slicers" icon="syncSlicers" collapsed={collapsed.syncSlicers} ontogglecollapse={() => (collapsed = { ...collapsed, syncSlicers: !collapsed.syncSlicers })} onclose={() => (panes = { ...panes, syncSlicers: false })}>
-            <SyncSlicersPane {page} canEdit={canEditReport} onsetsyncgroup={(v, g, sf, sv) => void setSlicerSyncGroup(v, g, sf, sv)} />
+            <SyncSlicersPane
+              {page}
+              {selectedVisual}
+              canEdit={canEditReport}
+              onloadmatrix={loadSlicerSyncMatrix}
+              onapplymatrix={applySlicerSyncMatrix}
+            />
           </Pane>
         {/if}
         {#if panes.performanceAnalyzer}
@@ -3738,10 +4474,23 @@
             <SelectionPane
               {page}
               selectedId={selectedVisualId}
+              canEdit={canEditReport}
               onselect={(id) => {
                 const v = page?.visuals.find((x) => x.id === id)
                 if (formatPainterSource && v) void applyFormatPainter(v)
                 else selectVisual(id)
+              }}
+              onsetvisibility={selectionSetVisibility}
+              onrename={selectionRename}
+              onsetzorder={selectionSetZOrder}
+              onsettaborder={selectionSetTabOrder}
+              onmoveintree={selectionMoveInTree}
+              ongroup={selectionGroupVisuals}
+              onungroup={selectionUngroupVisual}
+              onmergegroups={selectionMergeGroups}
+              ondeletevisual={(id) => {
+                const v = page?.visuals.find((x) => x.id === id)
+                if (v) void deleteVisual(v)
               }}
             />
           </Pane>
@@ -3752,11 +4501,20 @@
               {report}
               {page}
               visual={selectedVisual}
+              tables={doc.tree.tables}
               {selected}
+              canEdit={canEditReport}
               onselect={(id) => void select(id)}
               selections={canvasInfo?.selections ?? []}
               onclearselection={(v) => void clearCanvasSelection(v)}
               onselectvisualname={selectVisualByName}
+              oncreatefilter={createReportFilter}
+              onupdatefilter={updateReportFilter}
+              ondeletefilter={deleteReportFilter}
+              onreorderfilters={reorderReportFilters}
+              onsetsortorder={setFilterSortOrder}
+              onclearallfilters={clearAllReportFilters}
+              onloadvalues={loadFilterValues}
             />
           </Pane>
         {/if}
@@ -3764,8 +4522,11 @@
           <VisualizationsPane
             visual={selectedVisual}
             {page}
+            pages={report?.pages ?? []}
+            bookmarks={bookmarks ?? []}
             canEdit={canEditReport}
             tables={doc.tree.tables}
+            themeColors={report?.theme?.dataColors ?? []}
             onselectfield={selectField}
             oncreatevisual={(vt) => void createReportVisual(vt)}
             onsettype={(vt) => void switchVisualType(vt)}
@@ -3780,6 +4541,9 @@
             onsetconditional={(t, p) => void setVisualConditionalFormat(t, p)}
             onclearconditional={(t) => void clearVisualConditionalFormat(t)}
             onsetpageformat={(card, prop, val, col) => void setPageFormat(card, prop, val, col)}
+            onsetpagebinding={(p) => void updatePageBinding(p)}
+            onsetvisualaction={(p) => void updateVisualAction(p)}
+            onsetvisualtooltip={(p) => void updateVisualTooltip(p)}
           />
         </Pane>
         {@render dataPane(false)}
@@ -3817,7 +4581,8 @@
       bind:open={pqOpen}
       docId={doc.summary.docId}
       initialQuery={pqInitialQuery}
-      oncloseandapply={() => {
+      oncloseandapply={(applied) => {
+        if (!applied) return
         void refreshHistory()
         void dataChanged()
         void startRefresh(null, 'query')
@@ -3839,8 +4604,7 @@
         toast('info', `Loaded table ${table} (${n} rows).`)
       }}
       onedit={(table) => {
-        pqInitialQuery = table
-        pqOpen = true
+        void openPowerQuery(table)
       }}
     />
     <GetDataDialog
@@ -3855,16 +4619,18 @@
         toast('info', `Imported ${table} (${n} rows).`)
       }}
       ontransform={(table) => {
-        pqInitialQuery = table
-        pqOpen = true
+        void openPowerQuery(table)
       }}
       onblankquery={async () => {
         if (!doc) return
         const res = await execute('query.create', { docId: doc.summary.docId, name: 'Query1' })
         if (res.ok) {
-          pqInitialQuery = res.value.name
-          pqOpen = true
+          await openPowerQuery(res.value.name)
         }
+      }}
+      onselectnetwork={(kind) => {
+        netConnKind = kind
+        netConnOpen = true
       }}
     />
     <RecentSourcesDialog
@@ -3933,6 +4699,7 @@
       bind:customizeOpen={themeCustomizeOpen}
       {builtInThemes}
       currentThemeName={report?.theme?.customTheme ?? report?.theme?.baseTheme ?? 'CY26SU08'}
+      activeTheme={report?.theme ?? null}
       onapplybuiltin={(id) => void applyBuiltInTheme(id)}
       oncustomize={(name, patch) => void customizeActiveTheme(name, patch)}
     />
@@ -4111,11 +4878,72 @@
   {#if webLink}
     {@const url = webLink}
     <Dialog title="Web link" width={480} onclose={() => (webLink = null)}>
-      <p>This button opens a web page. DashCraft works offline and does not open links; copy it to open it in your browser if you trust it:</p>
+      <p>This visual or link points to a web page. DashCraft works offline and does not open links automatically; copy it to open it in your browser if you trust it:</p>
       <p class="web-link"><code>{url}</code></p>
       {#snippet footer()}
         <Button variant="secondary" onclick={() => void copyLink(url)}>Copy link</Button>
         <Button variant="primary" onclick={() => (webLink = null)}>Close</Button>
+      {/snippet}
+    </Dialog>
+  {/if}
+
+  {#if pageCanvasDialog}
+    {@const pcd = pageCanvasDialog}
+    <Dialog
+      title={pcd.section === 'size' ? 'Page size' : pcd.section === 'background' ? 'Page background' : 'Wallpaper'}
+      width={400}
+      onclose={() => (pageCanvasDialog = null)}
+    >
+      {#if pcd.section === 'size'}
+        <div class="dialog-grid">
+          <label for="pcd-preset">Type</label>
+          <Select
+            id="pcd-preset"
+            value={pcd.preset}
+            options={[
+              { value: '16:9', label: '16:9 (1280 × 720)' },
+              { value: '4:3', label: '4:3 (960 × 720)' },
+              { value: 'letter', label: 'Letter (816 × 1056)' },
+              { value: 'tooltip', label: 'Tooltip (320 × 240)' },
+              { value: 'custom', label: 'Custom' },
+            ]}
+            onchange={(val) => {
+              const preset = val as PageSizePresetParam
+              const dims: Record<string, [number, number]> = {
+                '16:9': [1280, 720],
+                '4:3': [960, 720],
+                letter: [816, 1056],
+                tooltip: [320, 240],
+              }
+              const [w, h] = dims[preset] ?? [pcd.width, pcd.height]
+              pageCanvasDialog = { ...pcd, preset, width: w, height: h }
+            }}
+          />
+          {#if pcd.preset === 'custom'}
+            <label for="pcd-w">Width (px)</label>
+            <NumberField id="pcd-w" min={100} max={10000} value={pcd.width} oninput={(v) => (pageCanvasDialog = { ...pcd, width: Number(v) })} />
+            <label for="pcd-h">Height (px)</label>
+            <NumberField id="pcd-h" min={100} max={10000} value={pcd.height} oninput={(v) => (pageCanvasDialog = { ...pcd, height: Number(v) })} />
+          {/if}
+        </div>
+      {:else if pcd.section === 'background'}
+        <div class="dialog-grid">
+          <label for="pcd-bg-color">Color</label>
+          <ColorPicker id="pcd-bg-color" ariaLabel="Page background color" value={pcd.bgColor} onchange={(c) => (pageCanvasDialog = { ...pcd, bgColor: c })} />
+          <label for="pcd-bg-trans">Transparency (%)</label>
+          <NumberField id="pcd-bg-trans" min={0} max={100} value={pcd.bgTransparency} oninput={(v) => (pageCanvasDialog = { ...pcd, bgTransparency: Number(v) })} />
+        </div>
+      {:else}
+        <div class="dialog-grid">
+          <label for="pcd-wp-color">Color</label>
+          <ColorPicker id="pcd-wp-color" ariaLabel="Wallpaper color" value={pcd.wpColor} onchange={(c) => (pageCanvasDialog = { ...pcd, wpColor: c })} />
+          <label for="pcd-wp-trans">Transparency (%)</label>
+          <NumberField id="pcd-wp-trans" min={0} max={100} value={pcd.wpTransparency} oninput={(v) => (pageCanvasDialog = { ...pcd, wpTransparency: Number(v) })} />
+        </div>
+      {/if}
+      {#snippet footer()}
+        <Button variant="secondary" onclick={() => (pageCanvasDialog = null)}>Cancel</Button>
+        <Button variant="primary" onclick={() => void applyPageCanvasDialog()}>Apply</Button>
       {/snippet}
     </Dialog>
   {/if}
@@ -4162,6 +4990,7 @@
     hasBackend={backend.hasBackend}
     onsection={(s) => (backstage = s)}
     onback={() => (backstage = null)}
+    onnew={() => void newBlankReport()}
     onopen={(kind) => void pickAndOpen(kind)}
     onopenpath={(path) => void openPath(path)}
     onremoverecent={(path) => void removeRecent(path)}
@@ -4171,12 +5000,21 @@
     onsave={canEditDoc && !saving ? () => void saveDocument() : null}
     onsaveas={canEditDoc && !saving ? () => void saveAsProject() : null}
     canExport={localModel}
-    onexport={(kind) => void exportDocument(kind)}
+    onexport={(kind, opts) => void exportDocument(kind, opts)}
+    onprint={report && page ? () => void printCurrentPage() : null}
+    onprintreport={report && page ? (opts) => void printReport(opts) : null}
     oncompare={doc ? (kind) => void (kind === 'disk' ? compareWithDisk() : compareWithPath(kind)) : null}
     onpublish={doc ? () => { backstage = null; publishOpen = true } : null}
     onoptions={openAiOptions}
     aiEnabled={aiStatus?.enabled ?? false}
   />
+{/if}
+
+{#if printSvg}
+  <div class="print-sheet" aria-hidden="true">
+    <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+    {@html printSvg}
+  </div>
 {/if}
 
 {#if busy}
@@ -4360,5 +5198,25 @@
     display: flex;
     align-items: center;
     gap: var(--dc-space-gap-section);
+  }
+
+  .print-sheet {
+    display: none;
+  }
+
+  @media print {
+    :global(body > :not(.print-sheet)) {
+      display: none;
+    }
+    .print-sheet {
+      display: block;
+      position: fixed;
+      inset: 0;
+      background: var(--dc-surface-panel);
+    }
+    .print-sheet :global(svg) {
+      width: 100%;
+      height: auto;
+    }
   }
 </style>

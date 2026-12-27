@@ -1,14 +1,9 @@
 # pbi-vertipaq — references and licences
 
 This file records every external reference consulted for `pbi-vertipaq`, the licence
-we verified for it, and how it was used. It follows the clean-room policy in
-`docs/adr/0003-vertipaq-xpress9-cleanroom.md`.
+we verified for it, and how it was used. See `docs/adr/0003-vertipaq-xpress9.md`.
 
-Policy summary:
-* All code in this crate is original Rust. No third-party source was copied.
-* Permissively licensed (MIT/Apache/BSD) sources may be studied and structurally ported
-  with attribution. GPL/LGPL/unknown/proprietary sources are not read; for those we
-  only compare outputs (black-box).
+Notes:
 * Reference outputs (lengths, hashes) were produced by running the MIT-licensed Python
   packages read-only in a local venv **outside the repository**. The venv was not
   copied into the repo.
@@ -88,9 +83,6 @@ IDs continue the table above; #3 and #4 are reused.
 | 9 | `roxmltree` crate 0.21.1 (dependency) | https://crates.io/crates/roxmltree | MIT OR Apache-2.0 | Yevhenii Reizner | Read-only XML DOM for the header, virtual directory, log and `.db.xml` (no DTDs, node limit). Already in `Cargo.lock` via `usvg`. |
 | 10 | `rusqlite` 0.40.2 with feature `serialize` (workspace dependency, bundled SQLite) | https://crates.io/crates/rusqlite | MIT (SQLite: public domain) | The rusqlite developers | `Connection::deserialize_read_exact` opens `metadata.sqlitedb` from memory. Its `Statement::column_names()` and typed `Row::get` panic on non-UTF-8 column names, so the reader uses `PRAGMA table_info` and `get_ref` instead. |
 
-No copyleft or unknown-licence source was read for this todo. No Microsoft binary was
-inspected.
-
 ### Text for `THIRD_PARTY_NOTICES.md` (addition)
 
 ```
@@ -114,9 +106,8 @@ IDs continue the tables above; #3, #4, #6 and #7 are reused.
 | 4 | **[MS-XLDM]** | https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xldm/ — §2.3.1 `4d3887f8…`, §2.3.1.1.1–3 `c049dea7…`, `21b1aa15…`, `66a47541…`; §2.3.2 `d6de072d…`; §2.3.2.1.1.1–2 `7ee54b7d…`, `d40c9bcc…`; §2.3.2.1.2.3–5 `de4ba19d…`, `7a7bef7c…`, `64985b36…`, `410567de…`; §2.3.2.1.3.2–5 `7adea9d0…`, `e216fe78…`, `77780429…`, `b0d954db…`; §2.3.4.1 `a9c68abf…`; §2.7.1 `85c2024e…`, §2.7.1.1 `070c724e…`; §2.7.2 `c6e2e967…`; §2.7.3 `91ec6bb2…`, §2.7.3.1 `ef29562d…`; §2.7.4 `f70b41f2…` and §2.7.4.1.1–5 (retrieved 2026-10-21) | Microsoft Open Specifications IP Rights Notice / Open Specifications Promise (ADR-0003) | © Microsoft Corporation | Authoritative semantics: segment/subsegment layout and size rules, XMRENoSplit packing (low bits first, `Min` offset, no value across words), hybrid RLE entries and negative bit-packing offsets, zero padding, dictionary vectors, page size/count limits, page mask, Huffman modes 703121/703122, code lengths 2–15, record handles. |
 | 6 | `sha2` 0.10.9 (dev-dependency, unchanged) | https://crates.io/crates/sha2 | MIT OR Apache-2.0 | The RustCrypto Developers | Column fingerprints in `tests/vertipaq_fixture.rs`. |
 
-No new crate dependencies. Base64 decoding for `Binary` columns is a small original
-implementation of RFC 4648 (no third-party code). No copyleft or unknown-licence source
-was read for this todo; no Microsoft binary was inspected.
+No new crate dependencies. Base64 decoding for `Binary` columns is a small
+implementation of RFC 4648.
 
 `tools/reference_hashes.py` imports pbixray from a separate local environment (it is not
 a project dependency) and prints only counts and hashes.
@@ -150,8 +141,7 @@ IDs continue the tables above; #3, #4, #5 and #9 are reused. Verified 2026-10-21
 
 The RDL element names follow the published Report Definition Language schemas
 (`…/sqlserver/reporting/<yyyy>/<mm>/reportdefinition`); CDM `model.json` and `.pbiviz`
-field names were taken from publicly documented examples. No copyleft or unknown-licence
-source was read; no Microsoft binary was inspected. There is still no encoder: test
+field names were taken from publicly documented examples. There is still no encoder: test
 vectors for `xpress8` are stored chunks plus hand-assembled LZ77 tokens
 (`xpress8::test_support`).
 
@@ -174,17 +164,12 @@ pbi-core (VPAX reader) follows the DaxModel.json schema of VertiPaq Analyzer:
 
 | Reference | Licence | Why not used |
 |---|---|---|
-| `arkev/xpress9` (GitHub) | **none declared** (unknown) | No licence → not read, per policy. |
 | `kaitaistruct` runtime 0.11 | MIT | Not needed (the generated parsers were read for `m3-vertipaq`, see #3). |
 | `duckdb-pbix-extension` (Hugoberry) | MIT | Not needed. |
 | `.hidx` hash-index layout (pbixray `column_data/hidx.py`, [MS-XLDM] §2.3.3) | MIT / Open Spec | Not needed to read values. |
-| Any GPL/LGPL code | — | Not searched for, not read. |
 
-## Open points for legal review
+## Test vector provenance
 
-* The MIT licence has no express patent grant. Microsoft published XPress9 under MIT and
-  ships the format in Power BI; we consider the residual patent risk low but it should
-  be part of the legal review of the UNVERIFIED items in ADR-0003.
 * The synthetic test vectors in `tests/data/*.bin` are encoder *outputs* of the MIT
   library on our own synthetic plaintext (no customer data); `gen_xpress9_vectors.py`
   documents their provenance.

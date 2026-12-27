@@ -13,7 +13,8 @@ use pbi_render::query::relative::RelativeDateSpec;
 use super::{BASE, loaded_doc};
 use crate::canvas::{
     self, CanvasAction, CanvasPageOut, Changed, ContextMenuOut, DrillthroughTargetOut,
-    MAX_SEARCH_CHARS, Modifiers, SortOrder, Target, TooltipLineOut, TooltipPageOut,
+    MAX_SEARCH_CHARS, Modifiers, SelectedPointOut, SortOrder, Target, TooltipLineOut,
+    TooltipPageOut,
 };
 use crate::command::{Category, Command, CommandMeta};
 use crate::ctx::Ctx;
@@ -65,6 +66,9 @@ pub struct CanvasChangeOut {
     /// What a clicked button asks the caller to do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<CanvasAction>,
+    /// Currently selected data points across visuals after the click.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_points: Vec<SelectedPointOut>,
 }
 
 impl From<Changed> for CanvasChangeOut {
@@ -73,6 +77,7 @@ impl From<Changed> for CanvasChangeOut {
             changed: c.changed,
             page: c.page,
             action: c.action,
+            selected_points: c.selected_points,
         }
     }
 }
@@ -160,8 +165,15 @@ pub struct CanvasClickParams {
     /// Ctrl (⌘) held: add to / remove from the selection.
     #[serde(default)]
     pub ctrl: bool,
+    /// Alias for `ctrl` (`Ctrl+Click` / `Cmd+Click` multi-point additive selection).
+    #[serde(default)]
+    pub additive: bool,
     #[serde(default)]
     pub shift: bool,
+    /// When `true`, plain clicks on action buttons select them for editing; only `Ctrl+Click`
+    /// executes the button action (matching Power BI Desktop edit mode).
+    #[serde(default)]
+    pub edit_mode: bool,
     /// Return the page even when nothing changed (default `true`).
     #[serde(default = "yes")]
     pub render_unchanged: bool,
@@ -194,8 +206,9 @@ impl Command for CanvasClick {
     async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
         let t = target(ws, &p.doc_id, p.report.as_deref(), p.page.as_deref(), ctx).await?;
         let mods = Modifiers {
-            ctrl: p.ctrl,
+            ctrl: p.ctrl || p.additive,
             shift: p.shift,
+            edit_mode: p.edit_mode,
         };
         Ok(
             canvas::click(&t, p.hit_id.as_deref(), mods, p.render_unchanged)

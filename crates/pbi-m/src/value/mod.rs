@@ -10,6 +10,7 @@
 //! Values returned by [`crate::Engine`] are *resolved*: every reachable slot outside function
 //! bodies has been evaluated, so [`Lazy::resolved`] never needs the evaluator.
 
+pub(crate) mod decimal;
 pub(crate) mod digits;
 pub(crate) mod drop;
 pub(crate) mod format;
@@ -43,6 +44,9 @@ pub enum Value {
     /// M numbers are IEEE doubles. Integer/decimal facets (`Int64.Type`, `Currency.Type`) live on
     /// types (see [`Facet`]), not on values.
     Number(f64),
+    /// Exact 96-bit .NET-style decimal for >15 significant digits (`DoubleDecimal`) and
+    /// `Precision.Decimal` / `Decimal.From` / `Currency.From` operations.
+    Decimal(decimal::Decimal),
     Text(Arc<str>),
     Date(NaiveDate),
     Time(NaiveTime),
@@ -193,7 +197,7 @@ impl Value {
         match self.plain() {
             Value::Null | Value::Meta(_) => ValueKind::Null,
             Value::Logical(_) => ValueKind::Logical,
-            Value::Number(_) => ValueKind::Number,
+            Value::Number(_) | Value::Decimal(_) => ValueKind::Number,
             Value::Text(_) => ValueKind::Text,
             Value::Date(_) => ValueKind::Date,
             Value::Time(_) => ValueKind::Time,
@@ -223,6 +227,15 @@ impl Value {
     pub fn as_number(&self) -> Option<f64> {
         match self.plain() {
             Value::Number(n) => Some(*n),
+            Value::Decimal(d) => Some(decimal::decimal_to_f64(*d)),
+            _ => None,
+        }
+    }
+
+    pub fn as_decimal(&self) -> Option<decimal::Decimal> {
+        match self.plain() {
+            Value::Decimal(d) => Some(*d),
+            Value::Number(n) => decimal::decimal_from_f64(*n),
             _ => None,
         }
     }

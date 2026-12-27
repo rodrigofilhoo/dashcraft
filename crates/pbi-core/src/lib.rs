@@ -61,6 +61,7 @@ pub mod detect;
 pub mod diff;
 mod error;
 pub mod lint;
+pub mod mechanics_doc;
 pub mod reader;
 pub mod redact;
 pub mod save;
@@ -78,9 +79,12 @@ pub use pbi_tmdl;
 pub use pbi_tmdl::service as tmdl_service;
 pub use reader::{
     ExtraModel, FormatOutline, MetadataPart, ModelSource, OpenOptions, OpenedDocument,
-    REMOTE_DESCRIPTION, ReportSource, codes, open_bytes, open_path,
+    REMOTE_DESCRIPTION, ReportSource, codes, new_blank_pbip, open_bytes, open_path,
 };
-pub use save::{SaveOptions, export_pbit, pbip_files, pbit_bytes, save_as_pbip};
+pub use save::{
+    SaveOptions, export_pbit, export_pbit_with_description, pbip_files, pbit_bytes,
+    pbit_bytes_with_description, save_as_pbip,
+};
 pub use save_in_place::{
     ChangeKind, FileChange, ProjectFingerprint, SaveAsOutcome, SaveOutcome, edited_document,
     save_as_project, save_in_place,

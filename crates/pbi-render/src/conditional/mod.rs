@@ -76,12 +76,22 @@ use pbi_model::names::names_eq;
 use pbi_model::{ComparisonKind, FieldExpr, LiteralValue, Visual};
 use serde_json::Value as Json;
 
-use crate::dataview::{ColumnMeta, FieldRefKind};
+use crate::dataview::{ColumnMeta, DataView, DataViewKind, FieldRefKind};
 use crate::scene::{Color, Paint};
 use crate::theme::ThemeResolver;
 
 pub use eval::Stats;
-pub use icons::{Icon, IconShape};
+pub use icons::{CustomIcon, Icon, IconShape, ResolvedIcon};
+
+/// A resolved conditional-formatting value.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CfValue {
+    Color(Paint),
+    Icon(Icon, IconLayout, IconAlign),
+    DataBar(Bar),
+    Text(String),
+    Url(String),
+}
 
 /// Which cells a rule formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +124,19 @@ pub enum Input {
     Field(FieldExpr),
 }
 
+/// One equality predicate from a `scopeId` selector (`field = literal`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScopePredicate {
+    pub field: FieldExpr,
+    pub value: LiteralValue,
+}
+
+/// Per-point scope selector for `dataPoint.fill` (`scopeId` and/or `(category, series)`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PointScope {
+    pub predicates: Vec<ScopePredicate>,
+}
+
 /// One conditional format.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CfRule {
@@ -121,6 +144,8 @@ pub struct CfRule {
     /// `None`: every value field (charts).
     pub target: Option<String>,
     pub apply: ApplyTo,
+    /// Optional per-point `scopeId` / `(category, series)` filter for `dataPoint.fill`.
+    pub scope: Option<PointScope>,
     /// Inputs, referred to by index from the action.
     pub inputs: Vec<Input>,
     pub action: Action,
@@ -137,6 +162,8 @@ pub enum Action {
     Fill(ColorRule),
     DataBars(DataBars),
     Icon(IconRule),
+    /// Conditional web URL (`values.webUrl`, `columnFormatting.webUrl`).
+    WebUrl(UrlRule),
 }
 
 /// A conditional color.
@@ -147,6 +174,27 @@ pub enum ColorRule {
     /// Rules: the first matching case's color.
     Rules(Cases<Json>),
     /// Input 0 is a CSS color.
+    FieldValue,
+    /// Static or theme color (e.g. a per-point `scopeId` override).
+    Static(Json),
+}
+
+/// A conditional web URL (`webUrl` / `visualLink.url`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum UrlRule {
+    /// Rules: the first matching case's URL.
+    Rules(Cases<String>),
+    /// Input 0 is a URL string.
+    FieldValue,
+}
+
+/// A conditional text expression (`fx` on `title.text`, `subTitle.text`,
+/// `actionButton` text, card labels, etc.).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TextRule {
+    /// Rules: the first matching case's text.
+    Rules(Cases<String>),
+    /// Input 0's formatted or raw string value.
     FieldValue,
 }
 
@@ -266,13 +314,15 @@ pub struct IconRule {
     pub align: IconAlign,
 }
 
-/// Where an icon name comes from.
+/// Where an icon name or SVG resource comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IconSource {
-    /// The first matching case's icon name.
+    /// The first matching case's icon name or `data:image/svg+xml` URI.
     Rules(Cases<String>),
-    /// Input 0 is an icon name.
+    /// Input 0 is an icon name or `data:image/svg+xml` URI.
     FieldValue,
+    /// A `RegisteredResources` SVG item.
+    Resource { package: String, item: String },
 }
 
 /// The conditional formats of a visual.
@@ -411,8 +461,12 @@ pub struct CellStyle {
     pub fill: Option<Paint>,
     pub bar: Option<Bar>,
     pub icon: Option<(Icon, IconLayout, IconAlign)>,
+    /// Custom sanitized SVG icon (`RegisteredResources` / `data:image/svg+xml`).
+    pub custom_icon: Option<(CustomIcon, IconLayout, IconAlign)>,
     /// Data bars with "show bar only".
     pub hide_text: bool,
+    /// Conditional web URL (`values.webUrl` / `columnFormatting.webUrl`).
+    pub web_url: Option<String>,
 }
 
 impl CellStyle {
@@ -433,6 +487,15 @@ pub trait CellSource {
     fn bind(&self, input: &Input) -> Option<usize>;
     /// The value of bound column `column` at `cell`.
     fn value(&self, column: usize, cell: usize) -> Value;
+    /// Value of a scope field (category or series column) at `cell` for
+    /// per-point `scopeId` selectors. Default: `None`.
+    fn scope_value(&self, _field: &FieldExpr, _cell: usize) -> Option<Value> {
+        None
+    }
+    /// Formatted display text of bound column `column` at `cell`, if any.
+    fn formatted_value(&self, _column: usize, _cell: usize) -> Option<String> {
+        None
+    }
 }
 
 /// Evaluates `rules` over every cell of `source` (later rules override
@@ -465,6 +528,11 @@ pub fn evaluate_cells(
             if !wanted {
                 continue;
             }
+            if let Some(scope) = &rule.scope
+                && !scope.matches(source, cell)
+            {
+                continue;
+            }
             values.clear();
             values.extend(columns.iter().map(|&c| source.value(c, cell)));
             match &rule.action {
@@ -495,6 +563,15 @@ pub fn evaluate_cells(
                 Action::Icon(i) => {
                     if let Some(icon) = i.icon(&values, &stats) {
                         style.icon = Some((icon, i.layout, i.align));
+                        style.custom_icon = None;
+                    } else if let Some(custom) = i.custom_icon(&values, &stats, theme) {
+                        style.custom_icon = Some((custom, i.layout, i.align));
+                        style.icon = None;
+                    }
+                }
+                Action::WebUrl(u) => {
+                    if let Some(url) = u.url(&values, &stats) {
+                        style.web_url = Some(url);
                     }
                 }
             }
@@ -527,68 +604,81 @@ pub struct ExtendedCfRule {
     pub color: ColorRule,
 }
 
+/// One extended conditional text rule (`fx` on `title.text`, `subTitle.text`,
+/// `actionButton` text, card labels, etc.).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtendedTextRule {
+    pub target: ExtendedCfTarget,
+    pub inputs: Vec<Input>,
+    pub text: TextRule,
+}
+
+/// One extended conditional web-URL rule (`visualLink.url`, etc.).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtendedUrlRule {
+    pub target: ExtendedCfTarget,
+    pub inputs: Vec<Input>,
+    pub url: UrlRule,
+}
+
 /// Extended conditional formats parsed from `containerObjects` and `objects`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExtendedCfSpec {
     pub rules: Vec<ExtendedCfRule>,
+    pub text_rules: Vec<ExtendedTextRule>,
+    pub url_rules: Vec<ExtendedUrlRule>,
 }
 
 impl ExtendedCfSpec {
     /// Parses extended conditional formats (titles, headers, totals, cards,
-    /// gauges, KPIs, and legend-series fills) from `visual`.
+    /// gauges, KPIs, text `fx`, URLs, and legend-series fills) from `visual`.
     pub fn parse(visual: &Visual) -> Self {
         parse::parse_extended(visual)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
+        self.rules.is_empty() && self.text_rules.is_empty() && self.url_rules.is_empty()
     }
 
     /// The distinct model fields referenced by extended rules.
     pub fn field_inputs(&self) -> Vec<&FieldExpr> {
         let mut out: Vec<&FieldExpr> = Vec::new();
-        for rule in &self.rules {
-            for input in &rule.inputs {
-                if let Input::Field(f) = input
-                    && !out.iter().any(|o| same_input(o, f))
-                {
-                    out.push(f);
-                }
+        let all_inputs = self
+            .rules
+            .iter()
+            .flat_map(|r| r.inputs.iter())
+            .chain(self.text_rules.iter().flat_map(|r| r.inputs.iter()))
+            .chain(self.url_rules.iter().flat_map(|r| r.inputs.iter()));
+        for input in all_inputs {
+            if let Input::Field(f) = input
+                && !out.iter().any(|o| same_input(o, f))
+            {
+                out.push(f);
             }
         }
         out
     }
 
     /// Extended field inputs that should be planned as hidden query fields
-    /// (container chrome, cards, gauges, KPIs; excludes grid header/total
-    /// overrides until grid header/total renderers consume them).
+    /// (container chrome, cards, gauges, KPIs, text `fx`, URLs, and grid headers/totals).
     pub fn query_field_inputs(&self) -> Vec<&FieldExpr> {
-        let mut out: Vec<&FieldExpr> = Vec::new();
-        for rule in &self.rules {
-            let include = match &rule.target {
-                ExtendedCfTarget::Container { .. } => true,
-                ExtendedCfTarget::Visual { object, .. } => !matches!(
-                    object.as_str(),
-                    "columnHeaders" | "rowHeaders" | "total" | "subTotals" | "dataPoint"
-                ),
-            };
-            if !include {
-                continue;
-            }
-            for input in &rule.inputs {
-                if let Input::Field(f) = input
-                    && !out.iter().any(|o| same_input(o, f))
-                {
-                    out.push(f);
-                }
-            }
-        }
-        out
+        self.field_inputs()
     }
 
     /// Finds a container rule for `(object, property)`.
     pub fn container_rule(&self, object: &str, property: &str) -> Option<&ExtendedCfRule> {
         self.rules.iter().find(|r| match &r.target {
+            ExtendedCfTarget::Container {
+                object: o,
+                property: p,
+            } => o == object && p == property,
+            _ => false,
+        })
+    }
+
+    /// Finds a container text rule for `(object, property)` (e.g. `title.text`, `subTitle.text`).
+    pub fn container_text_rule(&self, object: &str, property: &str) -> Option<&ExtendedTextRule> {
+        self.text_rules.iter().find(|r| match &r.target {
             ExtendedCfTarget::Container {
                 object: o,
                 property: p,
@@ -609,19 +699,83 @@ impl ExtendedCfSpec {
                 object: o,
                 property: p,
                 selector_metadata,
-            } => {
-                o == object
-                    && p == property
-                    && match (metadata, selector_metadata.as_deref()) {
-                        (Some(m), Some(sm)) => m == sm,
-                        (None, None) => true,
-                        (Some(_), None) => true,
-                        (None, Some(_)) => false,
-                    }
-            }
+            } => target_matches(
+                o,
+                p,
+                selector_metadata.as_deref(),
+                object,
+                property,
+                metadata,
+            ),
             _ => false,
         })
     }
+
+    /// Finds a visual text rule for `(object, property)` with optional `metadata`.
+    pub fn visual_text_rule(
+        &self,
+        object: &str,
+        property: &str,
+        metadata: Option<&str>,
+    ) -> Option<&ExtendedTextRule> {
+        self.text_rules.iter().find(|r| match &r.target {
+            ExtendedCfTarget::Visual {
+                object: o,
+                property: p,
+                selector_metadata,
+            } => target_matches(
+                o,
+                p,
+                selector_metadata.as_deref(),
+                object,
+                property,
+                metadata,
+            ),
+            _ => false,
+        })
+    }
+
+    /// Finds a visual URL rule for `(object, property)` with optional `metadata`.
+    pub fn visual_url_rule(
+        &self,
+        object: &str,
+        property: &str,
+        metadata: Option<&str>,
+    ) -> Option<&ExtendedUrlRule> {
+        self.url_rules.iter().find(|r| match &r.target {
+            ExtendedCfTarget::Visual {
+                object: o,
+                property: p,
+                selector_metadata,
+            } => target_matches(
+                o,
+                p,
+                selector_metadata.as_deref(),
+                object,
+                property,
+                metadata,
+            ),
+            _ => false,
+        })
+    }
+}
+
+fn target_matches(
+    o: &str,
+    p: &str,
+    selector_metadata: Option<&str>,
+    object: &str,
+    property: &str,
+    metadata: Option<&str>,
+) -> bool {
+    o == object
+        && p == property
+        && match (metadata, selector_metadata) {
+            (Some(m), Some(sm)) => m == sm,
+            (None, None) => true,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+        }
 }
 
 /// Evaluates a scalar [`ExtendedCfRule`] over `source` (using row 0 by default)
@@ -646,6 +800,7 @@ pub fn evaluate_scalar_paint(
     let temp_rule = CfRule {
         target: None,
         apply: ApplyTo::Values,
+        scope: None,
         inputs: rule.inputs.clone(),
         action: Action::Fill(rule.color.clone()),
         origin: String::new(),
@@ -653,6 +808,376 @@ pub fn evaluate_scalar_paint(
     let stats = Stats::collect(&cols, source, &temp_rule);
     let values: Vec<Value> = cols.iter().map(|&c| source.value(c, 0)).collect();
     rule.color.paint(&values, &stats, theme)
+}
+
+/// Evaluates a scalar [`ExtendedCfRule`] against a [`DataView`] (supporting
+/// `Single`, `Table`, `Categorical`, and `Matrix` data views, including hidden
+/// conditional-formatting fields).
+pub fn evaluate_dataview_paint(
+    rule: &ExtendedCfRule,
+    dv: &DataView,
+    theme: &ThemeResolver,
+) -> Option<Paint> {
+    let source = DataViewCells { dv };
+    evaluate_scalar_paint(rule, &source, theme)
+}
+
+/// Evaluates a scalar [`ExtendedTextRule`] against a [`DataView`].
+pub fn evaluate_dataview_text(rule: &ExtendedTextRule, dv: &DataView) -> Option<String> {
+    let source = DataViewCells { dv };
+    evaluate_scalar_text(&rule.text, &rule.inputs, &source)
+}
+
+/// Evaluates a scalar [`ExtendedUrlRule`] against a [`DataView`].
+pub fn evaluate_dataview_url(rule: &ExtendedUrlRule, dv: &DataView) -> Option<String> {
+    let source = DataViewCells { dv };
+    let n = source.cell_count();
+    if n == 0 {
+        return None;
+    }
+    let cols: Vec<usize> = rule
+        .inputs
+        .iter()
+        .filter_map(|inp| source.bind(inp))
+        .collect();
+    if cols.len() != rule.inputs.len() {
+        return None;
+    }
+    let temp_rule = CfRule {
+        target: None,
+        apply: ApplyTo::Values,
+        scope: None,
+        inputs: rule.inputs.clone(),
+        action: Action::WebUrl(rule.url.clone()),
+        origin: String::new(),
+    };
+    let stats = Stats::collect(&cols, &source, &temp_rule);
+    let values: Vec<Value> = cols.iter().map(|&c| source.value(c, 0)).collect();
+    rule.url.url(&values, &stats)
+}
+
+/// Evaluates a dynamic text `fx` expression (`{"expr": ...}` or static literal)
+/// against a [`DataView`] (supporting `title.text`, `subTitle.text`,
+/// `cardVisual` labels, and `actionButton` text).
+pub fn evaluate_text_expr(expr: &Json, dv: &DataView) -> Option<String> {
+    if let Some(static_text) = parse::static_text_expr(expr) {
+        return Some(static_text);
+    }
+    let (inputs, rule) = parse::parse_text_expr(expr)?;
+    let source = DataViewCells { dv };
+    evaluate_scalar_text(&rule, &inputs, &source)
+}
+
+/// Evaluates a [`TextRule`] over `source` at row 0.
+pub fn evaluate_scalar_text(
+    rule: &TextRule,
+    inputs: &[Input],
+    source: &dyn CellSource,
+) -> Option<String> {
+    if source.cell_count() == 0 {
+        return None;
+    }
+    let cols: Vec<usize> = inputs.iter().filter_map(|inp| source.bind(inp)).collect();
+    if cols.len() != inputs.len() {
+        return None;
+    }
+    let temp_rule = CfRule {
+        target: None,
+        apply: ApplyTo::Values,
+        scope: None,
+        inputs: inputs.to_vec(),
+        action: Action::Background(ColorRule::FieldValue),
+        origin: String::new(),
+    };
+    let stats = Stats::collect(&cols, source, &temp_rule);
+    let values: Vec<Value> = cols.iter().map(|&c| source.value(c, 0)).collect();
+    let formatted: Vec<Option<String>> =
+        cols.iter().map(|&c| source.formatted_value(c, 0)).collect();
+    rule.text(&values, &formatted, &stats)
+}
+
+/// Evaluates `dataPoint.fill` rules (including per-point `scopeId` and
+/// `(category, series)` selectors) for one series of a `Categorical` [`DataView`].
+pub fn evaluate_categorical_fills(
+    rules: &[&CfRule],
+    dv: &DataView,
+    series_col: usize,
+    series_field: Option<&FieldExpr>,
+    series_value: Option<&Value>,
+    theme: &ThemeResolver,
+) -> Vec<Option<Color>> {
+    let Some(cat) = dv.categorical.as_ref() else {
+        return Vec::new();
+    };
+    let len = cat.len();
+    let source = CategoricalPointCells {
+        dv,
+        cat,
+        series_col,
+        series_field,
+        series_value,
+        len,
+    };
+    evaluate_cells(rules, &source, theme)
+        .into_iter()
+        .map(|s| s.fill.map(|p| p.color))
+        .collect()
+}
+
+struct CategoricalPointCells<'a> {
+    dv: &'a DataView,
+    cat: &'a crate::dataview::Categorical,
+    series_col: usize,
+    series_field: Option<&'a FieldExpr>,
+    series_value: Option<&'a Value>,
+    len: usize,
+}
+
+impl CellSource for CategoricalPointCells<'_> {
+    fn cell_count(&self) -> usize {
+        self.len
+    }
+
+    fn is_total(&self, _cell: usize) -> bool {
+        false
+    }
+
+    fn bind(&self, input: &Input) -> Option<usize> {
+        let Input::Field(field) = input else {
+            return Some(self.series_col);
+        };
+        let meta = find_input(&self.dv.metadata, field)?;
+        if let Some(p) = self.cat.values.iter().position(|v| v.meta_idx == meta) {
+            return Some(p);
+        }
+        let h = self.cat.hidden.iter().position(|h| h.meta_idx == meta)?;
+        Some(DV_HIDDEN + h)
+    }
+
+    fn value(&self, column: usize, cell: usize) -> Value {
+        let found = if column >= DV_HIDDEN {
+            self.cat
+                .hidden
+                .get(column - DV_HIDDEN)
+                .and_then(|h| h.values.get(cell))
+        } else {
+            self.cat.values.get(column).and_then(|v| v.values.get(cell))
+        };
+        found.map(|v| v.raw.clone()).unwrap_or_default()
+    }
+
+    fn scope_value(&self, field: &FieldExpr, cell: usize) -> Option<Value> {
+        if let (Some(sf), Some(sv)) = (self.series_field, self.series_value)
+            && same_input(sf, field)
+        {
+            return Some(sv.clone());
+        }
+        for c in &self.cat.categories {
+            let meta = self.dv.metadata.get(c.meta_idx)?;
+            if meta_matches_any(meta, field) {
+                return c.values.get(cell).map(|v| v.raw.clone());
+            }
+        }
+        None
+    }
+}
+
+fn meta_matches_any(meta: &ColumnMeta, field: &FieldExpr) -> bool {
+    if meta_matches(meta, field) {
+        return true;
+    }
+    let src = &meta.source;
+    let prop = |p: &str| src.property.as_deref().is_some_and(|x| names_eq(x, p));
+    let ent = |e: &str| src.entity.as_deref().is_some_and(|x| names_eq(x, e));
+    match field {
+        FieldExpr::Column { entity, property } => {
+            src.kind == FieldRefKind::Column && ent(entity) && prop(property)
+        }
+        FieldExpr::HierarchyLevel {
+            entity,
+            hierarchy,
+            level,
+            ..
+        } => {
+            ent(entity)
+                && prop(level)
+                && src
+                    .hierarchy
+                    .as_deref()
+                    .is_some_and(|h| names_eq(h, hierarchy))
+        }
+        _ => false,
+    }
+}
+
+/// [`CellSource`] adapter over any [`DataView`] for scalar extended CF rules.
+struct DataViewCells<'a> {
+    dv: &'a DataView,
+}
+
+const DV_HIDDEN: usize = usize::MAX / 4;
+
+impl CellSource for DataViewCells<'_> {
+    fn cell_count(&self) -> usize {
+        match self.dv.kind {
+            DataViewKind::Single => usize::from(self.dv.single.is_some()),
+            DataViewKind::Table => self
+                .dv
+                .table
+                .as_ref()
+                .map_or(0, |t| t.rows.len().max(usize::from(t.totals.is_some()))),
+            DataViewKind::Categorical => self.dv.categorical.as_ref().map_or(0, |c| {
+                c.len()
+                    .max(usize::from(!c.values.is_empty() || !c.hidden.is_empty()))
+            }),
+            DataViewKind::Matrix => usize::from(self.dv.matrix.is_some()),
+            DataViewKind::Empty => 0,
+        }
+    }
+
+    fn is_total(&self, _cell: usize) -> bool {
+        false
+    }
+
+    fn bind(&self, input: &Input) -> Option<usize> {
+        let Input::Field(field) = input else {
+            return Some(0);
+        };
+        let meta = find_input(&self.dv.metadata, field)?;
+        match self.dv.kind {
+            DataViewKind::Single => (meta == 0).then_some(0),
+            DataViewKind::Table => {
+                let t = self.dv.table.as_ref()?;
+                if let Some(p) = t.columns.iter().position(|&m| m == meta) {
+                    return Some(p);
+                }
+                let h = t.hidden.iter().position(|h| h.meta_idx == meta)?;
+                Some(DV_HIDDEN + h)
+            }
+            DataViewKind::Categorical => {
+                let c = self.dv.categorical.as_ref()?;
+                if let Some(p) = c.values.iter().position(|v| v.meta_idx == meta) {
+                    return Some(p);
+                }
+                let h = c.hidden.iter().position(|h| h.meta_idx == meta)?;
+                Some(DV_HIDDEN + h)
+            }
+            DataViewKind::Matrix => {
+                let m = self.dv.matrix.as_ref()?;
+                if let Some(p) = m.values.iter().position(|&v| v == meta) {
+                    return Some(p);
+                }
+                let h = m.hidden.iter().position(|&h| h == meta)?;
+                Some(DV_HIDDEN + h)
+            }
+            DataViewKind::Empty => None,
+        }
+    }
+
+    fn value(&self, column: usize, cell: usize) -> Value {
+        match self.dv.kind {
+            DataViewKind::Single => self
+                .dv
+                .single
+                .as_ref()
+                .map(|c| c.raw.clone())
+                .unwrap_or_default(),
+            DataViewKind::Table => {
+                let Some(t) = self.dv.table.as_ref() else {
+                    return Value::Blank;
+                };
+                let found = if column >= DV_HIDDEN {
+                    t.hidden.get(column - DV_HIDDEN).and_then(|h| {
+                        if t.rows.is_empty() {
+                            h.total.as_ref()
+                        } else {
+                            h.values.get(cell)
+                        }
+                    })
+                } else if t.rows.is_empty() {
+                    t.totals.as_ref().and_then(|tot| tot.get(column))
+                } else {
+                    t.rows.get(cell).and_then(|r| r.get(column))
+                };
+                found.map(|c| c.raw.clone()).unwrap_or_default()
+            }
+            DataViewKind::Categorical => {
+                let Some(c) = self.dv.categorical.as_ref() else {
+                    return Value::Blank;
+                };
+                let found = if column >= DV_HIDDEN {
+                    c.hidden
+                        .get(column - DV_HIDDEN)
+                        .and_then(|h| h.values.get(cell))
+                } else {
+                    c.values.get(column).and_then(|v| v.values.get(cell))
+                };
+                found.map(|v| v.raw.clone()).unwrap_or_default()
+            }
+            DataViewKind::Matrix => {
+                let Some(m) = self.dv.matrix.as_ref() else {
+                    return Value::Blank;
+                };
+                let col_idx = m.columns.len().saturating_sub(1);
+                let found = if column >= DV_HIDDEN {
+                    let h = column - DV_HIDDEN;
+                    m.rows.hidden.get(col_idx * m.hidden.len() + h)
+                } else {
+                    m.rows.cells.get(col_idx * m.values.len() + column)
+                };
+                found.map(|v| v.raw.clone()).unwrap_or_default()
+            }
+            DataViewKind::Empty => Value::Blank,
+        }
+    }
+
+    fn formatted_value(&self, column: usize, cell: usize) -> Option<String> {
+        let cell_val = match self.dv.kind {
+            DataViewKind::Single => self.dv.single.as_ref(),
+            DataViewKind::Table => {
+                let t = self.dv.table.as_ref()?;
+                if column >= DV_HIDDEN {
+                    t.hidden.get(column - DV_HIDDEN).and_then(|h| {
+                        if t.rows.is_empty() {
+                            h.total.as_ref()
+                        } else {
+                            h.values.get(cell)
+                        }
+                    })
+                } else if t.rows.is_empty() {
+                    t.totals.as_ref().and_then(|tot| tot.get(column))
+                } else {
+                    t.rows.get(cell).and_then(|r| r.get(column))
+                }
+            }
+            DataViewKind::Categorical => {
+                let c = self.dv.categorical.as_ref()?;
+                if column >= DV_HIDDEN {
+                    c.hidden
+                        .get(column - DV_HIDDEN)
+                        .and_then(|h| h.values.get(cell))
+                } else {
+                    c.values.get(column).and_then(|v| v.values.get(cell))
+                }
+            }
+            DataViewKind::Matrix => {
+                let m = self.dv.matrix.as_ref()?;
+                let col_idx = m.columns.len().saturating_sub(1);
+                if column >= DV_HIDDEN {
+                    let h = column - DV_HIDDEN;
+                    m.rows.hidden.get(col_idx * m.hidden.len() + h)
+                } else {
+                    m.rows.cells.get(col_idx * m.values.len() + column)
+                }
+            }
+            DataViewKind::Empty => None,
+        }?;
+        if cell_val.raw == Value::Blank {
+            None
+        } else {
+            Some(cell_val.formatted.clone())
+        }
+    }
 }
 
 #[cfg(test)]

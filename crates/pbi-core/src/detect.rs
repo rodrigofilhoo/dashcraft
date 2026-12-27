@@ -45,6 +45,8 @@ pub use crate::container::decode_text;
 
 /// Bytes read from a file before deciding how to sniff it.
 const HEAD_LEN: u64 = 64 * 1024;
+/// OLE2 / Compound File Binary signature (used by MIP-encrypted packages).
+const OLE2_MAGIC: &[u8; 8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 /// Maximum bytes of a single file sniffed as text/JSON.
 const TEXT_SNIFF_MAX: u64 = 32 * 1024 * 1024;
 /// Maximum size of a metadata file (`.pbip`, `.platform`, ...) read while
@@ -568,6 +570,13 @@ fn sniff_content(
             )),
         };
         return (d, ContentKind::Zip);
+    }
+    if bytes.starts_with(OLE2_MAGIC) {
+        return (
+            Detection::unknown()
+                .with("OLE2/CFB container signature (sensitivity label / MIP encrypted package)"),
+            ContentKind::Other,
+        );
     }
     if let Some(d) = sniff_abf(bytes) {
         return (d, ContentKind::Other);

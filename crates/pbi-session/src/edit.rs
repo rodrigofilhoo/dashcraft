@@ -1634,6 +1634,7 @@ mod tests {
             name: name.to_owned(),
             kind: crate::report::RefreshKind::Manual,
             rows: 0,
+            error_rows: 0,
             duration_ms: 0,
             status: crate::report::TableStatus::Ok,
             columns: Vec::new(),

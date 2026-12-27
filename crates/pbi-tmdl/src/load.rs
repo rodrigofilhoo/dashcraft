@@ -401,6 +401,9 @@ impl Ctx {
                 }
                 "ishidden" => self.set_bool(&mut t.is_hidden, &mut t.extra, owner, c),
                 "isprivate" => self.set_bool(&mut t.is_private, &mut t.extra, owner, c),
+                "excludefrommodelrefresh" => {
+                    self.set_bool(&mut t.exclude_from_model_refresh, &mut t.extra, owner, c)
+                }
                 "datacategory" => self.set_text(&mut t.data_category, &mut t.extra, owner, c),
                 "description" if t.description.is_none() && text_of(c).is_some() => {
                     t.description = text_of(c)
@@ -1302,6 +1305,7 @@ fn merge_table(dst: &mut Table, src: Table) {
     }
     dst.is_hidden |= src.is_hidden;
     dst.is_private |= src.is_private;
+    dst.exclude_from_model_refresh |= src.exclude_from_model_refresh;
 }
 
 fn merge_database(dst: &mut Database, src: Database) {

@@ -8,7 +8,7 @@ use crate::error::{PbirError, codes};
 use crate::json::strip_bom;
 use crate::pbir::{
     DefinitionPbir, PageJson, PagesJson, Platform, ReportExtensionsJson, ReportJson,
-    ThemeMetadataJson, VersionJson, VisualContainerJson,
+    ThemeMetadataJson, VersionJson, VisualContainerJson, VisualContainerMobileStateJson,
 };
 use crate::source::FileSource;
 use crate::theme::ThemeJson;
@@ -47,7 +47,12 @@ pub enum PbirFileKind {
         page: String,
         visual: String,
     },
-    /// Anything else (themes, images, bookmarks, `mobile.json`, …).
+    /// `definition/pages/<page>/visuals/<visual>/mobile.json`.
+    Mobile {
+        page: String,
+        visual: String,
+    },
+    /// Anything else (themes, images, bookmarks, …).
     Other,
 }
 
@@ -73,6 +78,12 @@ impl PbirFileKind {
             },
             [page, "visuals", visual, "visual.json"] if !page.is_empty() && !visual.is_empty() => {
                 Self::Visual {
+                    page: (*page).to_owned(),
+                    visual: (*visual).to_owned(),
+                }
+            }
+            [page, "visuals", visual, "mobile.json"] if !page.is_empty() && !visual.is_empty() => {
+                Self::Mobile {
                     page: (*page).to_owned(),
                     visual: (*visual).to_owned(),
                 }
@@ -107,6 +118,8 @@ pub struct PbirVisual {
     /// Folder name under `visuals/` (normally the visual `name`).
     pub dir: String,
     pub visual: VisualContainerJson,
+    /// Optional `mobile.json` alongside `visual.json`.
+    pub mobile: Option<VisualContainerMobileStateJson>,
 }
 
 /// A theme file referenced by `report.json`.
@@ -146,6 +159,11 @@ impl PbirPage {
     /// `definition/pages/<dir>/visuals/<visual dir>/visual.json`.
     pub fn visual_path(&self, visual: &PbirVisual) -> String {
         format!("{PAGES_DIR}{}/visuals/{}/visual.json", self.dir, visual.dir)
+    }
+
+    /// `definition/pages/<dir>/visuals/<visual dir>/mobile.json`.
+    pub fn visual_mobile_path(&self, visual: &PbirVisual) -> String {
+        format!("{PAGES_DIR}{}/visuals/{}/mobile.json", self.dir, visual.dir)
     }
 }
 
@@ -270,6 +288,7 @@ pub fn read_pbir(files: &impl FileSource) -> Result<PbirReport, PbirError> {
 fn read_pages(out: &mut PbirReport) {
     let mut page_dirs: Vec<String> = Vec::new();
     let mut visual_paths: IndexMap<String, Vec<(String, String)>> = IndexMap::new();
+    let mut mobile_paths: IndexMap<(String, String), String> = IndexMap::new();
     for path in out.files.keys() {
         match PbirFileKind::of(path) {
             PbirFileKind::Page { page } => page_dirs.push(page),
@@ -277,6 +296,9 @@ fn read_pages(out: &mut PbirReport) {
                 .entry(page)
                 .or_default()
                 .push((visual, path.clone())),
+            PbirFileKind::Mobile { page, visual } => {
+                mobile_paths.insert((page, visual), path.clone());
+            }
             _ => {}
         }
     }
@@ -290,7 +312,14 @@ fn read_pages(out: &mut PbirReport) {
         let mut visuals = Vec::new();
         for (vdir, vpath) in visual_paths.shift_remove(&dir).unwrap_or_default() {
             if let Some(visual) = out.parse_file::<VisualContainerJson>(&vpath) {
-                visuals.push(PbirVisual { dir: vdir, visual });
+                let mobile = mobile_paths
+                    .shift_remove(&(dir.clone(), vdir.clone()))
+                    .and_then(|mpath| out.parse_file::<VisualContainerMobileStateJson>(&mpath));
+                visuals.push(PbirVisual {
+                    dir: vdir,
+                    visual,
+                    mobile,
+                });
             }
         }
         pages.push(PbirPage { dir, page, visuals });
@@ -406,7 +435,10 @@ mod tests {
         );
         assert_eq!(
             PbirFileKind::of("definition/pages/p1/visuals/v1/mobile.json"),
-            PbirFileKind::Other
+            PbirFileKind::Mobile {
+                page: "p1".into(),
+                visual: "v1".into()
+            }
         );
         assert_eq!(
             PbirFileKind::of("definition/pages//page.json"),

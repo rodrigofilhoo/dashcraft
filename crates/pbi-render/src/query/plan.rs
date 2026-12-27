@@ -827,4 +827,41 @@ mod tests {
         assert!(!sorts_by_value_by_default("waterfallChart"));
         assert!(!sorts_by_value_by_default("scatterChart"));
     }
+
+    #[test]
+    fn plan_cf_inputs_includes_text_and_url_rules() {
+        use pbi_model::{Column, Measure, Table};
+        use serde_json::json;
+
+        let mut model = Model {
+            name: "Test".into(),
+            ..Model::default()
+        };
+        let mut t = Table::new("Orders");
+        t.columns.push(Column::data("Link", DataType::String));
+        t.measures.push(Measure::new("TitleText", "\"Dynamic\""));
+        model.tables.push(t);
+
+        let visual = Visual {
+            visual_type: "actionButton".into(),
+            container_objects: json!({
+                "title": [{"properties": {"text": {"expr": {"Measure": {"Expression": {"SourceRef": {"Entity": "Orders"}}, "Property": "TitleText"}}}}}]
+            }),
+            objects: json!({
+                "visualLink": [{"properties": {"url": {"expr": {"Column": {"Expression": {"SourceRef": {"Entity": "Orders"}}, "Property": "Link"}}}}}]
+            }),
+            ..Visual::default()
+        };
+
+        let spec = CfSpec::parse(&visual);
+        let ext = ExtendedCfSpec::parse(&visual);
+        let engine = pbi_engine::Engine::new(&model);
+        let snapshot = engine.snapshot();
+        let builder = FilterBuilder::new(&model, &snapshot);
+        let mut fields = Vec::new();
+        let problems = plan_cf_inputs(&model, &builder, &spec, &ext, &mut fields);
+        assert!(problems.is_empty(), "unexpected problems: {problems:?}");
+        assert_eq!(fields.len(), 2);
+        assert!(fields.iter().all(|f| f.meta.hidden));
+    }
 }

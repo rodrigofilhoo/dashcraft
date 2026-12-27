@@ -9,7 +9,8 @@ use crate::visuals::charts::ChartKind;
 
 use super::{
     Action, ApplyTo, ArithOp, Cases, CfRule, CfSpec, ColorRule, Cond, DataBars, Gradient,
-    IconAlign, IconLayout, IconRule, IconSource, Input, NullColor, Operand, Stop, same_input,
+    IconAlign, IconLayout, IconRule, IconSource, Input, NullColor, Operand, PointScope,
+    ScopePredicate, Stop, TextRule, UrlRule, same_input,
 };
 
 /// Deepest expression nesting read (untrusted JSON).
@@ -30,6 +31,12 @@ fn kind_of(visual_type: &str) -> Kind {
             Some(
                 ChartKind::Bar(_)
                 | ChartKind::Column(_)
+                | ChartKind::Line
+                | ChartKind::Area
+                | ChartKind::StackedArea
+                | ChartKind::PercentArea
+                | ChartKind::Combo(_)
+                | ChartKind::Waterfall
                 | ChartKind::Pie
                 | ChartKind::Donut
                 | ChartKind::Treemap
@@ -47,7 +54,10 @@ fn handled(kind: Kind, object: &str, prop: &str) -> bool {
     match kind {
         Kind::Grid => {
             matches!(object, "values" | "columnFormatting")
-                && matches!(prop, "backColor" | "fontColor" | "dataBars" | "icon")
+                && matches!(
+                    prop,
+                    "backColor" | "fontColor" | "dataBars" | "icon" | "webUrl"
+                )
         }
         Kind::Chart => object == "dataPoint" && prop == "fill",
         Kind::Other => false,
@@ -105,7 +115,11 @@ pub(super) fn parse(visual: &Visual) -> CfSpec {
                             target_note(selector)
                         )),
                     }
-                } else if cf_color_expr(value).is_some() {
+                } else if cf_color_expr(value).is_some()
+                    && !is_extended_target(visual, object, prop)
+                    && !is_extended_text_target(visual, object, prop)
+                    && !is_extended_url_target(visual, object, prop)
+                {
                     spec.diagnostics.push(format!(
                         "conditional formatting not applied ({object}.{prop}): not supported for {}",
                         if visual.visual_type.is_empty() {
@@ -119,12 +133,16 @@ pub(super) fn parse(visual: &Visual) -> CfSpec {
         }
     }
     if kind == Kind::Chart && !spec.rules.is_empty() && has_series(visual) {
-        spec.rules.clear();
-        spec.diagnostics.push(
-            "conditional formatting not applied (dataPoint.fill): charts with a legend field \
-             keep their series colors"
-                .into(),
-        );
+        let before = spec.rules.len();
+        spec.rules
+            .retain(|r| r.scope.is_some() || r.target.is_some());
+        if spec.rules.len() < before {
+            spec.diagnostics.push(
+                "conditional formatting not applied (dataPoint.fill): charts with a legend field \
+                 keep their series colors"
+                    .into(),
+            );
+        }
     }
     spec
 }
@@ -146,19 +164,29 @@ fn has_series(visual: &Visual) -> bool {
     })
 }
 
-/// `selector.data` → which cells; `Err` for per-instance (`scopeId`)
-/// selectors.
-fn apply_to(selector: Option<&Json>) -> Result<ApplyTo, String> {
+/// `selector.data` → which cells and optional per-point `scopeId` predicates.
+fn apply_to(
+    selector: Option<&Json>,
+    allow_scope: bool,
+) -> Result<(ApplyTo, Option<PointScope>), String> {
     let Some(data) = selector
         .and_then(|s| s.get("data"))
         .and_then(Json::as_array)
     else {
-        return Ok(ApplyTo::Values);
+        return Ok((ApplyTo::Values, None));
     };
     let mut apply = ApplyTo::Values;
+    let mut predicates = Vec::new();
     for d in data {
-        if d.get("scopeId").is_some() {
-            return Err("selectors of single data points are not supported".into());
+        if let Some(scope_expr) = d.get("scopeId") {
+            if !allow_scope {
+                return Err("selectors of single data points are not supported".into());
+            }
+            let before = predicates.len();
+            parse_scope_id(scope_expr, &mut predicates, 0)?;
+            if predicates.len() == before {
+                return Err("selectors of single data points are not supported".into());
+            }
         }
         if let Some(w) = d.get("dataViewWildcard") {
             apply = match w
@@ -174,7 +202,52 @@ fn apply_to(selector: Option<&Json>) -> Result<ApplyTo, String> {
             apply = ApplyTo::Totals;
         }
     }
-    Ok(apply)
+    let scope = (!predicates.is_empty()).then_some(PointScope { predicates });
+    Ok((apply, scope))
+}
+
+fn parse_scope_id(e: &Json, out: &mut Vec<ScopePredicate>, depth: u8) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err("the scopeId selector is nested too deeply".into());
+    }
+    let e = unwrap_expr(e);
+    if let Some(and) = e.get("And") {
+        if let Some(l) = and.get("Left") {
+            parse_scope_id(l, out, depth + 1)?;
+        }
+        if let Some(r) = and.get("Right") {
+            parse_scope_id(r, out, depth + 1)?;
+        }
+        return Ok(());
+    }
+    if let Some(c) = e.get("Comparison") {
+        let kind = c
+            .get("ComparisonKind")
+            .and_then(as_number)
+            .and_then(|k| ComparisonKind::from_code(k as i64));
+        if kind != Some(ComparisonKind::Equal) {
+            return Ok(());
+        }
+        let Some(left_field) = c.get("Left").and_then(field) else {
+            return Ok(());
+        };
+        let Some(raw) = c
+            .get("Right")
+            .map(unwrap_expr)
+            .and_then(|r| r.get("Literal"))
+            .and_then(|l| l.get("Value"))
+            .and_then(Json::as_str)
+        else {
+            return Ok(());
+        };
+        if let Ok(value) = LiteralValue::parse(raw) {
+            out.push(ScopePredicate {
+                field: left_field,
+                value,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// One conditional property (`Ok(None)`: a static value).
@@ -190,17 +263,28 @@ fn read_rule(
         .and_then(|s| s.get("metadata"))
         .and_then(Json::as_str)
         .map(str::to_owned);
+    let (apply, scope) = apply_to(selector, kind == Kind::Chart && prop == "fill")?;
     let mut inputs = Vec::new();
     let action = match prop {
         "backColor" | "fontColor" | "fill" => {
-            let Some(expr) = cf_color_expr(value) else {
+            if let Some(expr) = cf_color_expr(value) {
+                let rule = color_rule(expr, &mut inputs)?;
+                match prop {
+                    "backColor" => Action::Background(rule),
+                    "fontColor" => Action::FontColor(rule),
+                    _ => Action::Fill(rule),
+                }
+            } else if prop == "fill" && scope.is_some() {
+                let Some(static_color) = value
+                    .get("solid")
+                    .and_then(|s| s.get("color"))
+                    .or_else(|| value.get("expr").map(|_| value))
+                else {
+                    return Ok(None);
+                };
+                Action::Fill(ColorRule::Static(static_color.clone()))
+            } else {
                 return Ok(None);
-            };
-            let rule = color_rule(expr, &mut inputs)?;
-            match prop {
-                "backColor" => Action::Background(rule),
-                "fontColor" => Action::FontColor(rule),
-                _ => Action::Fill(rule),
             }
         }
         "dataBars" => {
@@ -211,15 +295,21 @@ fn read_rule(
             let props = entry.get("properties").unwrap_or(&Json::Null);
             Action::Icon(icon_rule(value, props, &mut inputs)?)
         }
+        "webUrl" => {
+            let Some(expr) = cf_value_expr(value) else {
+                return Ok(None);
+            };
+            Action::WebUrl(url_rule(expr, &mut inputs)?)
+        }
         _ => return Ok(None),
     };
-    let apply = apply_to(selector)?;
     if kind == Kind::Grid && target.is_none() {
         return Err("no column selected (selector.metadata)".into());
     }
     Ok(Some(CfRule {
         target,
         apply,
+        scope,
         inputs,
         action,
         origin: origin.to_owned(),
@@ -517,6 +607,58 @@ fn data_bars(v: &Json) -> DataBars {
     }
 }
 
+/// A dynamic expression (`Conditional`, `Measure`, `Aggregation`, `Column`,
+/// `HierarchyLevel`) for `webUrl` or `fx` text properties.
+pub(super) fn cf_value_expr(v: &Json) -> Option<&Json> {
+    let inner = v.get("expr").unwrap_or(v);
+    [
+        "Conditional",
+        "Measure",
+        "Aggregation",
+        "Column",
+        "HierarchyLevel",
+    ]
+    .iter()
+    .any(|k| inner.get(*k).is_some())
+    .then_some(inner)
+}
+
+pub(super) fn static_text_expr(v: &Json) -> Option<String> {
+    if cf_value_expr(v).is_some() {
+        return None;
+    }
+    as_text(v)
+}
+
+pub(super) fn parse_text_expr(v: &Json) -> Option<(Vec<Input>, TextRule)> {
+    let expr = cf_value_expr(v)?;
+    let mut inputs = Vec::new();
+    let rule = text_rule(expr, &mut inputs).ok()?;
+    Some((inputs, rule))
+}
+
+fn url_rule(e: &Json, inputs: &mut Vec<Input>) -> Result<UrlRule, String> {
+    if let Some(c) = e.get("Conditional") {
+        return Ok(UrlRule::Rules(cases(c, inputs, as_text)?));
+    }
+    if let Some(f) = field(e) {
+        intern(inputs, f);
+        return Ok(UrlRule::FieldValue);
+    }
+    Err("unsupported webUrl expression".into())
+}
+
+fn text_rule(e: &Json, inputs: &mut Vec<Input>) -> Result<TextRule, String> {
+    if let Some(c) = e.get("Conditional") {
+        return Ok(TextRule::Rules(cases(c, inputs, as_text)?));
+    }
+    if let Some(f) = field(e) {
+        intern(inputs, f);
+        return Ok(TextRule::FieldValue);
+    }
+    Err("unsupported text expression".into())
+}
+
 fn icon_rule(v: &Json, props: &Json, inputs: &mut Vec<Input>) -> Result<IconRule, String> {
     let source = v
         .get("value")
@@ -548,6 +690,21 @@ fn icon_rule(v: &Json, props: &Json, inputs: &mut Vec<Input>) -> Result<IconRule
     } else if let Some(f) = field(source) {
         intern(inputs, f);
         IconSource::FieldValue
+    } else if let Some(item) = source.get("ResourcePackageItem") {
+        let package = item
+            .get("PackageName")
+            .and_then(Json::as_str)
+            .unwrap_or("RegisteredResources")
+            .to_owned();
+        let item_name = item
+            .get("ItemName")
+            .and_then(Json::as_str)
+            .ok_or("ResourcePackageItem icon without ItemName")?
+            .to_owned();
+        IconSource::Resource {
+            package,
+            item: item_name,
+        }
     } else {
         return Err("unsupported icon expression".into());
     };
@@ -576,6 +733,23 @@ pub(super) fn parse_extended(visual: &Visual) -> super::ExtendedCfSpec {
                     continue;
                 };
                 for (prop, value) in props {
+                    if prop == "text"
+                        && matches!(object.as_str(), "title" | "subTitle")
+                        && let Some(expr) = cf_value_expr(value)
+                    {
+                        let mut inputs = Vec::new();
+                        if let Ok(text) = text_rule(expr, &mut inputs) {
+                            spec.text_rules.push(super::ExtendedTextRule {
+                                target: super::ExtendedCfTarget::Container {
+                                    object: object.clone(),
+                                    property: prop.clone(),
+                                },
+                                inputs,
+                                text,
+                            });
+                        }
+                        continue;
+                    }
                     let Some(expr) = cf_color_expr(value) else {
                         continue;
                     };
@@ -596,7 +770,6 @@ pub(super) fn parse_extended(visual: &Visual) -> super::ExtendedCfSpec {
     }
 
     if let Some(objects) = visual.objects.as_object() {
-        let vtype = visual.visual_type.as_str();
         for (object, entries) in objects {
             let Some(entries) = entries.as_array() else {
                 continue;
@@ -611,41 +784,43 @@ pub(super) fn parse_extended(visual: &Visual) -> super::ExtendedCfSpec {
                     .and_then(Json::as_str)
                     .map(str::to_owned);
                 for (prop, value) in props {
-                    let is_extended_target = match vtype {
-                        "tableEx" | "table" | "pivotTable" | "matrix" => {
-                            matches!(
-                                (object.as_str(), prop.as_str()),
-                                (
-                                    "columnHeaders" | "rowHeaders" | "total" | "subTotals",
-                                    "backColor" | "fontColor"
-                                )
-                            )
+                    if is_extended_text_target(visual, object, prop)
+                        && let Some(expr) = cf_value_expr(value)
+                    {
+                        let mut inputs = Vec::new();
+                        if let Ok(text) = text_rule(expr, &mut inputs) {
+                            spec.text_rules.push(super::ExtendedTextRule {
+                                target: super::ExtendedCfTarget::Visual {
+                                    object: object.clone(),
+                                    property: prop.clone(),
+                                    selector_metadata: selector_metadata.clone(),
+                                },
+                                inputs,
+                                text,
+                            });
                         }
-                        "cardVisual" | "card" | "multiRowCard" => {
-                            matches!(
-                                (object.as_str(), prop.as_str()),
-                                ("labels" | "categoryLabels", "color")
-                                    | ("fillCustom", "fillColor")
-                                    | ("card", "background")
-                                    | ("value", "fontColor")
-                            )
+                        continue;
+                    }
+                    if is_extended_url_target(visual, object, prop)
+                        && let Some(expr) = cf_value_expr(value)
+                    {
+                        let mut inputs = Vec::new();
+                        if let Ok(url) = url_rule(expr, &mut inputs) {
+                            spec.url_rules.push(super::ExtendedUrlRule {
+                                target: super::ExtendedCfTarget::Visual {
+                                    object: object.clone(),
+                                    property: prop.clone(),
+                                    selector_metadata: selector_metadata.clone(),
+                                },
+                                inputs,
+                                url,
+                            });
                         }
-                        "gauge" => {
-                            matches!(
-                                (object.as_str(), prop.as_str()),
-                                ("dataPoint", "fill") | ("target" | "callouts", "color")
-                            )
-                        }
-                        "kpi" => {
-                            matches!(
-                                (object.as_str(), prop.as_str()),
-                                ("indicator" | "goals", "color")
-                                    | ("status", "goodColor" | "badColor" | "neutralColor")
-                            )
-                        }
-                        _ => object == "dataPoint" && prop == "fill" && has_series(visual),
-                    };
-                    if !is_extended_target {
+                        continue;
+                    }
+                    let is_series_fill =
+                        object == "dataPoint" && prop == "fill" && has_series(visual);
+                    if !is_extended_target(visual, object, prop) && !is_series_fill {
                         continue;
                     }
                     let Some(expr) = cf_color_expr(value) else {
@@ -668,4 +843,48 @@ pub(super) fn parse_extended(visual: &Visual) -> super::ExtendedCfSpec {
         }
     }
     spec
+}
+
+fn is_extended_text_target(_visual: &Visual, object: &str, prop: &str) -> bool {
+    matches!(
+        (object, prop),
+        ("title" | "subTitle" | "text", "text")
+            | ("labels" | "calloutValue" | "categoryLabels", "text")
+    )
+}
+
+fn is_extended_url_target(_visual: &Visual, object: &str, prop: &str) -> bool {
+    matches!(
+        (object, prop),
+        ("visualLink", "url") | ("values" | "columnFormatting", "webUrl")
+    )
+}
+
+fn is_extended_target(visual: &Visual, object: &str, prop: &str) -> bool {
+    match visual.visual_type.as_str() {
+        "tableEx" | "table" | "pivotTable" | "matrix" => matches!(
+            (object, prop),
+            (
+                "columnHeaders" | "rowHeaders" | "total" | "subTotals",
+                "backColor" | "fontColor"
+            )
+        ),
+        "cardVisual" | "card" | "multiRowCard" => matches!(
+            (object, prop),
+            ("labels" | "categoryLabels", "color")
+                | ("fillCustom", "fillColor")
+                | ("card", "background")
+                | ("value", "fontColor")
+        ),
+        "gauge" => matches!(
+            (object, prop),
+            ("dataPoint", "fill") | ("target" | "callouts", "color")
+        ),
+        "kpi" => matches!(
+            (object, prop),
+            ("indicator" | "goals", "color")
+                | ("status", "goodColor" | "badColor" | "neutralColor")
+        ),
+        _ => false,
+    }
 }

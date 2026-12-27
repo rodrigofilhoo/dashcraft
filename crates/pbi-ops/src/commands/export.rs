@@ -2,10 +2,18 @@
 //! `convert.pbit`.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::render::LayoutMode;
 use pbi_core::{pbip_files, pbit_bytes};
 use pbi_model::{Model, names_eq};
-use pbi_render::query::VisualTable;
+use pbi_render::export::{
+    ExportPage, PdfOptions, PptxOptions, export_pdf, export_pptx, select_pages,
+};
+use pbi_render::layout::{FrameOptions, RenderMode};
+use pbi_render::query::{InteractionState, QueryEnv, QueryLimits, VisualTable};
+use pbi_render::scene::Scene;
+use pbi_render::visuals::{PageRenderOptions, render_report_page};
 use pbi_session::{
     CsvExportOptions, MarkdownOptions, ModelDocOptions, ParquetCompression, ParquetExportOptions,
     TableStatus, model_doc, model_to_markdown, value_to_json,
@@ -713,6 +721,601 @@ impl Command for ConvertPbit {
             omitted_reports: names.into_iter().filter(|n| *n != report).collect(),
             report,
             bytes,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Report PDF and PowerPoint (.pptx) export
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct ExportPdf;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportPdfParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    pub output_path: PathBuf,
+    #[serde(default)]
+    pub overwrite: bool,
+    #[serde(default)]
+    pub pages: Option<Vec<String>>,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default = "default_true")]
+    pub use_current_state: bool,
+    /// Place the active page first before remaining visible pages (default `true`).
+    #[serde(default = "default_true")]
+    pub current_page_first: bool,
+    /// Active page name or display name used when `currentPageFirst` is `true`.
+    #[serde(default)]
+    pub active_page: Option<String>,
+    /// Optional fixed RFC3339 timestamp for deterministic `/CreationDate`.
+    #[serde(default)]
+    pub now: Option<String>,
+    #[serde(default)]
+    pub dpi: Option<u32>,
+    #[serde(default)]
+    pub layout: LayoutMode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPdfOut {
+    pub output_path: String,
+    pub page_count: usize,
+    pub bytes_written: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct ExportPptx;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportPptxParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    pub output_path: PathBuf,
+    #[serde(default)]
+    pub overwrite: bool,
+    #[serde(default)]
+    pub pages: Option<Vec<String>>,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default = "default_true")]
+    pub use_current_state: bool,
+    /// Place the active page first before remaining visible pages (default `true`).
+    #[serde(default = "default_true")]
+    pub current_page_first: bool,
+    /// Active page name or display name used when `currentPageFirst` is `true`.
+    #[serde(default)]
+    pub active_page: Option<String>,
+    /// Prepend a cover slide with report title and export timestamp.
+    #[serde(default)]
+    pub cover_slide: bool,
+    /// Optional fixed RFC3339 timestamp for deterministic `docProps/core.xml` and cover slide.
+    #[serde(default)]
+    pub now: Option<String>,
+    #[serde(default)]
+    pub dpi: Option<u32>,
+    #[serde(default)]
+    pub layout: LayoutMode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPptxOut {
+    pub output_path: String,
+    pub slide_count: usize,
+    pub bytes_written: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// `export.print` — generates a multi-page PDF in a `print-job-<id>` folder
+/// following Power BI Desktop's `PrintCommands.PrintReport` flow.
+#[derive(Debug)]
+pub struct ExportPrint;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportPrintParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    /// Parent directory where `print-job-<id>/<report>.pdf` is written (defaults to `target/tmp`).
+    #[serde(default)]
+    pub output_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub pages: Option<Vec<String>>,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default = "default_true")]
+    pub use_current_state: bool,
+    /// Place the active page first before remaining visible pages (default `true`).
+    #[serde(default = "default_true")]
+    pub current_page_first: bool,
+    /// Active page name or display name used when `currentPageFirst` is `true`.
+    #[serde(default)]
+    pub active_page: Option<String>,
+    #[serde(default)]
+    pub dpi: Option<u32>,
+    #[serde(default)]
+    pub layout: LayoutMode,
+    /// Open the generated PDF in the OS default viewer after 500 ms.
+    #[serde(default)]
+    pub open_after_export: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportPrintOut {
+    pub output_path: String,
+    pub print_job_dir: String,
+    pub page_count: usize,
+    pub bytes_written: u64,
+    pub opened: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+static PRINT_JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn default_true() -> bool {
+    true
+}
+
+fn select_export_pages(
+    report: &pbi_model::Report,
+    filter: Option<&[String]>,
+    include_hidden: bool,
+    current_page_first: bool,
+    active_page: Option<&str>,
+) -> Result<(Vec<usize>, Vec<String>), OpError> {
+    if let Some(wanted) = filter {
+        for target in wanted {
+            let _ = resolve::page_index(report, Some(target.as_str()))?;
+        }
+    }
+    let current_idx = match active_page {
+        Some(target) => resolve::page_index(report, Some(target))?,
+        None => 0,
+    };
+    let pages_filter = filter.unwrap_or(&[]);
+    let (selected, warnings) = select_pages(
+        report,
+        current_idx,
+        pages_filter,
+        include_hidden,
+        current_page_first,
+    );
+    let mut indices = Vec::with_capacity(selected.len());
+    for page in selected {
+        if let Some(idx) = report.pages.iter().position(|p| p.id == page.id) {
+            indices.push(idx);
+        }
+    }
+    if indices.is_empty() && filter.is_none() && !report.pages.is_empty() {
+        indices.push(0);
+    }
+    Ok((indices, warnings))
+}
+
+struct RenderedScenes {
+    title: String,
+    scenes: Vec<(String, Scene)>,
+    warnings: Vec<String>,
+}
+
+fn render_report_scenes(
+    session: &pbi_session::Session,
+    ri: usize,
+    page_indices: &[usize],
+    use_current_state: bool,
+    layout: RenderMode,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Result<RenderedScenes, OpError> {
+    let revision = session.revision_snapshot();
+    let report = resolve::report_in(&revision.document, ri)?;
+    let theme = resolve::theme(session, ri);
+    let env = QueryEnv::from_revision(&revision).for_report(&report, None);
+    let mut scenes = Vec::with_capacity(page_indices.len());
+    let mut warnings = Vec::new();
+
+    for &pi in page_indices {
+        if cancel.is_cancelled() {
+            return Err(OpError::cancelled());
+        }
+        let page = report
+            .pages
+            .get(pi)
+            .ok_or_else(|| OpError::not_found("no such page"))?;
+        let state = if use_current_state {
+            let (s, _) = InteractionState::from_page(page);
+            s
+        } else {
+            InteractionState::default()
+        };
+        let opts = PageRenderOptions {
+            frames: FrameOptions {
+                mode: layout,
+                ..FrameOptions::default()
+            },
+            limits: QueryLimits {
+                cancel: cancel.clone(),
+                ..QueryLimits::default()
+            },
+            ..PageRenderOptions::default()
+        };
+        let rendered = render_report_page(&env, &report, page, &theme, &state, &opts);
+        if cancel.is_cancelled() {
+            return Err(OpError::cancelled());
+        }
+        for v in &rendered.visuals {
+            if let Some(err) = &v.error {
+                warnings.push(format!("{} / {}: {}", page.display_name, v.name, err));
+            }
+        }
+        scenes.push((page.display_name.clone(), rendered.scene));
+    }
+
+    Ok(RenderedScenes {
+        title: report.name.clone(),
+        scenes,
+        warnings,
+    })
+}
+
+impl Command for ExportPdf {
+    type Params = ExportPdfParams;
+    type Output = ExportPdfOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "export.pdf",
+            title: "Export report to PDF",
+            summary: "Renders report pages to a deterministic multi-page PDF document.",
+            category: Category::Export,
+            long_running: true,
+            writes_files: true,
+            examples: &[(
+                "Export all visible pages",
+                r#"{"docId": "d1", "outputPath": "target/tmp/report.pdf", "overwrite": true}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let out = check_output(ws.policy(), &p.output_path, p.overwrite)?;
+        let entry = loaded_doc(ws, &p.doc_id, ctx).await?;
+        let session = entry.session().clone();
+        let ri = resolve::report_index(&session, p.report.as_deref())?;
+        let (page_indices, mut warnings) = {
+            let report = resolve::report_at(&session, ri)?;
+            select_export_pages(
+                &report,
+                p.pages.as_deref(),
+                p.include_hidden,
+                p.current_page_first,
+                p.active_page.as_deref(),
+            )?
+        };
+        if page_indices.is_empty() {
+            return Err(OpError::no_document("the report has no pages to export"));
+        }
+        let cancel = ctx.cancel_token().child_token();
+        let dpi = p.dpi.unwrap_or(pbi_render::export::pdf::DEFAULT_PDF_DPI);
+        let overwrite = p.overwrite;
+        let use_current_state = p.use_current_state;
+        let layout: RenderMode = p.layout.into();
+        let now = p.now;
+        let shown = out.path().to_string_lossy().into_owned();
+        let page_count = page_indices.len();
+
+        let (bytes_written, render_warnings) = tokio::task::spawn_blocking(move || {
+            let RenderedScenes {
+                title,
+                scenes,
+                warnings,
+            } = render_report_scenes(
+                &session,
+                ri,
+                &page_indices,
+                use_current_state,
+                layout,
+                &cancel,
+            )?;
+            if cancel.is_cancelled() {
+                return Err(OpError::cancelled());
+            }
+            let refs: Vec<ExportPage<'_>> = scenes
+                .iter()
+                .map(|(name, scene)| ExportPage {
+                    name: name.as_str(),
+                    scene,
+                })
+                .collect();
+            let pdf_bytes = export_pdf(
+                &refs,
+                &PdfOptions {
+                    dpi,
+                    title: Some(title),
+                    deterministic: true,
+                    now,
+                },
+            )
+            .map_err(|e| OpError::internal(format!("PDF export failed: {e}")))?;
+            out.write_bytes(overwrite, &pdf_bytes)?;
+            Ok::<_, OpError>((pdf_bytes.len() as u64, warnings))
+        })
+        .await??;
+        warnings.extend(render_warnings);
+
+        Ok(ExportPdfOut {
+            output_path: shown,
+            page_count,
+            bytes_written,
+            warnings,
+        })
+    }
+}
+
+impl Command for ExportPptx {
+    type Params = ExportPptxParams;
+    type Output = ExportPptxOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "export.pptx",
+            title: "Export report to PowerPoint",
+            summary: "Renders report pages into a deterministic OOXML PowerPoint (.pptx) deck.",
+            category: Category::Export,
+            long_running: true,
+            writes_files: true,
+            examples: &[(
+                "Export all visible pages",
+                r#"{"docId": "d1", "outputPath": "target/tmp/report.pptx", "overwrite": true}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let out = check_output(ws.policy(), &p.output_path, p.overwrite)?;
+        let entry = loaded_doc(ws, &p.doc_id, ctx).await?;
+        let session = entry.session().clone();
+        let ri = resolve::report_index(&session, p.report.as_deref())?;
+        let (page_indices, mut warnings) = {
+            let report = resolve::report_at(&session, ri)?;
+            select_export_pages(
+                &report,
+                p.pages.as_deref(),
+                p.include_hidden,
+                p.current_page_first,
+                p.active_page.as_deref(),
+            )?
+        };
+        if page_indices.is_empty() {
+            return Err(OpError::no_document("the report has no pages to export"));
+        }
+        let cancel = ctx.cancel_token().child_token();
+        let dpi = p.dpi.unwrap_or(pbi_render::export::pptx::DEFAULT_PPTX_DPI);
+        let overwrite = p.overwrite;
+        let use_current_state = p.use_current_state;
+        let layout: RenderMode = p.layout.into();
+        let cover_slide = p.cover_slide;
+        let now = p.now;
+        let shown = out.path().to_string_lossy().into_owned();
+        let slide_count = if cover_slide {
+            page_indices.len() + 1
+        } else {
+            page_indices.len()
+        };
+
+        let (bytes_written, render_warnings) = tokio::task::spawn_blocking(move || {
+            let RenderedScenes {
+                title,
+                scenes,
+                warnings,
+            } = render_report_scenes(
+                &session,
+                ri,
+                &page_indices,
+                use_current_state,
+                layout,
+                &cancel,
+            )?;
+            if cancel.is_cancelled() {
+                return Err(OpError::cancelled());
+            }
+            let refs: Vec<ExportPage<'_>> = scenes
+                .iter()
+                .map(|(name, scene)| ExportPage {
+                    name: name.as_str(),
+                    scene,
+                })
+                .collect();
+            let pptx_bytes = export_pptx(
+                &refs,
+                &PptxOptions {
+                    dpi,
+                    title: Some(title),
+                    cover_slide,
+                    now,
+                },
+            )
+            .map_err(|e| OpError::internal(format!("PPTX export failed: {e}")))?;
+            out.write_bytes(overwrite, &pptx_bytes)?;
+            Ok::<_, OpError>((pptx_bytes.len() as u64, warnings))
+        })
+        .await??;
+        warnings.extend(render_warnings);
+
+        Ok(ExportPptxOut {
+            output_path: shown,
+            slide_count,
+            bytes_written,
+            warnings,
+        })
+    }
+}
+
+fn safe_report_filename(name: &str) -> String {
+    let sanitized: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = sanitized.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "report.pdf".to_owned()
+    } else {
+        format!("{trimmed}.pdf")
+    }
+}
+
+fn open_pdf_in_viewer(path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(path)
+            .spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+impl Command for ExportPrint {
+    type Params = ExportPrintParams;
+    type Output = ExportPrintOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "export.print",
+            title: "Print report (PDF)",
+            summary: "Renders report pages to a print-job PDF and optionally opens it in the system viewer.",
+            category: Category::Export,
+            long_running: true,
+            writes_files: true,
+            examples: &[(
+                "Generate print PDF",
+                r#"{"docId": "d1", "outputDir": "target/tmp"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let base_dir = p.output_dir.unwrap_or_else(|| PathBuf::from("target/tmp"));
+        let job_id = PRINT_JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+        let job_dir = base_dir.join(format!("print-job-{job_id}"));
+        let out_dir = check_out_dir_target(ws.policy(), &job_dir, true)?;
+
+        let entry = loaded_doc(ws, &p.doc_id, ctx).await?;
+        let session = entry.session().clone();
+        let ri = resolve::report_index(&session, p.report.as_deref())?;
+        let (page_indices, report_name, mut warnings) = {
+            let report = resolve::report_at(&session, ri)?;
+            let (indices, warnings) = select_export_pages(
+                &report,
+                p.pages.as_deref(),
+                p.include_hidden,
+                p.current_page_first,
+                p.active_page.as_deref(),
+            )?;
+            (indices, report.name.clone(), warnings)
+        };
+        if page_indices.is_empty() {
+            return Err(OpError::no_document("the report has no pages to print"));
+        }
+
+        let pdf_filename = safe_report_filename(&report_name);
+        let out_file = out_dir.child(Path::new(&pdf_filename));
+        let print_job_dir = out_dir.path().to_string_lossy().into_owned();
+        let output_path_buf = out_file.path().to_path_buf();
+        let shown = output_path_buf.to_string_lossy().into_owned();
+
+        let cancel = ctx.cancel_token().child_token();
+        let dpi = p.dpi.unwrap_or(pbi_render::export::pdf::DEFAULT_PDF_DPI);
+        let use_current_state = p.use_current_state;
+        let layout: RenderMode = p.layout.into();
+        let page_count = page_indices.len();
+
+        let (bytes_written, render_warnings) = tokio::task::spawn_blocking(move || {
+            let RenderedScenes {
+                title,
+                scenes,
+                warnings,
+            } = render_report_scenes(
+                &session,
+                ri,
+                &page_indices,
+                use_current_state,
+                layout,
+                &cancel,
+            )?;
+            if cancel.is_cancelled() {
+                return Err(OpError::cancelled());
+            }
+            let refs: Vec<ExportPage<'_>> = scenes
+                .iter()
+                .map(|(name, scene)| ExportPage {
+                    name: name.as_str(),
+                    scene,
+                })
+                .collect();
+            let pdf_bytes = export_pdf(
+                &refs,
+                &PdfOptions {
+                    dpi,
+                    title: Some(title),
+                    deterministic: true,
+                    now: None,
+                },
+            )
+            .map_err(|e| OpError::internal(format!("Print PDF generation failed: {e}")))?;
+            out_file.write_bytes(true, &pdf_bytes)?;
+            Ok::<_, OpError>((pdf_bytes.len() as u64, warnings))
+        })
+        .await??;
+        warnings.extend(render_warnings);
+
+        let opened = if p.open_after_export {
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                open_pdf_in_viewer(&output_path_buf);
+            });
+            true
+        } else {
+            false
+        };
+
+        Ok(ExportPrintOut {
+            output_path: shown,
+            print_job_dir,
+            page_count,
+            bytes_written,
+            opened,
+            warnings,
         })
     }
 }

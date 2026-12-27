@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { Button, EmptyState, Icon, Link, Text, Tooltip } from '../../lib/craft'
+  import { Button, EmptyState, Icon, Link, Tooltip } from '../../lib/craft'
   import MeasuresPanel from './MeasuresPanel.svelte'
+  import MobileLayoutEditor from './MobileLayoutEditor.svelte'
   import ReportCanvas from './ReportCanvas.svelte'
-  import type { CanvasAction, FilterDto, FilterSpec, MeasureValue, PageDto, RenderedPage, ReportDto, VisualDto } from '../../lib/backend'
+  import type { CanvasAction, FilterDto, FilterSpec, MeasureValue, PageDto, RenderedPage, ReportDto, SortClauseInput, TextParagraphInput, VisualDto } from '../../lib/backend'
+  import type { DragFieldPayload } from '../panes/DataPane.svelte'
   import { fieldTooltip } from '../../lib/model'
   import type { ZoomMode } from '../../lib/shell'
   import { visualKind } from '../../lib/visuals'
@@ -12,10 +14,13 @@
   // alternative, and the Measures panel docked at the bottom (DashCraft extra: every measure under
   // the canvas's filters, slicers and cross-filter, or the report / page filters only).
   let {
+    docId = null,
     report,
     page,
     selectedVisualId,
+    selectedVisualIds = [],
     onselectvisual,
+    onselectvisuals,
     onselect,
     zoomMode,
     zoomPercent,
@@ -47,12 +52,19 @@
     onformatpaintercancel,
     onvisualcontextaction,
     onmovevisual,
+    onmovevisuals,
     onresizevisual,
+    ondropfield,
+    onsavetextbox,
+    onpersistsort,
   }: {
+    docId?: string | null
     report: ReportDto | null
     page: PageDto | null
     selectedVisualId: number | null
-    onselectvisual: (id: number | null) => void
+    selectedVisualIds?: number[]
+    onselectvisual: (id: number | null, additive?: boolean) => void
+    onselectvisuals?: (ids: number[]) => void
     /** Selects any object (Properties / formula bar). */
     onselect: (id: number) => void
     zoomMode: ZoomMode
@@ -82,7 +94,7 @@
     editInteractionsMode?: boolean
     mobileLayoutMode?: boolean
     onsetinteraction?: (sourceVisual: string, targetVisual: string, mode: 'filter' | 'highlight' | 'none') => void
-    onsavemobilelayout?: (layout: { visuals: Array<{ name: string; x: number; y: number; width: number; height: number; hidden: boolean }> }) => void
+    onsavemobilelayout?: (layout: { visuals: Array<{ name: string; x: number; y: number; width: number; height: number; z?: number; tabOrder?: number | null; hidden: boolean }>; autoStack?: boolean }) => void | Promise<void>
     oncanvasrendered?: (page: RenderedPage) => void
     oncanvasaction?: (action: CanvasAction) => void
     oncanvaserror?: (message: string) => void
@@ -90,7 +102,11 @@
     onformatpaintercancel?: () => void
     onvisualcontextaction?: (action: 'cut' | 'copy' | 'paste' | 'formatPainter' | 'delete', visual: VisualDto | null) => void
     onmovevisual?: (visualName: string, x: number, y: number) => void
+    onmovevisuals?: (edits: Array<{ visualName: string; x: number; y: number; width?: number; height?: number }>, label: string) => void
     onresizevisual?: (visualName: string, x: number, y: number, width: number, height: number) => void
+    ondropfield?: (payload: DragFieldPayload, pos: { x: number; y: number }) => void
+    onsavetextbox?: (visualName: string, paragraphs: TextParagraphInput[]) => void
+    onpersistsort?: (visualName: string, clauses: SortClauseInput[]) => void
   } = $props()
 
   const PAD = 24
@@ -150,41 +166,13 @@
       <EmptyState icon="report" title="The report has no pages." />
     </div>
   {:else if mobileLayoutMode}
-    <div class="surround">
-      <div class="pad">
-        <div class="mobile-frame">
-          <div class="mobile-head">
-            <Text role="body-strong">Mobile layout (9:16)</Text>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!canEditReport}
-              onclick={() => {
-                const visuals = page.visuals.map((v, idx) => ({
-                  name: v.name,
-                  x: 8,
-                  y: 8 + idx * 140,
-                  width: 308,
-                  height: 132,
-                  hidden: v.hidden,
-                }))
-                onsavemobilelayout?.({ visuals })
-              }}
-            >
-              Save mobile layout
-            </Button>
-          </div>
-          <div class="mobile-canvas">
-            {#each page.visuals as v (v.id)}
-              <div class="mobile-card" class:hidden-visual={v.hidden}>
-                <Text role="body-strong">{label(v)}</Text>
-                <Text role="label" shade="muted">{v.visualType}</Text>
-              </div>
-            {/each}
-          </div>
-        </div>
-      </div>
-    </div>
+    <MobileLayoutEditor
+      {docId}
+      {report}
+      {page}
+      canEdit={canEditReport}
+      {onsavemobilelayout}
+    />
   {:else if canvasMode === 'wireframe'}
     <div class="surround" class:fit={zoomMode === 'fitPage'} bind:clientWidth={viewportWidth} bind:clientHeight={viewportHeight} bind:this={surround}>
       <div class="pad">
@@ -196,7 +184,9 @@
             {filters}
             {dataVersion}
             {selectedVisualId}
+            {selectedVisualIds}
             {onselectvisual}
+            {onselectvisuals}
             incoming={canvasIncoming}
             {formatPainterActive}
             {formatPainterSourceVisual}
@@ -212,7 +202,11 @@
             {onformatpaintercancel}
             {onvisualcontextaction}
             {onmovevisual}
+            {onmovevisuals}
             {onresizevisual}
+            {ondropfield}
+            {onsavetextbox}
+            {onpersistsort}
           />
           {#if editInteractionsMode && selectedVisualId !== null}
             {@const src = page.visuals.find((v) => v.id === selectedVisualId)}
@@ -458,40 +452,5 @@
     border: var(--dc-stroke-thin) solid var(--dc-line-border);
     border-radius: var(--dc-radius-control);
     box-shadow: var(--dc-shadow-popup);
-  }
-
-  .mobile-frame {
-    --dc-const-mobile-w: 324px; /* const: largura 9:16 do editor mobile */
-    --dc-const-mobile-h: 576px; /* const: altura 9:16 do editor mobile */
-    display: flex;
-    flex-direction: column;
-    gap: var(--dc-space-gap-item);
-    width: var(--dc-const-mobile-w);
-  }
-
-  .mobile-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .mobile-canvas {
-    display: flex;
-    flex-direction: column;
-    gap: var(--dc-space-gap-item);
-    min-height: var(--dc-const-mobile-h);
-    padding: var(--dc-space-pad-control);
-    background: var(--dc-surface-panel);
-    border: var(--dc-stroke-thin) solid var(--dc-line-border);
-    border-radius: var(--dc-radius-panel);
-  }
-
-  .mobile-card {
-    display: flex;
-    flex-direction: column;
-    gap: var(--dc-space-gap-tight);
-    padding: var(--dc-space-pad-control);
-    border: var(--dc-stroke-thin) solid var(--dc-line-border);
-    border-radius: var(--dc-radius-control);
   }
 </style>

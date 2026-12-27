@@ -43,8 +43,12 @@ use pbi_model::{
     Model, Page, Rename, Report, ResourcePackage, ResourceRef, SetFilterDefinition,
     SetVisualObjects, SortDirection, SortItem, Visual, names_eq, renames_between,
 };
+use pbi_render::conditional::{
+    Action, CellSource, CfRule, CfSpec, Input, evaluate_cells, find_input,
+};
 use pbi_render::dataview::{
-    BLANK_LABEL, CellValue, ColumnMeta, DataView, FieldRefKind, ValueColumn,
+    BLANK_LABEL, CellValue, ColumnMeta, DataView, FieldRefKind, Matrix, MatrixNode, TableData,
+    ValueColumn,
 };
 use pbi_render::images::{ImageResource, ImageSource, MAX_IMAGE_BYTES, decode_image};
 use pbi_render::layout::{FrameOptions, auto_title};
@@ -137,6 +141,20 @@ pub struct HitRegionOut {
     pub rect: RectOut,
 }
 
+/// Small Multiples pagination/scroll state for a visual.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SmallMultiplesPaginationOut {
+    pub page: usize,
+    pub total_pages: usize,
+    pub page_size: usize,
+    pub total_facets: usize,
+    pub rows: usize,
+    pub columns: usize,
+    pub scroll_y: f64,
+    pub max_scroll_y: f64,
+}
+
 /// One visual of a rendered page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -173,6 +191,27 @@ pub struct CanvasVisualOut {
     /// Render wall time in microseconds (Performance Analyzer).
     #[serde(default)]
     pub render_micros: u64,
+    /// Whether the visual header toolbar should be shown on hover (`visualHeader.show`, default `true`).
+    #[serde(default = "default_true")]
+    pub show_header: bool,
+    /// Human-readable summaries of active filters affecting this visual (for the visual header filter icon).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub active_filters: Vec<String>,
+    /// Small Multiples pagination/scroll info when the visual has a `Rows` facet field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small_multiples: Option<SmallMultiplesPaginationOut>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// One selected data point returned by `canvas.click`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectedPointOut {
+    pub visual: String,
+    pub fields: Vec<(String, String)>,
 }
 
 /// Sort direction.
@@ -619,6 +658,7 @@ pub struct TooltipPageOut {
 pub struct Modifiers {
     pub ctrl: bool,
     pub shift: bool,
+    pub edit_mode: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -674,6 +714,14 @@ impl fmt::Debug for CanvasStore {
 }
 
 /// Interaction and view state of one page.
+/// Per-visual Small Multiples pagination & scroll state.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SmallMultiplesViewState {
+    page: usize,
+    scroll_y: f64,
+}
+
 struct PageEntry {
     state: InteractionState,
     /// The report's saved state, for `canvas.reset`.
@@ -688,6 +736,8 @@ struct PageEntry {
     /// they change (`report.state.persist`, undo), `initial` is read again.
     saved: Vec<serde_json::Value>,
     view: PageViewState,
+    /// Per-visual Small Multiples pagination/scroll state.
+    small_multiples: HashMap<String, SmallMultiplesViewState>,
     /// Viewport of the last `canvas.render` (later renders reuse it).
     viewport: Option<(f64, f64)>,
     /// Bumped whenever `state` changes: cached query results are stale.
@@ -747,6 +797,7 @@ impl PageEntry {
             problems,
             saved: slicer_objects_of(page).cloned().collect(),
             view: PageViewState::new(),
+            small_multiples: HashMap::new(),
             viewport: None,
             state_version: 0,
             generation: 0,
@@ -853,6 +904,7 @@ struct Job {
     is_default: bool,
     problems: Vec<String>,
     view: PageViewState,
+    small_multiples: HashMap<String, SmallMultiplesViewState>,
     viewport: Option<(f64, f64)>,
     state_version: u64,
     cached: Option<Arc<PageData>>,
@@ -920,6 +972,7 @@ impl CanvasStore {
                 state: entry.state.clone(),
                 problems: entry.problems.clone(),
                 view: entry.view.clone(),
+                small_multiples: entry.small_multiples.clone(),
                 viewport: entry.viewport,
                 state_version: entry.state_version,
                 cached,
@@ -939,6 +992,12 @@ impl CanvasStore {
         lock(&self.active_bookmarks)
             .insert(report, name.to_owned())
             .is_none_or(|old| old != name)
+    }
+
+    /// Clears the active bookmark marker for `report` (called by non-bookmark
+    /// mutating commands per `EX-BMK-006`).
+    pub(crate) fn clear_active_bookmark(&self, report: usize) {
+        lock(&self.active_bookmarks).remove(&report);
     }
 
     /// Keeps a finished render if it was not cancelled and is newer than
@@ -1133,6 +1192,95 @@ impl CanvasStore {
         let mut pages = lock(&self.pages);
         if let Some(entry) = pages.get_mut(&key) {
             entry.invalidate_render();
+        }
+    }
+
+    pub(crate) fn invalidate_report_render(&self, report: usize) {
+        let mut pages = lock(&self.pages);
+        for (&(ri, _), entry) in pages.iter_mut() {
+            if ri == report {
+                entry.invalidate_render();
+            }
+        }
+    }
+
+    /// Clears `selected_points` and `multi_selected_points` sourced from any
+    /// visual in `hidden_visuals` (`EX-SEL-002/003`).
+    pub(crate) fn clear_highlights_for_visuals(&self, key: PageKey, hidden_visuals: &[String]) {
+        if hidden_visuals.is_empty() {
+            return;
+        }
+        let mut pages = lock(&self.pages);
+        if let Some(entry) = pages.get_mut(&key) {
+            let mut changed = false;
+            let mut next = entry.state.clone();
+            if next
+                .selected_points
+                .as_ref()
+                .is_some_and(|p| hidden_visuals.iter().any(|v| v == &p.source))
+            {
+                next.selected_points = None;
+                changed = true;
+            }
+            let prev_len = next.multi_selected_points.len();
+            next.multi_selected_points
+                .retain(|p| !hidden_visuals.iter().any(|v| v == &p.source));
+            if next.multi_selected_points.len() != prev_len {
+                changed = true;
+            }
+            if changed {
+                entry.set_state(next);
+            }
+            entry.invalidate_render();
+        }
+    }
+
+    /// Reads the current [`InteractionState`] for `(report, page_index)` if
+    /// initialized, or falls back to `InteractionState::from_page(page).0`.
+    pub(crate) fn current_interaction_state(&self, key: PageKey, page: &Page) -> InteractionState {
+        let pages = lock(&self.pages);
+        pages
+            .get(&key)
+            .map(|e| e.state.clone())
+            .unwrap_or_else(|| InteractionState::from_page(page).0)
+    }
+
+    /// Propagates the selection of `source_visual` on `source_page` to all
+    /// compatible peers in the same `syncGroup` (`EX-SYNC-005..008`).
+    pub(crate) fn propagate_slicer_sync(
+        &self,
+        revision: &pbi_session::RevisionSnapshot,
+        report_idx: usize,
+        source_page_idx: usize,
+        source_visual: &str,
+    ) {
+        let Ok(report) = resolve::report_in(&revision.document, report_idx) else {
+            return;
+        };
+        let targets = synced_slicers(&report, source_page_idx, source_visual);
+        let Some(src_page) = report
+            .pages
+            .get(source_page_idx)
+            .filter(|_| !targets.is_empty())
+        else {
+            return;
+        };
+        let model = self.model(revision, &report);
+        let selection = self.update((report_idx, source_page_idx), src_page, &model, |e| {
+            e.state.slicer_selections.get(source_visual).cloned()
+        });
+        for (i, name) in targets {
+            let Some(p) = report.pages.get(i) else {
+                continue;
+            };
+            self.update((report_idx, i), p, &model, |e| {
+                let mut state = e.state.clone();
+                match &selection {
+                    Some(s) => state.select(name, s.clone()),
+                    None => state.clear_slicer(&name),
+                };
+                e.set_state(state)
+            });
         }
     }
 
@@ -1742,6 +1890,17 @@ fn page_dto(
                 .and_then(|visual| visual_sort(visual, &job.state)),
             query_micros: v.query_micros,
             render_micros: v.render_micros,
+            show_header: page
+                .visual(&v.name)
+                .is_none_or(|visual| pbi_render::layout::visual_header_visible(visual, theme)),
+            active_filters: page
+                .visual(&v.name)
+                .map(|visual| active_filter_summaries(report, page, visual, &job.state))
+                .unwrap_or_default(),
+            small_multiples: page.visual(&v.name).and_then(|visual| {
+                let dv = data.get(&v.name).and_then(|r| r.as_ref().ok())?;
+                small_multiples_info(visual, dv, job.small_multiples.get(&v.name))
+            }),
         })
         .collect();
     let reduction = QueryReduction::of(report);
@@ -1966,6 +2125,7 @@ pub struct Changed {
     pub changed: bool,
     pub page: Option<CanvasPageOut>,
     pub action: Option<CanvasAction>,
+    pub selected_points: Vec<SelectedPointOut>,
 }
 
 async fn finish_change(
@@ -1979,10 +2139,14 @@ async fn finish_change(
     } else {
         None
     };
+    let selected_points = target
+        .update(|entry, _, _| collect_selected_points(&entry.state))
+        .unwrap_or_default();
     Ok(Changed {
         changed,
         page,
         action,
+        selected_points,
     })
 }
 
@@ -2102,6 +2266,26 @@ pub fn apply_bookmark(
         };
         if store.update((report, i), page, model, |e| e.set_state(state)) {
             changed.push(i);
+        }
+    }
+    let suppress_data = bookmark
+        .options
+        .get("suppressData")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    if !suppress_data {
+        let mut synced_groups = std::collections::HashSet::new();
+        for &pi in &changed {
+            let Some(page) = r.pages.get(pi) else {
+                continue;
+            };
+            for v in &page.visuals {
+                if let Some(group) = pbi_render::query::sync_group(v)
+                    && synced_groups.insert(group.to_owned())
+                {
+                    store.propagate_slicer_sync(&revision, report, pi, &v.name);
+                }
+            }
         }
     }
     let page = effect.page.as_deref().and_then(index_of);
@@ -2336,8 +2520,28 @@ pub async fn drillthrough(
     Ok((action, page))
 }
 
-/// `canvas.scroll`: scrolls a table, matrix or slicer list by a delta in
-/// page units.
+/// `canvas.paginateSmallMultiples`: sets the active facet page for a Small Multiples visual.
+///
+/// # Errors
+/// `notFound` or `invalidParams`.
+pub async fn paginate_small_multiples(
+    target: &Target,
+    visual: &str,
+    page: usize,
+    render_unchanged: bool,
+) -> Result<Changed, OpError> {
+    {
+        let (_, p) = target.report_and_page()?;
+        resolve::visual(&p, visual)?;
+    }
+    ensure_rendered(target).await?;
+    let changed =
+        target.update(|entry, _, _| apply_small_multiples_page(entry, visual, page))??;
+    finish_change(target, changed, render_unchanged, None).await
+}
+
+/// `canvas.scroll`: scrolls a table, matrix, slicer list, or Small Multiples
+/// grid by a delta in page units.
 ///
 /// # Errors
 /// `notFound`.
@@ -3113,6 +3317,7 @@ pub async fn reset_page(target: &Target) -> Result<CanvasPageOut, OpError> {
         let initial = entry.initial.clone();
         entry.set_state(initial);
         entry.view = PageViewState::new();
+        entry.small_multiples.clear();
     })?;
     render(target).await
 }
@@ -3269,7 +3474,7 @@ fn apply_click(
         // The empty canvas: close the popups and clear the cross-filter.
         changed |= entry.view.close_dropdowns();
         let mut state = entry.state.clone();
-        state.selected_points = None;
+        state.clear_selected_points();
         changed |= entry.set_state(state);
         return Ok((changed, action));
     };
@@ -3315,42 +3520,85 @@ fn apply_click(
             }
         }
         HitKind::Button => {
-            if let Some(a) = button::action(visual, theme) {
+            let mode = if mods.edit_mode {
+                pbi_render::mechanics_actions::Mode::Edit
+            } else {
+                pbi_render::mechanics_actions::Mode::View
+            };
+            if pbi_render::mechanics_actions::click_runs_action(mode, mods.ctrl)
+                && let Some(a) = button::action(visual, theme)
+            {
                 action = button_action(entry, report, a, &mut changed);
             }
         }
         HitKind::NavItem { index } => {
-            if let Some(a) = navigator::item_action(visual, theme, nav, *index) {
+            let mode = if mods.edit_mode {
+                pbi_render::mechanics_actions::Mode::Edit
+            } else {
+                pbi_render::mechanics_actions::Mode::View
+            };
+            if pbi_render::mechanics_actions::click_runs_action(mode, mods.ctrl)
+                && let Some(a) = navigator::item_action(visual, theme, nav, *index)
+            {
                 action = button_action(entry, report, a, &mut changed);
             }
         }
         HitKind::DataPoint { series, index } => {
+            if matches!(
+                visual.visual_type.as_str(),
+                "tableEx" | "table" | "pivotTable" | "matrix"
+            ) && let Some(url) = cell_web_url(entry, visual, theme, *series, *index)
+            {
+                action = Some(CanvasAction::WebUrl {
+                    url: truncate(&url, 2048),
+                });
+            }
             let Some(point) = data_point(entry, visual, *series, *index)? else {
                 return Ok((changed, action));
             };
             let mut state = entry.state.clone();
-            state.selected_points = match point {
+            match point {
                 Some(point) => {
-                    next_points(state.selected_points.take(), &visual.name, point, mods.ctrl)
+                    apply_point_click(&mut state, &visual.name, point, mods.ctrl)?;
                 }
-                // Totals and cells without a group clear the selection.
-                None => state
-                    .selected_points
-                    .take()
-                    .filter(|p| p.source != visual.name),
-            };
+                // Totals and cells without a group clear this visual's selection.
+                None => {
+                    if state
+                        .selected_points
+                        .as_ref()
+                        .is_some_and(|p| p.source == visual.name)
+                    {
+                        state.selected_points = None;
+                    }
+                    state
+                        .multi_selected_points
+                        .retain(|p| p.source != visual.name);
+                }
+            }
             changed |= entry.set_state(state);
         }
         HitKind::Visual | HitKind::SlicerItem { .. } => {
             // A click on a visual's background clears its own selection.
-            if entry
+            let has_own = entry
                 .state
-                .selected_points
-                .as_ref()
-                .is_some_and(|p| p.source == visual.name)
-            {
+                .all_selected_points()
+                .any(|p| p.source == visual.name);
+            if has_own {
                 let mut state = entry.state.clone();
-                state.selected_points = None;
+                if state
+                    .selected_points
+                    .as_ref()
+                    .is_some_and(|p| p.source == visual.name)
+                {
+                    state.selected_points = state.multi_selected_points.first().cloned();
+                    if !state.multi_selected_points.is_empty() {
+                        state.multi_selected_points.remove(0);
+                    }
+                } else {
+                    state
+                        .multi_selected_points
+                        .retain(|p| p.source != visual.name);
+                }
                 changed |= entry.set_state(state);
             }
         }
@@ -3715,44 +3963,174 @@ fn drill_points(entry: &PageEntry, page: &Page, hit: &HitId) -> Result<PointSele
     })
 }
 
-/// The point selection after clicking `point` in `source`.
-fn next_points(
-    current: Option<PointSelection>,
+/// Updates `state`'s point selections for clicking `point` in `source`, supporting both
+/// single-visual and multi-visual additive (`Ctrl+Click`) selection with Power BI's
+/// `SELECTION_LIMIT` (3500 points across visuals).
+fn apply_point_click(
+    state: &mut InteractionState,
     source: &str,
     point: Vec<PointField>,
-    ctrl: bool,
-) -> Option<PointSelection> {
+    additive: bool,
+) -> Result<(), OpError> {
     let same = |a: &[PointField], b: &[PointField]| {
         a.len() == b.len()
             && a.iter()
                 .zip(b)
                 .all(|(x, y)| x.field == y.field && values_match(&x.value, &y.value))
     };
-    match current {
-        Some(mut sel) if sel.source == source => {
-            let pos = sel.points.iter().position(|p| same(p, &point));
-            if ctrl {
-                match pos {
-                    Some(i) => {
-                        sel.points.remove(i);
-                    }
-                    None => sel.points.push(point),
-                }
-                (!sel.points.is_empty()).then_some(sel)
-            } else if sel.points.len() == 1 && pos == Some(0) {
-                None
-            } else {
-                Some(PointSelection {
-                    source: source.to_owned(),
-                    points: vec![point],
+
+    if !additive {
+        let was_only_this = state.multi_selected_points.is_empty()
+            && state.selected_points.as_ref().is_some_and(|s| {
+                s.source == source && s.points.len() == 1 && same(&s.points[0], &point)
+            });
+        state.multi_selected_points.clear();
+        state.selected_points = if was_only_this {
+            None
+        } else {
+            Some(PointSelection {
+                source: source.to_owned(),
+                points: vec![point],
+            })
+        };
+        return Ok(());
+    }
+
+    // Additive (Ctrl+Click): toggle if already selected in either primary or multi_selected_points.
+    let total_selected = state.total_selected_point_count();
+    if let Some(sel) = &mut state.selected_points
+        && sel.source == source
+    {
+        if let Some(pos) = sel.points.iter().position(|p| same(p, &point)) {
+            sel.points.remove(pos);
+            if sel.points.is_empty() {
+                state.selected_points = if state.multi_selected_points.is_empty() {
+                    None
+                } else {
+                    Some(state.multi_selected_points.remove(0))
+                };
+            }
+            return Ok(());
+        }
+        if total_selected + 1 > pbi_render::query::SELECTION_LIMIT {
+            return Err(OpError::invalid_params(format!(
+                "selection limit reached ({} data points)",
+                pbi_render::query::SELECTION_LIMIT
+            )));
+        }
+        sel.points.push(point);
+        return Ok(());
+    }
+
+    if let Some(idx) = state
+        .multi_selected_points
+        .iter()
+        .position(|s| s.source == source)
+    {
+        if let Some(pos) = state.multi_selected_points[idx]
+            .points
+            .iter()
+            .position(|p| same(p, &point))
+        {
+            state.multi_selected_points[idx].points.remove(pos);
+            if state.multi_selected_points[idx].points.is_empty() {
+                state.multi_selected_points.remove(idx);
+            }
+            return Ok(());
+        }
+        if state.total_selected_point_count() + 1 > pbi_render::query::SELECTION_LIMIT {
+            return Err(OpError::invalid_params(format!(
+                "selection limit reached ({} data points)",
+                pbi_render::query::SELECTION_LIMIT
+            )));
+        }
+        state.multi_selected_points[idx].points.push(point);
+        return Ok(());
+    }
+
+    if state.total_selected_point_count() + 1 > pbi_render::query::SELECTION_LIMIT {
+        return Err(OpError::invalid_params(format!(
+            "selection limit reached ({} data points)",
+            pbi_render::query::SELECTION_LIMIT
+        )));
+    }
+    let new_sel = PointSelection {
+        source: source.to_owned(),
+        points: vec![point],
+    };
+    if state.selected_points.is_none() {
+        state.selected_points = Some(new_sel);
+    } else {
+        state.multi_selected_points.push(new_sel);
+    }
+    Ok(())
+}
+
+fn collect_selected_points(state: &InteractionState) -> Vec<SelectedPointOut> {
+    let mut out = Vec::new();
+    for sel in state.all_selected_points() {
+        for pt in &sel.points {
+            let fields = pt
+                .iter()
+                .map(|pf| {
+                    let fname = pf.field.property().unwrap_or("Field").to_owned();
+                    let val = value_to_json(&pf.value).to_string();
+                    (fname, val)
                 })
+                .collect();
+            out.push(SelectedPointOut {
+                visual: sel.source.clone(),
+                fields,
+            });
+        }
+    }
+    out
+}
+
+fn active_filter_summaries(
+    report: &Report,
+    page: &Page,
+    visual: &Visual,
+    state: &InteractionState,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let push_filters = |list: &[pbi_model::Filter], scope: &str, acc: &mut Vec<String>| {
+        for f in list {
+            if f.condition.is_some() {
+                let label = f
+                    .display_name
+                    .as_deref()
+                    .or_else(|| f.field.as_ref().and_then(|fe| fe.property()))
+                    .unwrap_or(&f.name);
+                acc.push(format!("{scope}: {label}"));
             }
         }
-        _ => Some(PointSelection {
-            source: source.to_owned(),
-            points: vec![point],
-        }),
+    };
+    push_filters(&report.filters, "Report", &mut out);
+    push_filters(&page.filters, "Page", &mut out);
+    push_filters(&visual.filters, "Visual", &mut out);
+    for (slicer_name, sel) in &state.slicer_selections {
+        if slicer_name != &visual.name && !sel.is_all() {
+            let label = page
+                .visual(slicer_name)
+                .map(visual_label)
+                .unwrap_or_else(|| slicer_name.clone());
+            out.push(format!("Slicer: {label}"));
+        }
     }
+    for sel in state.all_selected_points() {
+        if sel.source != visual.name && !sel.points.is_empty() {
+            let label = page
+                .visual(&sel.source)
+                .map(visual_label)
+                .unwrap_or_else(|| sel.source.clone());
+            out.push(format!(
+                "Cross-filter: {label} ({} selected)",
+                sel.points.len()
+            ));
+        }
+    }
+    out
 }
 
 fn clamp(v: f64, max: f64) -> f64 {
@@ -3765,37 +4143,401 @@ fn clamp(v: f64, max: f64) -> f64 {
 
 fn apply_scroll(entry: &mut PageEntry, visual: &str, dx: f64, dy: f64) -> Result<bool, OpError> {
     let last = entry.last()?;
-    let Some(info) = last.interaction(visual) else {
+    if let Some(info) = last.interaction(visual)
+        && let Some(range) = info.scroll
+    {
+        let kind = info.visual_type.as_str();
+        let view = entry.view.visual_mut(visual);
+        let (x, y) = if is_slicer_type(kind) {
+            (0.0, view.slicer.scroll)
+        } else if matches!(kind, "pivotTable" | "matrix") {
+            (view.matrix.scroll.x, view.matrix.scroll.y)
+        } else {
+            (view.table.scroll.x, view.table.scroll.y)
+        };
+        let (x0, y0) = (clamp(x, range.max_x), clamp(y, range.max_y));
+        let (x1, y1) = (
+            clamp(x0 + finite(dx), range.max_x),
+            clamp(y0 + finite(dy), range.max_y),
+        );
+        if (x1 - x0).abs() < 0.01 && (y1 - y0).abs() < 0.01 {
+            return Ok(false);
+        }
+        if is_slicer_type(kind) {
+            view.slicer.scroll = y1;
+        } else if matches!(kind, "pivotTable" | "matrix") {
+            view.matrix.scroll = GridScroll { x: x1, y: y1 };
+        } else {
+            view.table.scroll = GridScroll { x: x1, y: y1 };
+        }
+        return Ok(true);
+    }
+
+    let Some(vis) = last.page.visual(visual) else {
         return Ok(false);
     };
-    let Some(range) = info.scroll else {
+    let Some(dv) = last.dataview(visual) else {
         return Ok(false);
     };
-    let kind = info.visual_type.as_str();
-    let view = entry.view.visual_mut(visual);
-    let (x, y) = if is_slicer_type(kind) {
-        (0.0, view.slicer.scroll)
-    } else if matches!(kind, "pivotTable" | "matrix") {
-        (view.matrix.scroll.x, view.matrix.scroll.y)
-    } else {
-        (view.table.scroll.x, view.table.scroll.y)
+    let current = entry.small_multiples.get(visual).copied();
+    let Some(sm) = small_multiples_info(vis, dv, current.as_ref()) else {
+        return Ok(false);
     };
-    let (x0, y0) = (clamp(x, range.max_x), clamp(y, range.max_y));
-    let (x1, y1) = (
-        clamp(x0 + finite(dx), range.max_x),
-        clamp(y0 + finite(dy), range.max_y),
+    if sm.max_scroll_y <= 0.0 {
+        return Ok(false);
+    }
+    let y0 = clamp(sm.scroll_y, sm.max_scroll_y);
+    let y1 = clamp(y0 + finite(dy), sm.max_scroll_y);
+    if (y1 - y0).abs() < 0.01 {
+        return Ok(false);
+    }
+    let page = ((y1 / 100.0).round() as usize).min(sm.total_pages.saturating_sub(1));
+    entry.small_multiples.insert(
+        visual.to_owned(),
+        SmallMultiplesViewState { page, scroll_y: y1 },
     );
-    if (x1 - x0).abs() < 0.01 && (y1 - y0).abs() < 0.01 {
+    Ok(true)
+}
+
+fn apply_small_multiples_page(
+    entry: &mut PageEntry,
+    visual: &str,
+    page: usize,
+) -> Result<bool, OpError> {
+    let last = entry.last()?;
+    let Some(vis) = last.page.visual(visual) else {
+        return Ok(false);
+    };
+    let Some(dv) = last.dataview(visual) else {
+        return Ok(false);
+    };
+    let current = entry.small_multiples.get(visual).copied();
+    let Some(sm) = small_multiples_info(vis, dv, current.as_ref()) else {
+        return Err(OpError::invalid_params(format!(
+            "{visual} is not a Small Multiples visual"
+        )));
+    };
+    let clamped_page = page.min(sm.total_pages.saturating_sub(1));
+    let scroll_y = (clamped_page as f64) * 100.0;
+    let prev = current.unwrap_or_default();
+    if prev.page == clamped_page && (prev.scroll_y - scroll_y).abs() < 0.01 {
         return Ok(false);
     }
-    if is_slicer_type(kind) {
-        view.slicer.scroll = y1;
-    } else if matches!(kind, "pivotTable" | "matrix") {
-        view.matrix.scroll = GridScroll { x: x1, y: y1 };
-    } else {
-        view.table.scroll = GridScroll { x: x1, y: y1 };
-    }
+    entry.small_multiples.insert(
+        visual.to_owned(),
+        SmallMultiplesViewState {
+            page: clamped_page,
+            scroll_y,
+        },
+    );
     Ok(true)
+}
+
+fn read_small_multiples_u32(visual: &Visual, prop: &str) -> Option<usize> {
+    let val = visual
+        .objects
+        .get("smallMultiples")?
+        .as_array()?
+        .first()?
+        .get("properties")?
+        .get(prop)?;
+    if let Some(n) = val.as_f64()
+        && n.is_finite()
+        && n >= 1.0
+    {
+        return Some(n.round() as usize);
+    }
+    let lit = val
+        .get("expr")?
+        .get("Literal")?
+        .get("Value")?
+        .as_str()?
+        .trim_end_matches(['D', 'L']);
+    lit.parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 1.0)
+        .map(|n| n.round() as usize)
+}
+
+fn small_multiples_info(
+    visual: &Visual,
+    dv: &DataView,
+    state: Option<&SmallMultiplesViewState>,
+) -> Option<SmallMultiplesPaginationOut> {
+    visual.projections_for("Rows").next()?;
+    let cat = dv.categorical.as_ref()?;
+    let rows_meta_idx = dv
+        .metadata
+        .iter()
+        .position(|m| m.roles.iter().any(|r| r == "Rows"))?;
+    let facet_col = cat
+        .categories
+        .iter()
+        .find(|c| c.meta_idx == rows_meta_idx)?;
+    let mut seen: Vec<&str> = Vec::new();
+    for cv in &facet_col.values {
+        let label = if cv.formatted.is_empty() {
+            "(Blank)"
+        } else {
+            cv.formatted.as_str()
+        };
+        if !seen.contains(&label) {
+            seen.push(label);
+        }
+    }
+    let total_facets = seen.len();
+    if total_facets == 0 {
+        return None;
+    }
+
+    let max_cells = pbi_model::SMALL_MULTIPLES_MAX_CELLS as usize;
+    let default_cols = if total_facets <= 1 {
+        1
+    } else if total_facets <= 4 {
+        2
+    } else {
+        3
+    };
+    let columns = read_small_multiples_u32(visual, "columns")
+        .unwrap_or(default_cols)
+        .clamp(1, max_cells);
+    let default_rows = total_facets
+        .div_ceil(columns)
+        .clamp(1, (max_cells / columns).max(1));
+    let rows = read_small_multiples_u32(visual, "rows")
+        .unwrap_or(default_rows)
+        .clamp(1, (max_cells / columns).max(1));
+
+    let page_size = (rows * columns).max(1);
+    let total_pages = total_facets.div_ceil(page_size).max(1);
+    let max_scroll_y = ((total_pages.saturating_sub(1)) as f64) * 100.0;
+    let st = state.copied().unwrap_or_default();
+    let page = st.page.min(total_pages.saturating_sub(1));
+    let scroll_y = clamp(st.scroll_y, max_scroll_y);
+
+    Some(SmallMultiplesPaginationOut {
+        page,
+        total_pages,
+        page_size,
+        total_facets,
+        rows,
+        columns,
+        scroll_y,
+        max_scroll_y,
+    })
+}
+
+const CF_OWN: usize = usize::MAX;
+const CF_HIDDEN: usize = usize::MAX / 4;
+
+struct TableWebUrlSource<'a> {
+    dv: &'a DataView,
+    table: &'a TableData,
+    column: usize,
+}
+
+impl CellSource for TableWebUrlSource<'_> {
+    fn cell_count(&self) -> usize {
+        self.table.rows.len() + usize::from(self.table.totals.is_some())
+    }
+
+    fn is_total(&self, cell: usize) -> bool {
+        cell >= self.table.rows.len()
+    }
+
+    fn bind(&self, input: &Input) -> Option<usize> {
+        let Input::Field(field) = input else {
+            return Some(CF_OWN);
+        };
+        let meta = find_input(&self.dv.metadata, field)?;
+        if let Some(p) = self.table.columns.iter().position(|&m| m == meta) {
+            return Some(p);
+        }
+        let h = self.table.hidden.iter().position(|h| h.meta_idx == meta)?;
+        Some(CF_HIDDEN + h)
+    }
+
+    fn value(&self, column: usize, cell: usize) -> Value {
+        let rows = self.table.rows.len();
+        let column = if column == CF_OWN {
+            self.column
+        } else {
+            column
+        };
+        let found = if column >= CF_HIDDEN {
+            self.table.hidden.get(column - CF_HIDDEN).and_then(|h| {
+                if cell < rows {
+                    h.values.get(cell)
+                } else {
+                    h.total.as_ref()
+                }
+            })
+        } else if cell < rows {
+            self.table.rows.get(cell).and_then(|r| r.get(column))
+        } else {
+            self.table.totals.as_ref().and_then(|t| t.get(column))
+        };
+        found.map(|c| c.raw.clone()).unwrap_or_default()
+    }
+}
+
+struct MatrixWebUrlSource<'a> {
+    dv: &'a DataView,
+    m: &'a Matrix,
+    node: &'a MatrixNode,
+    is_total_row: bool,
+    col_idx: usize,
+    value_idx: usize,
+}
+
+impl CellSource for MatrixWebUrlSource<'_> {
+    fn cell_count(&self) -> usize {
+        1
+    }
+
+    fn is_total(&self, _cell: usize) -> bool {
+        self.is_total_row
+            || self
+                .m
+                .columns
+                .get(self.col_idx)
+                .is_some_and(|col| col.is_total)
+    }
+
+    fn bind(&self, input: &Input) -> Option<usize> {
+        let Input::Field(field) = input else {
+            return Some(CF_OWN);
+        };
+        let meta = find_input(&self.dv.metadata, field)?;
+        if let Some(v) = self.m.values.iter().position(|&x| x == meta) {
+            return Some(v);
+        }
+        let h = self.m.hidden.iter().position(|&x| x == meta)?;
+        Some(CF_HIDDEN + h)
+    }
+
+    fn value(&self, column: usize, _cell: usize) -> Value {
+        let column = if column == CF_OWN {
+            self.value_idx
+        } else {
+            column
+        };
+        let found = if column >= CF_HIDDEN {
+            self.node
+                .hidden
+                .get(self.col_idx * self.m.hidden.len() + (column - CF_HIDDEN))
+        } else {
+            self.node
+                .cells
+                .get(self.col_idx * self.m.values.len() + column)
+        };
+        found.map(|v| v.raw.clone()).unwrap_or_default()
+    }
+}
+
+fn find_matrix_node<'a>(m: &'a Matrix, path: &[CellValue]) -> Option<&'a MatrixNode> {
+    let mut current = &m.rows;
+    for step in path {
+        current = current.children.iter().find(|n| {
+            n.value
+                .as_ref()
+                .is_some_and(|v| v.raw == step.raw && v.formatted == step.formatted)
+        })?;
+    }
+    Some(current)
+}
+
+fn matrix_stepped_row_headers(visual: &Visual) -> bool {
+    visual
+        .objects
+        .get("rowHeaders")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|e| e.get("properties"))
+        .and_then(|p| p.get("stepped"))
+        .and_then(|v| v.get("expr"))
+        .and_then(|e| e.get("Literal"))
+        .and_then(|l| l.get("Value"))
+        .and_then(serde_json::Value::as_str)
+        .is_none_or(|s| s != "false")
+}
+
+fn cell_web_url(
+    entry: &PageEntry,
+    visual: &Visual,
+    theme: &ThemeResolver,
+    series: usize,
+    index: usize,
+) -> Option<String> {
+    let spec = CfSpec::parse(visual);
+    if spec.is_empty() {
+        return None;
+    }
+    let last = entry.last().ok()?;
+    let dv = last.dataview(&visual.name)?;
+
+    if matches!(visual.visual_type.as_str(), "tableEx" | "table") {
+        let table = dv.table.as_ref()?;
+        let &mi = table.columns.get(series)?;
+        let meta = dv.meta(mi)?;
+        let rules: Vec<&CfRule> = spec
+            .rules_for(&meta.query_ref, false)
+            .into_iter()
+            .filter(|r| matches!(r.action, Action::WebUrl(_)))
+            .collect();
+        if rules.is_empty() {
+            return None;
+        }
+        let source = TableWebUrlSource {
+            dv,
+            table,
+            column: series,
+        };
+        let styles = evaluate_cells(&rules, &source, theme);
+        return styles.get(index).and_then(|s| s.web_url.clone());
+    }
+
+    if matches!(visual.visual_type.as_str(), "pivotTable" | "matrix") {
+        let m = dv.matrix.as_ref()?;
+        if m.values.is_empty() {
+            return None;
+        }
+        let row_cols = if matrix_stepped_row_headers(visual) {
+            1
+        } else {
+            m.row_levels.len().max(1)
+        };
+        let col_offset = series.checked_sub(row_cols)?;
+        let col_idx = col_offset / m.values.len();
+        let value_idx = col_offset % m.values.len();
+        if col_idx >= m.columns.len() {
+            return None;
+        }
+        let &mi = m.values.get(value_idx)?;
+        let meta = dv.meta(mi)?;
+        let rules: Vec<&CfRule> = spec
+            .rules_for(&meta.query_ref, false)
+            .into_iter()
+            .filter(|r| matches!(r.action, Action::WebUrl(_)))
+            .collect();
+        if rules.is_empty() {
+            return None;
+        }
+        let row_ref = last.interaction(&visual.name)?.matrix_rows.get(index)?;
+        let node = find_matrix_node(m, &row_ref.path)?;
+        let source = MatrixWebUrlSource {
+            dv,
+            m,
+            node,
+            is_total_row: row_ref.subtotal || row_ref.path.is_empty(),
+            col_idx,
+            value_idx,
+        };
+        let styles = evaluate_cells(&rules, &source, theme);
+        return styles.first().and_then(|s| s.web_url.clone());
+    }
+
+    None
 }
 
 /// Matrix row labels as the expansion state keys them.

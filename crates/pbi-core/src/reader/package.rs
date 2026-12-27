@@ -11,6 +11,35 @@ use super::report::{load_legacy, load_pbir};
 use super::{Builder, codes};
 use crate::detect::{DetectedFormat, PbixReport};
 
+/// Maximum size of `docProps/custom.xml` (`PowerBIPackager.c_maxCustomPropertiesSizeInBytes`).
+const MAX_CUSTOM_PROPERTIES: u64 = 2_097_152;
+
+/// Known OPC package parts (22 parts from `PowerBIPackager`).
+const KNOWN_OPC_PARTS: &[&str] = &[
+    "Version",
+    "DataMashup",
+    "DataModelSchema",
+    "DataModel",
+    "DiagramLayout",
+    "DiagramState",
+    "UnappliedChanges",
+    "Report/Layout",
+    "Report/LinguisticSchema",
+    "Metadata",
+    "Settings",
+    "SecurityBindings",
+    "Connections",
+    "Report/CustomVisuals",
+    "Report/StaticResources",
+    "docProps/custom.xml",
+    "Report/MobileState",
+    "DAXQueries",
+    "TMDLScripts",
+    "Report/definition",
+    "Copilot",
+    "VerifiedAnswers",
+];
+
 /// JSON parts of a package, parsed into [`super::MetadataPart`]s.
 const JSON_PARTS: &[(&str, &str)] = &[
     ("Settings", "settings"),
@@ -26,6 +55,7 @@ pub(crate) fn read(b: &mut Builder<'_>, pbit: bool) {
         SourceFormat::Pbix
     };
     b.text_part("Version", "version");
+    validate_package(b);
     let mut connections = None;
     for (name, kind) in JSON_PARTS {
         if let Some(i) = b.json_part(name, kind)
@@ -42,15 +72,6 @@ pub(crate) fn read(b: &mut Builder<'_>, pbit: bool) {
                 "SecurityBindings is opaque (DPAPI-protected) and is never decoded",
             )
             .with_origin(Origin::file("SecurityBindings")),
-        );
-    }
-    if container.is_file("DataMashup") {
-        b.diag(
-            Diagnostic::info(
-                codes::OPAQUE,
-                "DataMashup (binary Power Query package) is listed but not decoded yet",
-            )
-            .with_origin(Origin::file("DataMashup")),
         );
     }
 
@@ -101,6 +122,10 @@ pub(crate) fn read(b: &mut Builder<'_>, pbit: bool) {
             codes::NO_MODEL,
             "no DataModel or DataModelSchema entry and no live connection: the model is not available",
         ));
+    }
+
+    if container.is_file("DataMashup") {
+        super::data_mashup::read_into_builder(b);
     }
 
     // Report.
@@ -166,4 +191,111 @@ fn live_connection(connections: Option<&Value>) -> Option<DatasetReference> {
         name: s("Name"),
         raw: conn.clone(),
     })
+}
+
+fn parse_package_version(s: &str) -> Option<(u32, u32)> {
+    let mut it = s.trim().split('.');
+    let major = it.next()?.parse().ok()?;
+    let minor = it.next().unwrap_or("0").parse().ok()?;
+    if it.next().is_some() {
+        return None;
+    }
+    Some((major, minor))
+}
+
+fn is_valid_package_version(s: &str) -> bool {
+    matches!(parse_package_version(s), Some((0, 1)) | Some((1, 0..=36)))
+}
+
+fn validate_package(b: &mut Builder<'_>) {
+    let container = Arc::clone(&b.container);
+    let entries = container.entries();
+    let has_ci = |path: &str| {
+        entries
+            .iter()
+            .any(|e| !e.is_dir && e.path.eq_ignore_ascii_case(path))
+    };
+
+    // KnownCorruption: `<part>.txt` indicates antivirus tampering.
+    for part in KNOWN_OPC_PARTS {
+        let corrupted = format!("{part}.txt");
+        if let Some(entry) = entries
+            .iter()
+            .find(|e| !e.is_dir && e.path.eq_ignore_ascii_case(&corrupted))
+        {
+            b.diag(
+                Diagnostic::warning(
+                    codes::METADATA,
+                    format!(
+                        "package may be corrupted by antivirus software: found `{}` (KnownCorruption)",
+                        entry.path
+                    ),
+                )
+                .with_origin(Origin::file(&entry.path)),
+            );
+        }
+    }
+
+    // Version validation: 0.1 or 1.0..=1.36.
+    if let Some(version_text) = b
+        .parts
+        .iter()
+        .find(|p| p.kind == "version")
+        .and_then(|p| p.text.as_deref())
+    {
+        let trimmed = version_text.trim_matches('\0').trim();
+        if !is_valid_package_version(trimmed) {
+            let msg = match parse_package_version(trimmed) {
+                Some(v) if v > (1, 36) => format!(
+                    "package version {trimmed} is newer than 1.36 and may use unsupported features"
+                ),
+                _ => format!("'{trimmed}' is not a valid PBIX/PBIT package version"),
+            };
+            b.diag(Diagnostic::warning(codes::METADATA, msg).with_origin(Origin::file("Version")));
+        }
+    }
+
+    // Mutual exclusions.
+    if has_ci("DataModel") && has_ci("DataModelSchema") {
+        b.diag(
+            Diagnostic::warning(
+                codes::METADATA,
+                "package contains both DataModel and DataModelSchema (mutually exclusive in PowerBIPackager)",
+            )
+            .with_origin(Origin::file("DataModelSchema")),
+        );
+    }
+    let has_pbir = entries.iter().any(|e| {
+        !e.is_dir
+            && e.path
+                .to_ascii_lowercase()
+                .starts_with("report/definition/")
+    });
+    if has_ci("Report/Layout") && has_pbir {
+        b.diag(
+            Diagnostic::warning(
+                codes::METADATA,
+                "package contains both Report/Layout and Report/definition/ (mutually exclusive in PowerBIPackager)",
+            )
+            .with_origin(Origin::file("Report/Layout")),
+        );
+    }
+
+    // docProps/custom.xml <= 2 MB.
+    if let Some(custom) = entries
+        .iter()
+        .find(|e| !e.is_dir && e.path.eq_ignore_ascii_case("docProps/custom.xml"))
+        && custom.size > MAX_CUSTOM_PROPERTIES
+    {
+        b.diag(
+            Diagnostic::warning(
+                codes::METADATA,
+                format!(
+                    "docProps/custom.xml is {} bytes, exceeding the 2 MB PowerBIPackager limit",
+                    custom.size
+                ),
+            )
+            .with_origin(Origin::file(&custom.path)),
+        );
+    }
 }

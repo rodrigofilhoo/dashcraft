@@ -7,7 +7,7 @@ use pbi_model::{
     DisplayOption, FieldExpr, Filter, FilterKind, InteractionKind, Literal, MeasureReference,
     Origin, Page, Position, Projection, PropValue, PropertyBag, PropertyVariation, Report,
     ReportMeasure, ResourceItem, ResourcePackage, ResourceRef, SortDirection, SortItem, ThemeRef,
-    Visual, VisualInteraction, VisualKind,
+    Visual, VisualInteraction, VisualKind, VisualMobileState,
 };
 use serde::Serialize;
 use serde_json::{Number, Value};
@@ -15,10 +15,11 @@ use serde_json::{Number, Value};
 use crate::error::{PbirError, codes};
 use crate::json::{JsonMap, num_f64, num_i64};
 use crate::pbir::{
-    AnnotationJson, DefinitionPbir, FilterConfigJson, FilterJson, PositionJson, ProjectionJson,
-    ProjectionStateJson, ReportExtensionsJson, ResourcePackageJson, SortDefinitionJson, SortJson,
-    ThemeCollectionJson, ThemeMetadataJson, VisualContainerJson, VisualGroupJson, VisualJson,
-    VisualQueryJson, schema_kind_version,
+    AnnotationJson, DefinitionPbir, FilterConfigJson, FilterJson, MOBILE_STATE_SCHEMA,
+    PositionJson, ProjectionJson, ProjectionStateJson, ReportExtensionsJson, ResourcePackageJson,
+    SortDefinitionJson, SortJson, ThemeCollectionJson, ThemeMetadataJson, VisualContainerJson,
+    VisualContainerMobileStateJson, VisualGroupJson, VisualJson, VisualQueryJson,
+    schema_kind_version,
 };
 use crate::query::{
     AggregationExpr, BetweenExpr, BinaryExpr, ComparisonExpr, ExprKind, HierarchyExpr,
@@ -319,6 +320,17 @@ pub(crate) fn filter(f: &FilterJson, origin: Origin, ctx: &mut Ctx) -> Filter {
         condition,
         is_hidden_in_view_mode: f.is_hidden_in_view_mode.unwrap_or(false),
         is_locked_in_view_mode: f.is_locked_in_view_mode.unwrap_or(false),
+        ordinal: f.ordinal.as_ref().and_then(crate::json::num_i64),
+        require_single_select: f
+            .objects
+            .as_ref()
+            .and_then(|o| crate::objects::bool_property(o, "general", "requireSingleSelect"))
+            .unwrap_or(false),
+        is_inverted_selection_mode: f
+            .objects
+            .as_ref()
+            .and_then(|o| crate::objects::bool_property(o, "general", "isInvertedSelectionMode"))
+            .unwrap_or(false),
         how_created: how_created(f.how_created.as_ref()),
         raw: raw(f),
         origin: Some(origin),
@@ -657,6 +669,32 @@ fn visual(page: &PbirPage, v: &PbirVisual, ctx: &mut Ctx) -> Visual {
         };
         put_extra(&mut out.extra, "position.", &pos.extra);
     }
+    out.mobile = v.mobile.as_ref().map(|m| {
+        let mut extra = PropertyBag::new();
+        if let Some(pos) = &m.position {
+            put_extra(&mut extra, "position.", &pos.extra);
+        }
+        put_extra(&mut extra, "", &m.extra);
+        let position = m
+            .position
+            .as_ref()
+            .map_or_else(Position::default, |pos| Position {
+                x: pos.x_f64(),
+                y: pos.y_f64(),
+                z: pos.z_f64(),
+                width: pos.width_f64(),
+                height: pos.height_f64(),
+                tab_order: pos.tab_order_i64(),
+                angle: pos.angle_f64(),
+            });
+        Box::new(VisualMobileState {
+            schema: m.schema.clone(),
+            position,
+            objects: m.objects.clone().unwrap_or(Value::Null),
+            container_objects: m.visual_container_objects.clone().unwrap_or(Value::Null),
+            extra,
+        })
+    });
     if let Some(group) = &vc.visual_group {
         out.kind = VisualKind::Group;
         out.display_name = group.display_name.clone();
@@ -787,7 +825,7 @@ pub(crate) fn position_to_json(
 }
 
 /// Converts a [`FieldExpr`] back to a PBIR semantic-query expression.
-pub(crate) fn field_expr_to_json(expr: &FieldExpr) -> QueryExpr {
+pub fn field_expr_to_json(expr: &FieldExpr) -> QueryExpr {
     field_expr_to_json_with(expr, &mut |entity| QueryExpr::entity_ref(entity))
 }
 
@@ -950,7 +988,7 @@ pub(crate) fn condition_to_json_with(
     }
 }
 
-pub(crate) fn filter_to_json(
+pub fn filter_to_json(
     filter: &Filter,
     legacy_mode: bool,
     path: &str,
@@ -1022,9 +1060,15 @@ pub(crate) fn filter_to_json(
             Value::String(h.to_owned())
         }
     });
+    let objects = crate::filter_builder::build_filter_objects(
+        filter.require_single_select,
+        filter.is_inverted_selection_mode,
+        None,
+    );
     Ok(FilterJson {
         name: (!filter.name.is_empty()).then(|| filter.name.clone()),
         display_name: filter.display_name.clone(),
+        ordinal: filter.ordinal.map(Number::from),
         field: if legacy_mode {
             None
         } else {
@@ -1036,6 +1080,7 @@ pub(crate) fn filter_to_json(
         how_created,
         is_hidden_in_view_mode: filter.is_hidden_in_view_mode.then_some(true),
         is_locked_in_view_mode: filter.is_locked_in_view_mode.then_some(true),
+        objects,
         ..FilterJson::default()
     })
 }
@@ -1331,6 +1376,39 @@ pub fn visual_to_pbir(visual: &Visual) -> Result<VisualContainerJson, PbirError>
         how_created,
         extra: vc_extra,
         ..VisualContainerJson::default()
+    })
+}
+
+/// Converts a [`VisualMobileState`] into a PBIR [`VisualContainerMobileStateJson`].
+///
+/// # Errors
+/// Returns [`PbirError::Serialize`] if any position coordinate is non-finite.
+pub fn mobile_to_pbir(
+    mobile: &VisualMobileState,
+    path: &str,
+) -> Result<VisualContainerMobileStateJson, PbirError> {
+    let mut pos_extra = JsonMap::new();
+    let mut extra = JsonMap::new();
+    for (k, v) in &mobile.extra {
+        let json = v.to_json();
+        if let Some(rest) = k.strip_prefix("position.") {
+            pos_extra.insert(rest.to_owned(), json);
+        } else {
+            extra.insert(k.clone(), json);
+        }
+    }
+    let position = Some(position_to_json(&mobile.position, pos_extra, path)?);
+    Ok(VisualContainerMobileStateJson {
+        schema: mobile
+            .schema
+            .clone()
+            .or_else(|| Some(MOBILE_STATE_SCHEMA.to_owned())),
+        position,
+        objects: (!mobile.objects.is_null()).then(|| mobile.objects.clone()),
+        visual_container_objects: (!mobile.container_objects.is_null())
+            .then(|| mobile.container_objects.clone()),
+        extra,
+        ..VisualContainerMobileStateJson::default()
     })
 }
 

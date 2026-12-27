@@ -6,8 +6,11 @@
 //! conditional formatting of tables, matrices and charts. [`images`] validates and
 //! embeds report images (image visuals, page backgrounds, wallpapers, buttons).
 
+pub mod analytics_math;
+pub mod autoviz;
 pub mod conditional;
 pub mod dataview;
+pub mod export;
 pub(crate) mod fingerprint;
 pub mod golden;
 pub mod images;
@@ -20,7 +23,10 @@ pub mod text;
 pub mod theme;
 pub mod visuals;
 
-pub use pbi_pbir::{catalog, format_catalog, themes_builtin};
+pub use pbi_pbir::{
+    catalog, filter_builder, format_catalog, mechanics_actions, mechanics_pagebinding, textbox,
+    themes_builtin,
+};
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};

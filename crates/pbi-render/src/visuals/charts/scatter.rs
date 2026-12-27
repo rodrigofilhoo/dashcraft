@@ -41,13 +41,13 @@ use crate::scene::{
     Clip, Color, Group, Paint, PathBuilder, PathData, PathNode, Rect, Stroke, TextAnchor,
 };
 
-use super::ChartCtx;
 use super::axis::AxisSettings;
 use super::colors::series_colors;
 use super::format::{NumberStyle, data_label, tick_label};
 use super::labels::{DataLabels, baseline_centered, rotated_text, tailor, width};
 use super::legend::{Legend, LegendItem};
 use super::scale::{self, LinearScale};
+use super::{ChartCtx, PlotGeometry};
 
 /// Most points drawn (Power BI's scatter limit).
 pub const MAX_POINTS: usize = 10_000;
@@ -360,6 +360,11 @@ fn tick_labels(ticks: &[f64], style: &NumberStyle, settings: &AxisSettings) -> V
 
 /// Renders a scatter / bubble chart.
 pub fn render(cc: &ChartCtx<'_>) -> Group {
+    render_with_geometry(cc).0
+}
+
+/// Renders a scatter / bubble chart and returns its computed [`PlotGeometry`].
+pub fn render_with_geometry(cc: &ChartCtx<'_>) -> (Group, Option<PlotGeometry>) {
     let mut g = Group::new();
     let sd = scatter_data(cc);
     let fonts = cc.fonts();
@@ -373,7 +378,7 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
         }
     }
     if sd.points.is_empty() || area.width < 8.0 || area.height < 8.0 {
-        return g;
+        return (g, None);
     }
     let name = |m: &Option<ColumnMeta>| m.as_ref().map(|m| m.display_name.clone());
     let xs = AxisSettings::read(&cc.props, resolver, "categoryAxis", name(&sd.x_meta), true);
@@ -383,7 +388,9 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
     };
     let (x_style, y_style) = (style(&sd.x_meta), style(&sd.y_meta));
     let x_raw = extent(sd.points.iter().map(|p| p.x));
-    let y_raw = extent(sd.points.iter().map(|p| p.y));
+    let y_raw = cc
+        .shared_y_domain
+        .unwrap_or_else(|| extent(sd.points.iter().map(|p| p.y)));
 
     // Margins from estimated ticks (as the column charts).
     let lh_x = xs.label_style.line_height();
@@ -603,7 +610,16 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
         }
         g.push(lg);
     }
-    g
+    (
+        g,
+        Some(PlotGeometry {
+            rect: plot,
+            horizontal: false,
+            x_scale: x.scale,
+            y_scale: y.scale,
+            secondary_y_scale: None,
+        }),
+    )
 }
 
 fn draw_axes(g: &mut Group, cc: &ChartCtx<'_>, area: Rect, plot: Rect, x: &NumAxis, y: &NumAxis) {

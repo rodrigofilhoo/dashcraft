@@ -1,6 +1,8 @@
 //! Format-agnostic report AST (PBIR, PBIR-Legacy and PBIX `Layout` all map
 //! onto these types).
 
+use std::collections::HashSet;
+
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +10,7 @@ use crate::ids::ObjectId;
 use crate::macros::string_enum;
 use crate::names::names_eq;
 use crate::props::{Annotation, Origin, PropValue, PropertyBag};
-use crate::query::{FieldExpr, Filter, SortItem};
+use crate::query::{FieldExpr, Filter, Literal, LiteralValue, SortItem};
 use crate::serde_util::{is_false, is_null};
 
 /// A report.
@@ -565,6 +567,27 @@ impl Page {
         out
     }
 
+    /// `true` when `visual_name` is hidden itself or through any ancestor
+    /// group (EX-SEL-001, guarded by [`MAX_GROUP_DEPTH`]).
+    pub fn effectively_hidden(&self, visual_name: &str) -> bool {
+        let Some(mut current) = self.visual(visual_name) else {
+            return false;
+        };
+        if current.is_hidden {
+            return true;
+        }
+        for _ in 0..MAX_GROUP_DEPTH {
+            let Some(parent) = self.parent_group(current) else {
+                break;
+            };
+            if parent.is_hidden {
+                return true;
+            }
+            current = parent;
+        }
+        false
+    }
+
     pub fn visit_fields(&self, f: &mut dyn FnMut(&FieldExpr)) {
         self.filters.iter().for_each(|x| x.visit_fields(f));
         self.visuals.iter().for_each(|v| v.visit_fields(f));
@@ -692,6 +715,23 @@ pub enum VisualKind {
     Group,
 }
 
+/// Visual mobile layout state (`mobile.json` / legacy `PhonePortrait`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VisualMobileState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub position: Position,
+    /// `mobile.objects` (or legacy `singleVisual.mobileObjects`), verbatim.
+    #[serde(skip_serializing_if = "is_null")]
+    pub objects: serde_json::Value,
+    /// `mobile.visualContainerObjects` (or legacy `singleVisual.mobileVcObjects`), verbatim.
+    #[serde(skip_serializing_if = "is_null")]
+    pub container_objects: serde_json::Value,
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub extra: PropertyBag,
+}
+
 /// A visual container (`visual.json`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -730,6 +770,8 @@ pub struct Visual {
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
     pub extra: PropertyBag,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub mobile: Option<Box<VisualMobileState>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
 }
 
@@ -765,6 +807,88 @@ impl Visual {
         self.projections.iter_mut().for_each(|p| f(&mut p.field));
         self.sort.iter_mut().for_each(|s| f(&mut s.field));
         self.filters.iter_mut().for_each(|x| x.visit_fields_mut(f));
+    }
+
+    /// Reads `extra["syncGroup"]` (`{ groupName, fieldChanges, filterChanges }`),
+    /// accepting legacy `syncFilter` as a fallback for `filterChanges`.
+    pub fn sync_group(&self) -> Option<SyncGroup> {
+        let PropValue::Json(serde_json::Value::Object(obj)) = self.extra.get("syncGroup")? else {
+            return None;
+        };
+        let group_name = obj.get("groupName").and_then(|v| v.as_str())?.to_owned();
+        if group_name.is_empty() {
+            return None;
+        }
+        let field_changes = obj
+            .get("fieldChanges")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let filter_changes = obj
+            .get("filterChanges")
+            .or_else(|| obj.get("syncFilter"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        Some(SyncGroup {
+            group_name,
+            field_changes,
+            filter_changes,
+        })
+    }
+
+    /// Reads `container_objects.title[0].properties.text` as plain text.
+    pub fn title_text(&self) -> Option<String> {
+        let text_val = self
+            .container_objects
+            .get("title")?
+            .as_array()?
+            .first()?
+            .get("properties")?
+            .get("text")?;
+        if let Some(s) = text_val.as_str() {
+            return Some(s.to_owned());
+        }
+        let raw = text_val
+            .get("expr")?
+            .get("Literal")?
+            .get("Value")?
+            .as_str()?;
+        match Literal::new(raw).value() {
+            Ok(LiteralValue::Text(s)) => Some(s),
+            _ => Some(raw.to_owned()),
+        }
+    }
+}
+
+/// Sync slicer group configuration (`visual.syncGroup`, `visualConfiguration 2.7.0`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncGroup {
+    pub group_name: String,
+    pub field_changes: bool,
+    pub filter_changes: bool,
+}
+
+/// Deterministic 20-hex PBIR identifier generator (EX-ARCH-005, ADR-0014).
+pub fn generate_pbir_id(used: &HashSet<String>, seed: u64) -> String {
+    let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+    loop {
+        // SplitMix64 steps to produce 20 lowercase hex chars (80 bits).
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let hi = z ^ (z >> 31);
+
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z2 = state;
+        z2 = (z2 ^ (z2 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z2 = (z2 ^ (z2 >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let lo = (z2 ^ (z2 >> 31)) & 0xffff;
+
+        let candidate = format!("{hi:016x}{lo:04x}");
+        if !used.contains(&candidate) {
+            return candidate;
+        }
     }
 }
 

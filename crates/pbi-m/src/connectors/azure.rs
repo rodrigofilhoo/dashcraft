@@ -45,7 +45,16 @@ pub(crate) fn azure_storage_blobs(it: &Interp, args: &[Value]) -> Result<Value, 
     let url = text_arg(args, 0, "AzureStorage.Blobs")?
         .ok_or_else(|| MError::expression("AzureStorage.Blobs requires a container URL."))?;
     let url = url.trim().trim_end_matches('/').to_owned();
-    let entries = it.opts.resolver.list(&url)?;
+    let entries = match it.opts.resolver.list(&url) {
+        Ok(entries) => entries,
+        Err(e) if e.kind == crate::merror::ResolverErrorKind::Offline => {
+            if let Some(host) = &it.opts.data_source_host {
+                return host.open_source("azure_blobs", &[("url".to_owned(), url)]);
+            }
+            return Err(e.into());
+        }
+        Err(e) => return Err(e.into()),
+    };
     it.check_rows(entries.len())?;
     let names: Vec<Arc<str>> = [
         "Content",

@@ -17,6 +17,9 @@
 //! apply) and are clipped to it. A page header band, for example, is a
 //! `rectangle` shape with a solid fill and `outline.show = false`.
 
+use crate::conditional::{
+    ExtendedCfSpec, evaluate_dataview_paint, evaluate_dataview_text, evaluate_text_expr,
+};
 use crate::layout::TextAlign;
 use crate::scene::{Clip, Group, Paint, PathBuilder, PathData, PathNode, Rect, Stroke, Transform};
 use crate::theme::PropLookup;
@@ -371,12 +374,21 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
     }
     let kind = kind_of(&o);
     let accent = theme.data_color(0);
+    let dv = ctx.data.and_then(|r| r.as_ref().ok());
+    let ext = ExtendedCfSpec::parse(ctx.visual);
 
     let fill = o
         .bool("fill", "show")
         .unwrap_or(true)
         .then(|| {
-            let color = o.color("fill", "fillColor").unwrap_or(accent);
+            let color = dv
+                .and_then(|d| {
+                    ext.visual_rule("fill", "fillColor", None)
+                        .and_then(|r| evaluate_dataview_paint(r, d, theme))
+                        .map(|p| p.color)
+                })
+                .or_else(|| o.color("fill", "fillColor"))
+                .unwrap_or(accent);
             let t = o
                 .number("fill", "transparency")
                 .unwrap_or(0.0)
@@ -391,8 +403,14 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
         .unwrap_or(true);
     let stroke = outline_shown
         .then(|| {
-            let color = o
-                .color("outline", "lineColor")
+            let color = dv
+                .and_then(|d| {
+                    ext.visual_rule("outline", "lineColor", None)
+                        .or_else(|| ext.visual_rule("line", "lineColor", None))
+                        .and_then(|r| evaluate_dataview_paint(r, d, theme))
+                        .map(|p| p.color)
+                })
+                .or_else(|| o.color("outline", "lineColor"))
                 .or_else(|| o.color("line", "lineColor"))
                 .unwrap_or_else(|| accent.shade(-0.5));
             let weight = outline_number(&o, "weight")
@@ -449,19 +467,36 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
     if !shape.is_empty() {
         g.push(shape);
     }
-    if let Some(text) = shape_text(ctx, &o) {
+    if let Some(text) = shape_text(ctx, &o, &ext) {
         g.push(text);
     }
     (!g.is_empty()).then_some(g)
 }
 
 /// Optional text inside the shape (`text.show`, `text.text`).
-fn shape_text(ctx: &VisualCtx<'_>, o: &PropLookup<'_>) -> Option<Group> {
+fn shape_text(ctx: &VisualCtx<'_>, o: &PropLookup<'_>, ext: &ExtendedCfSpec) -> Option<Group> {
     if !o.bool("text", "show").unwrap_or(false) {
         return None;
     }
-    let text = o.text("text", "text").filter(|t| !t.trim().is_empty())?;
-    let style = o.text_style("text", "label");
+    let dv = ctx.data.and_then(|r| r.as_ref().ok());
+    let text = dv
+        .and_then(|d| {
+            ext.visual_text_rule("text", "text", None)
+                .and_then(|r| evaluate_dataview_text(r, d))
+                .or_else(|| {
+                    o.get("text", "text")
+                        .and_then(|p| evaluate_text_expr(&p.value, d))
+                })
+        })
+        .or_else(|| o.text("text", "text"))
+        .filter(|t| !t.trim().is_empty())?;
+    let mut style = o.text_style("text", "label");
+    if let Some(d) = dv
+        && let Some(rule) = ext.visual_rule("text", "fontColor", None)
+        && let Some(paint) = evaluate_dataview_paint(rule, d, ctx.theme)
+    {
+        style.color = paint.color;
+    }
     let c = ctx.frame.content;
     let lh = family_metrics(&style).line_height_px(&style);
     if c.width <= 0.0 || lh <= 0.0 {

@@ -506,6 +506,7 @@ impl Interp {
                     )));
                 };
                 let func = func.clone();
+                check_arity(&func, args.len())?;
                 let mut argv = Vec::with_capacity(args.len());
                 for a in args {
                     argv.push(self.eval(a, env)?);
@@ -577,21 +578,12 @@ impl Interp {
             return Ok(v);
         }
         if let Some(v) = self.library.get(name) {
-            if self.opts.local_files.is_none()
-                && matches!(
-                    name,
-                    "File.Contents"
-                        | "Folder.Files"
-                        | "Folder.Contents"
-                        | "Excel.Workbook"
-                        | "Xml.Tables"
-                        | "Xml.Document"
-                        | "Parquet.Document"
-                )
-            {
-                return Err(stdlib::unknown_name(name));
-            }
             return Ok(Lazy::Value(v.clone()));
+        }
+        if self.opts.data_source_host.is_some()
+            && let Some(v) = crate::connectors::host::host_function(name)
+        {
+            return Ok(Lazy::Value(v));
         }
         Err(stdlib::unknown_name(name))
     }
@@ -1099,18 +1091,7 @@ impl Interp {
     // -----------------------------------------------------------------------------------------
 
     pub(crate) fn invoke(&self, f: &FunctionValue, args: Vec<Value>) -> Result<Value, MError> {
-        let (min, max) = f.arity();
-        if args.len() < min || args.len() > max {
-            let expects = if min == max {
-                format!("{min}")
-            } else {
-                format!("between {min} and {max}")
-            };
-            return Err(MError::expression(format!(
-                "{} arguments were passed to a function which expects {expects}.",
-                args.len()
-            )));
-        }
+        check_arity(f, args.len())?;
         match &*f.0 {
             FunctionKind::Closure { def, env } => {
                 let mut values = Vec::with_capacity(def.params.len());
@@ -1290,4 +1271,19 @@ pub(crate) fn error_record(e: &MError) -> Result<RecordValue, MError> {
         ("Message.Parameters", parameters),
         ("ErrorCode", error_code),
     ])
+}
+
+fn check_arity(f: &FunctionValue, argc: usize) -> Result<(), MError> {
+    let (min, max) = f.arity();
+    if argc < min || argc > max {
+        let expects = if min == max {
+            format!("{min}")
+        } else {
+            format!("between {min} and {max}")
+        };
+        return Err(MError::expression(format!(
+            "{argc} arguments were passed to a function which expects {expects}."
+        )));
+    }
+    Ok(())
 }

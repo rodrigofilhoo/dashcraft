@@ -71,7 +71,7 @@ use pbi_model::{
     Visual,
 };
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::drill::{DrillState, DrillStep, drill_filters_others, drill_levels, saved_drill};
 use super::filter::coerce_literal;
@@ -92,6 +92,175 @@ pub struct BookmarkEffect {
     pub states: IndexMap<String, InteractionState>,
     /// Parts of the bookmark that are not applied yet, one line each.
     pub not_applied: Vec<String>,
+}
+
+/// Captures `report` and its current [`InteractionState`] into a `bookmark 2.1.0`
+/// `explorationState` JSON object (`EX-BMK-001/002`).
+pub fn capture_bookmark(
+    report: &Report,
+    active_section: Option<&str>,
+    current: &dyn Fn(&Page) -> InteractionState,
+    target_visuals: Option<&[String]>,
+) -> Value {
+    let active_page = active_section
+        .and_then(|name| report.pages.iter().find(|p| p.name == name))
+        .or_else(|| report.pages.first());
+
+    let active_state = active_page.map(current).unwrap_or_default();
+
+    let expanded_targets: Option<std::collections::HashSet<String>> =
+        target_visuals.map(|targets| {
+            let mut set: std::collections::HashSet<String> = targets.iter().cloned().collect();
+            if let Some(page) = active_page {
+                let mut changed = true;
+                while changed {
+                    changed = false;
+                    for v in &page.visuals {
+                        if let Some(pg) = v.parent_group_name.as_deref()
+                            && set.contains(pg)
+                            && set.insert(v.name.clone())
+                        {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            set
+        });
+
+    let mut sections = Map::new();
+    let pages_to_capture: Vec<&Page> = match active_page {
+        Some(p) => vec![p],
+        None => Vec::new(),
+    };
+
+    for page in pages_to_capture {
+        let state = current(page);
+        let mut page_obj = Map::new();
+
+        if let Some(filters_val) = capture_filters(&page.filters, &state.filters.page) {
+            page_obj.insert("filters".to_owned(), filters_val);
+        }
+
+        let mut containers = Map::new();
+        let mut groups = Map::new();
+
+        for v in &page.visuals {
+            if let Some(ref targets) = expanded_targets
+                && !targets.contains(&v.name)
+            {
+                continue;
+            }
+            if v.is_group() {
+                let is_hidden = state
+                    .visibility
+                    .get(&v.name)
+                    .copied()
+                    .unwrap_or(v.is_hidden);
+                groups.insert(v.name.clone(), json!({ "isHidden": is_hidden }));
+                continue;
+            }
+
+            let mut single_visual = Map::new();
+            single_visual.insert("visualType".to_owned(), json!(v.visual_type));
+
+            let is_hidden = state
+                .visibility
+                .get(&v.name)
+                .copied()
+                .unwrap_or(v.is_hidden);
+            let mode = if is_hidden {
+                Some("hidden")
+            } else if state.spotlight.as_deref() == Some(v.name.as_str()) {
+                Some("spotlight")
+            } else if state.focus.as_ref().is_some_and(|f| f.visual == v.name) {
+                Some("maximize")
+            } else {
+                None
+            };
+            if let Some(m) = mode {
+                single_visual.insert("display".to_owned(), json!({ "mode": m }));
+            }
+
+            if is_slicer_type(&v.visual_type)
+                && let Ok(objs) =
+                    super::persist::slicer_objects(v, state.slicer_selections.get(&v.name))
+                && let Some(general) = objs.get("general")
+            {
+                single_visual.insert(
+                    "objects".to_owned(),
+                    json!({ "merge": { "general": general } }),
+                );
+            }
+
+            let mut container = Map::new();
+            container.insert("singleVisual".to_owned(), Value::Object(single_visual));
+            if let Some(vf) = capture_filters(
+                &v.filters,
+                state
+                    .filters
+                    .visuals
+                    .get(&v.name)
+                    .unwrap_or(&IndexMap::new()),
+            ) {
+                container.insert("filters".to_owned(), vf);
+            }
+            containers.insert(v.name.clone(), Value::Object(container));
+        }
+
+        page_obj.insert("visualContainers".to_owned(), Value::Object(containers));
+        if !groups.is_empty() {
+            page_obj.insert("visualContainerGroups".to_owned(), Value::Object(groups));
+        }
+        sections.insert(page.name.clone(), Value::Object(page_obj));
+    }
+
+    let mut root = Map::new();
+    root.insert("explorationVersion".to_owned(), json!("1.3"));
+    if let Some(p) = active_page {
+        root.insert("activeSection".to_owned(), json!(p.name));
+    }
+    if expanded_targets.is_none()
+        && let Some(rf) = capture_filters(&report.filters, &active_state.filters.report)
+    {
+        root.insert("filters".to_owned(), rf);
+    }
+    root.insert("sections".to_owned(), Value::Object(sections));
+    Value::Object(root)
+}
+
+fn capture_filters(
+    filters: &[Filter],
+    overrides: &IndexMap<String, Option<Condition>>,
+) -> Option<Value> {
+    if filters.is_empty() && overrides.is_empty() {
+        return None;
+    }
+    let mut by_name = Map::new();
+    for f in filters {
+        let cond = overrides
+            .get(&f.name)
+            .cloned()
+            .unwrap_or_else(|| f.condition.clone());
+        let mut entry = Map::new();
+        entry.insert("name".to_owned(), json!(f.name));
+        entry.insert("type".to_owned(), json!(f.kind.as_str()));
+        if let Some(c) = cond.as_ref()
+            && let Ok(def) = super::persist::filter_definition(c)
+        {
+            entry.insert("filter".to_owned(), def);
+        } else if let Some(raw_def) = f.raw.get("filter")
+            && !overrides.contains_key(&f.name)
+        {
+            entry.insert("filter".to_owned(), raw_def.clone());
+        }
+        by_name.insert(f.name.clone(), Value::Object(entry));
+    }
+    if by_name.is_empty() {
+        None
+    } else {
+        Some(json!({ "byName": by_name }))
+    }
 }
 
 /// Applies `bookmark` to `report`. `current` gives a page's current

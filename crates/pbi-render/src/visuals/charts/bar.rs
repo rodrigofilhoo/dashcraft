@@ -29,7 +29,7 @@ use super::labels::{
 };
 use super::legend::{Legend, LegendItem};
 use super::scale::{self, LinearScale};
-use super::{ChartCtx, ChartData, DIMMED_OPACITY, Stacking, line};
+use super::{ChartCtx, ChartData, DIMMED_OPACITY, PlotGeometry, Stacking, line, x_scale_from_axis};
 
 /// Gap between category labels and the plot.
 const CATEGORY_GAP: f64 = 9.0;
@@ -204,13 +204,24 @@ fn bar_color(cc: &ChartCtx<'_>, colors: &[Color], series: usize, category: usize
         .get(series)
         .copied()
         .unwrap_or_else(|| cc.resolver().data_color(series));
-    if cc.data.series.len() == 1 {
-        cc.data_point_colors()
-            .scoped_color(&cc.data.category_fields(category))
-            .unwrap_or(base)
-    } else {
-        base
+    let mut fields = cc.data.category_fields(category);
+    if let (Some(meta), Some(sv)) = (
+        &cc.data.series_meta,
+        cc.data
+            .series
+            .get(series)
+            .and_then(|s| s.series_value.as_ref()),
+    ) {
+        fields.push((meta, sv));
+        if let Some(c) = cc.data_point_colors().scoped_color(&fields) {
+            return c;
+        }
+    } else if cc.data.series.len() == 1
+        && let Some(c) = cc.data_point_colors().scoped_color(&fields)
+    {
+        return c;
     }
+    base
 }
 
 /// How a chart draws its bars: the selection's opacity per category
@@ -267,6 +278,14 @@ fn push_bar(
 
 /// Renders a horizontal bar chart.
 pub fn render_bar(cc: &ChartCtx<'_>, stacking: Stacking) -> Group {
+    render_bar_with_geometry(cc, stacking).0
+}
+
+/// Renders a horizontal bar chart and returns its computed [`PlotGeometry`].
+pub fn render_bar_with_geometry(
+    cc: &ChartCtx<'_>,
+    stacking: Stacking,
+) -> (Group, Option<PlotGeometry>) {
     let mut g = Group::new();
     let data = cc.data;
     let fonts = cc.fonts();
@@ -277,7 +296,7 @@ pub fn render_bar(cc: &ChartCtx<'_>, stacking: Stacking) -> Group {
         area = legend.draw(&mut g, area, fonts).plot;
     }
     if area.is_empty() {
-        return g;
+        return (g, None);
     }
     let (series, _) = split_series(data, false);
     let cat = AxisSettings::read(
@@ -295,7 +314,10 @@ pub fn render_bar(cc: &ChartCtx<'_>, stacking: Stacking) -> Group {
         true,
     );
     let style = number_style(data, &series, stacking);
-    let domain = val.apply_range(bar_domain(data, &series, stacking));
+    let domain = val.apply_range(
+        cc.shared_y_domain
+            .unwrap_or_else(|| bar_domain(data, &series, stacking)),
+    );
     let n = data.len();
 
     let title_w = if cat.show && cat.title.is_some() {
@@ -498,7 +520,18 @@ pub fn render_bar(cc: &ChartCtx<'_>, stacking: Stacking) -> Group {
         }
         g.push(lg);
     }
-    g
+    let c = count.max(1) as f64;
+    let y_scale = LinearScale::new((0.0, c), (y0 + 0.5 * step, y0 + (c + 0.5) * step));
+    (
+        g,
+        Some(PlotGeometry {
+            rect: plot,
+            horizontal: true,
+            x_scale,
+            y_scale,
+            secondary_y_scale: None,
+        }),
+    )
 }
 
 /// Places a horizontal bar's data label: after the bar end when there is
@@ -578,6 +611,15 @@ fn inside_style(style: &TextStyle, bar: Color) -> TextStyle {
 /// Renders a column chart (vertical bars); with `combo`, `Y2` series are
 /// drawn as lines on a secondary axis.
 pub fn render_column(cc: &ChartCtx<'_>, stacking: Stacking, combo: bool) -> Group {
+    render_column_with_geometry(cc, stacking, combo).0
+}
+
+/// Renders a column chart and returns its computed [`PlotGeometry`].
+pub fn render_column_with_geometry(
+    cc: &ChartCtx<'_>,
+    stacking: Stacking,
+    combo: bool,
+) -> (Group, Option<PlotGeometry>) {
     let mut g = Group::new();
     let data = cc.data;
     let fonts = cc.fonts();
@@ -587,10 +629,12 @@ pub fn render_column(cc: &ChartCtx<'_>, stacking: Stacking, combo: bool) -> Grou
         area = legend.draw(&mut g, area, fonts).plot;
     }
     if area.is_empty() {
-        return g;
+        return (g, None);
     }
     let (bars_idx, lines_idx) = split_series(data, combo);
-    let domain = bar_domain(data, &bars_idx, stacking);
+    let domain = cc
+        .shared_y_domain
+        .unwrap_or_else(|| bar_domain(data, &bars_idx, stacking));
     let domain2 = (!lines_idx.is_empty()).then(|| {
         let values = lines_idx
             .iter()
@@ -704,5 +748,14 @@ pub fn render_column(cc: &ChartCtx<'_>, stacking: Stacking, combo: bool) -> Grou
             cc, &layout, &lines_idx, &colors, scale, false, false,
         ));
     }
-    g
+    (
+        g,
+        Some(PlotGeometry {
+            rect: layout.plot,
+            horizontal: false,
+            x_scale: x_scale_from_axis(&layout.x),
+            y_scale: layout.y.scale,
+            secondary_y_scale: layout.y2.as_ref().map(|a| a.scale),
+        }),
+    )
 }

@@ -83,6 +83,8 @@ pub(super) fn register(b: &mut Builder) {
     b.func("List.MatchesAny", &["list", "condition"], matches_any);
     b.func("List.MatchesAll", &["list", "condition"], matches_all);
     b.func("List.Zip", &["lists"], zip);
+    b.func("List.FindText", &["list", "text"], find_text);
+    b.func("List.Random", &["count", "?seed"], random_list);
     b.func("List.Repeat", &["list", "count"], repeat);
     b.func(
         "List.Generate",
@@ -1284,4 +1286,33 @@ fn position_of_any(it: &Interp, args: &[Value]) -> Result<Value, MError> {
         Some(2.0) => list_of(positions.into_iter().map(Value::Number).collect()),
         _ => Value::Number(positions.first().copied().unwrap_or(-1.0)),
     })
+}
+
+fn find_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let list = items(it, req_list(args, 0)?)?;
+    let needle = super::args::req_text(args, 1)?;
+    let mut out = Vec::new();
+    for item in list {
+        if let Some(s) = item.as_text()
+            && s.contains(needle)
+        {
+            out.push(item);
+        }
+    }
+    Ok(list_of(out))
+}
+
+fn random_list(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let count = super::args::int_arg(args, 0)?.unwrap_or(0).max(0) as usize;
+    let seed = super::args::int_arg(args, 1)?.unwrap_or(1) as u64;
+    let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut out = Vec::with_capacity(count.min(100_000));
+    for _ in 0..count.min(100_000) {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let frac = ((state >> 11) as f64) / ((1u64 << 53) as f64);
+        out.push(Value::Number(frac));
+    }
+    Ok(list_of(out))
 }

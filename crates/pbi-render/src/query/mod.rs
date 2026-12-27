@@ -163,6 +163,7 @@ pub mod persist;
 mod plan;
 pub mod reduction;
 pub mod relative;
+pub mod selection_mechanics;
 pub mod semantic;
 pub mod sparkline;
 pub mod tooltip;
@@ -177,7 +178,7 @@ use pbi_session::{RevisionSnapshot, Session};
 use serde::Serialize;
 
 pub use crate::dataview::{DataView, QueryWarning, WarningScope};
-pub use bookmark::{BookmarkEffect, apply_bookmark};
+pub use bookmark::{BookmarkEffect, apply_bookmark, capture_bookmark};
 pub use drill::{
     DrillAction, DrillInfo, DrillState, DrillStep, drill, drill_filters_others, drill_info,
     drill_levels, drill_state, saved_drill,
@@ -197,6 +198,7 @@ pub use interaction::{
 };
 pub use persist::{filter_definition, filter_with, slicer_objects};
 pub use reduction::QueryReduction;
+pub use selection_mechanics::SELECTION_LIMIT;
 pub use semantic::TopNSpec;
 pub use tooltip::{TooltipPage, tooltip_page, tooltip_state, visual_tooltip_page};
 
@@ -478,6 +480,12 @@ impl QueryEnv {
         state: &InteractionState,
         limits: &QueryLimits,
     ) -> Result<DataView, VisualQueryError> {
+        if visual.visual_type == "textbox"
+            && let Some(dv) =
+                evaluate_textbox_dynamic_values(self, report, page, visual, state, limits)
+        {
+            return Ok(dv);
+        }
         let sorted = match state.sort.get(&visual.name) {
             Some(sort) if *sort != visual.sort => {
                 let mut sorted = visual.clone();
@@ -564,6 +572,94 @@ impl QueryEnv {
             .map(pbi_dax::VirtualTable::rows)
             .unwrap_or_default())
     }
+}
+
+/// Evaluates any dynamic DAX runs (`valueDefinition.daxExpression`) in a textbox visual,
+/// returning a 1-row `DataView::Table` with one column per dynamic run (or `None` if static).
+fn evaluate_textbox_dynamic_values(
+    env: &QueryEnv,
+    report: &Report,
+    page: &Page,
+    visual: &Visual,
+    state: &InteractionState,
+    limits: &QueryLimits,
+) -> Option<DataView> {
+    let specs = pbi_pbir::textbox::paragraphs_from_objects(&visual.objects);
+    let mut exprs: Vec<(String, Option<String>)> = Vec::new();
+    for p in &specs {
+        for r in &p.text_runs {
+            if let Some(dax) = r
+                .dax_expression
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                exprs.push((dax.to_owned(), r.format_string.clone()));
+            }
+        }
+    }
+    if exprs.is_empty() {
+        return None;
+    }
+
+    let (filter, warnings) = env.page_filter_context(report, page, visual, state);
+    let eval_ctx = env.eval_context(&filter, limits);
+    let mut metadata = Vec::with_capacity(exprs.len());
+    let mut cells = Vec::with_capacity(exprs.len());
+
+    for (idx, (dax, fmt)) in exprs.into_iter().enumerate() {
+        let query = format!("EVALUATE ROW(\"v\", {dax})");
+        let (val, formatted) = match eval_ctx.evaluate_query(&query) {
+            Ok(tables) => {
+                let raw = tables
+                    .first()
+                    .and_then(|t| t.rows().first().and_then(|row| row.first()).cloned())
+                    .unwrap_or(Value::Blank);
+                let text = if raw.is_blank() {
+                    String::new()
+                } else {
+                    pbi_dax::format_value(&raw, fmt.as_deref(), &env.culture)
+                };
+                (raw, text)
+            }
+            Err(err) => (Value::Blank, format!("⚠ {err}")),
+        };
+        metadata.push(crate::dataview::ColumnMeta {
+            roles: vec!["Values".to_owned()],
+            query_ref: format!("textbox_dyn_{idx}"),
+            display_name: format!("Value {idx}"),
+            source: crate::dataview::FieldRef {
+                kind: crate::dataview::FieldRefKind::Other,
+                entity: None,
+                property: None,
+                aggregation: None,
+                hierarchy: None,
+                source_name: dax.clone(),
+            },
+            is_measure: true,
+            format_string: fmt,
+            data_type: Some(pbi_model::DataType::String),
+            expression: Some(dax),
+            sort: None,
+            sort_order: None,
+            hidden: false,
+        });
+        cells.push(crate::dataview::CellValue::new(val, formatted));
+    }
+
+    let col_indices: Vec<usize> = (0..metadata.len()).collect();
+    Some(DataView {
+        kind: crate::dataview::DataViewKind::Table,
+        metadata,
+        table: Some(crate::dataview::TableData {
+            columns: col_indices,
+            rows: vec![cells],
+            totals: None,
+            hidden: Vec::new(),
+        }),
+        warnings,
+        ..DataView::default()
+    })
 }
 
 /// Evaluates one visual: its projections under the report, page and visual

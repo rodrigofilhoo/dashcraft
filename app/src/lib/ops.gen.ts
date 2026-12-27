@@ -159,6 +159,19 @@ export interface AiSuggestedVisual {
 
 export type AlignDirectionParam = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'
 
+export interface AnalyticsItemOut {
+  id: string
+  config: { [key: string]: never }
+}
+
+export type AnalyticsKindParam = 'constant' | 'min' | 'max' | 'average' | 'median' | 'percentile' | 'trend' | 'errorBars' | 'forecast' | 'anomalies'
+
+export interface AnalyticsLineOut {
+  id: string
+  kind: AnalyticsKindParam
+  config: { [key: string]: never }
+}
+
 export interface ApiKeyClearParams {
   /** Provider id. */
   provider: string
@@ -197,6 +210,44 @@ export interface ApplyEditsParams {
   label?: string | null
 }
 
+/** Result of a document edit or history operation. */
+export interface AutoBindFieldOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /**
+   * The calculated tables and columns the edit recomputed over the
+   * loaded data, in order (absent when none); a failed one has no values
+   * until an edit or a refresh computes it again.
+   */
+  recalculated?: RecalculatedOut[]
+  /**
+   * `doc.applyEdits`: problems that did not stop the edits (a measure's
+   * DAX that does not parse); absent when none.
+   */
+  warnings?: string[]
+  visualId: number
+  visualName: string
+  visualType: string
+  role: string
+}
+
+export interface AutoBindFieldParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  table: string
+  field: string
+  /** `"column"` or `"measure"`. */
+  fieldKind: string
+  /** Optional drop coordinates when creating a new visual on the empty canvas. */
+  position?: DropPositionParam | null
+}
+
 /** One step of a batch. */
 export interface BatchStep {
   /** Command id. */
@@ -228,7 +279,9 @@ export interface BatchStepResult {
 export interface BookmarkCreateParams {
   docId: string
   report?: string | null
-  displayName: string
+  displayName?: string | null
+  page?: string | null
+  selectedVisuals?: string[] | null
   options?: JsonValue
   explorationState?: JsonValue
 }
@@ -253,6 +306,8 @@ export interface BookmarkOut {
   displayName: string
   /** Display name of its group, if any. */
   group?: string | null
+  /** Internal name of its group, if any. */
+  groupId?: string | null
   /** Internal name of the page it shows (none: it keeps the current page). */
   page?: string | null
   pageDisplayName?: string | null
@@ -260,6 +315,10 @@ export interface BookmarkOut {
   data: boolean
   /** It applies visibility, sort and drill state ("Display"). */
   display: boolean
+  /** It navigates to the captured page ("Current page"). */
+  currentPage: boolean
+  /** It applies only to `targetVisuals` ("Selected visuals"). */
+  applyOnlyToTargetVisuals: boolean
   /** Visuals it applies to ("Selected visuals"); empty: all visuals. */
   targetVisuals: string[]
 }
@@ -271,10 +330,39 @@ export interface BookmarkRenameParams {
   newName: string
 }
 
+export interface BookmarkReorderParams {
+  docId: string
+  report?: string | null
+  orderedIds: string[]
+  groupId?: string | null
+}
+
+export interface BookmarkSetOptionsParams {
+  docId: string
+  report?: string | null
+  bookmark: string
+  captureData?: boolean | null
+  captureDisplay?: boolean | null
+  captureCurrentPage?: boolean | null
+  targetVisuals?: BookmarkTargetVisualsParam | null
+}
+
+export type BookmarkTargetVisualsParam = 'all' | {
+  selected: string[]
+}
+
+export interface BookmarkUngroupParams {
+  docId: string
+  report?: string | null
+  groupId: string
+}
+
 export interface BookmarkUpdateParams {
   docId: string
   report?: string | null
   bookmark: string
+  page?: string | null
+  selectedVisuals?: string[] | null
   options?: JsonValue
   explorationState?: JsonValue
 }
@@ -432,6 +520,8 @@ export interface CanvasChangeOut {
   page: CanvasPageOut | null
   /** What a clicked button asks the caller to do. */
   action?: CanvasAction | null
+  /** Currently selected data points across visuals after the click. */
+  selectedPoints?: SelectedPointOut[]
 }
 
 export interface CanvasClearParams {
@@ -462,7 +552,14 @@ export interface CanvasClickParams {
   hitId?: string | null
   /** Ctrl (⌘) held: add to / remove from the selection. */
   ctrl?: boolean
+  /** Alias for `ctrl` (`Ctrl+Click` / `Cmd+Click` multi-point additive selection). */
+  additive?: boolean
   shift?: boolean
+  /**
+   * When `true`, plain clicks on action buttons select them for editing; only `Ctrl+Click`
+   * executes the button action (matching Power BI Desktop edit mode).
+   */
+  editMode?: boolean
   /** Return the page even when nothing changed (default `true`). */
   renderUnchanged?: boolean
 }
@@ -848,6 +945,12 @@ export interface CanvasVisualOut {
   queryMicros: number
   /** Render wall time in microseconds (Performance Analyzer). */
   renderMicros: number
+  /** Whether the visual header toolbar should be shown on hover (`visualHeader.show`, default `true`). */
+  showHeader: boolean
+  /** Human-readable summaries of active filters affecting this visual (for the visual header filter icon). */
+  activeFilters?: string[]
+  /** Small Multiples pagination/scroll info when the visual has a `Rows` facet field. */
+  smallMultiples?: SmallMultiplesPaginationOut | null
 }
 
 export interface CanvasVisualParams {
@@ -895,6 +998,13 @@ export type CardinalityParam = 'one' | 'many'
 
 /** What a command is about; groups the catalog. */
 export type Category = 'meta' | 'workspace' | 'inspect' | 'lint' | 'data' | 'dax' | 'm' | 'tmdl' | 'render' | 'canvas' | 'export' | 'convert' | 'transform' | 'edit' | 'ai' | 'net'
+
+export interface CellLoadErrorOut {
+  rowIndex: number
+  column: string
+  reason: string
+  message: string
+}
 
 /** One chat message. */
 export interface ChatMessage {
@@ -959,6 +1069,11 @@ export interface ClipboardPayload {
   legacyContainers?: JsonValue[] | null
 }
 
+export interface CloseAndApplyTableErrorOut {
+  table: string
+  message: string
+}
+
 /** Result of `model.column.create`. */
 export interface ColumnCreateOut {
   changed: boolean
@@ -981,6 +1096,11 @@ export interface ColumnCreateOut {
    * given).
    */
   dataTypeInferred: boolean
+}
+
+export interface ColumnExampleParam {
+  rowIndex: number
+  expected: string
 }
 
 /** An applied column filter. */
@@ -1170,7 +1290,16 @@ export interface CommandsListParams {
 /** Parquet compression. */
 export type CompressionParam = 'zstd' | 'snappy' | 'none'
 
-export type ConditionalModeParam = 'gradient' | 'rules' | 'fieldValue' | 'dataBars'
+export interface ConditionalClauseParam {
+  column: string
+  operator: string
+  value: string
+  valueIsColumn?: boolean
+  output: string
+  outputIsColumn?: boolean
+}
+
+export type ConditionalModeParam = 'gradient' | 'rules' | 'fieldValue' | 'dataBars' | 'icons' | 'webUrl' | 'textExpression'
 
 export interface ConditionalRuleCaseParam {
   operator: string
@@ -1275,6 +1404,36 @@ export interface ContextMenuOut {
    * header and value rows.
    */
   copySelection?: string | null
+}
+
+export type ControlKindOut = {
+  kind: 'color'
+} | {
+  kind: 'enum'
+  options: EnumOptionOut[]
+} | {
+  kind: 'font'
+} | {
+  kind: 'slider'
+  min: number
+  max: number
+  step: number
+} | {
+  kind: 'image'
+} | {
+  kind: 'toggle'
+} | {
+  kind: 'number'
+} | {
+  kind: 'text'
+} | {
+  kind: 'fxColor'
+} | {
+  kind: 'fxText'
+} | {
+  kind: 'fxIcon'
+} | {
+  kind: 'fxUrl'
 }
 
 export interface ConvertPbipOut {
@@ -2429,6 +2588,32 @@ export interface DocListOut {
   documents: DocSummary[]
 }
 
+export interface DocNewOut {
+  /** The new document id (`d1`, …). */
+  docId: string
+  /** Initial document revision. */
+  revision: number
+  /** Always `true` until saved via `doc.saveAs`. */
+  dirty: boolean
+  /** Report display name. */
+  reportName: string
+  /** Internal name of the initial page (`ReportSection1`). */
+  pageId: string
+  /** Display name of the initial page (`Page 1`). */
+  pageName: string
+}
+
+export interface DocNewParams {
+  /** Optional report / project name (defaults to `Untitled` / `Untitled (N)`). */
+  name?: string | null
+  /** Optional built-in theme id (defaults to base theme `CY26SU08`). */
+  themeId?: string | null
+  /** Optional first page width in page units (default `1280`). */
+  pageWidth?: number | null
+  /** Optional first page height in page units (default `720`). */
+  pageHeight?: number | null
+}
+
 export interface DocOpenParams {
   /**
    * File or folder: `.pbip`, `.pbix`, `.pbit`, `*.SemanticModel`,
@@ -2554,6 +2739,8 @@ export interface DocSummary {
   reports: ReportBrief[]
   /** Reader diagnostics. */
   diagnostics: DiagnosticCounts
+  /** `true` when backed by a file or folder on disk (`false` for an unsaved `doc.new`). */
+  hasDiskPath: boolean
 }
 
 /** Result of a document edit or history operation. */
@@ -2700,6 +2887,11 @@ export interface DrillthroughTargetsOut {
    * order; empty for other hits.
    */
   targets: DrillthroughTargetOut[]
+}
+
+export interface DropPositionParam {
+  x: number
+  y: number
 }
 
 /** One reversible edit accepted by `doc.applyEdits`. */
@@ -2850,6 +3042,11 @@ export interface EnterDataColumnParam {
   dataType?: string | null
 }
 
+export interface EnumOptionOut {
+  value: string
+  label: string
+}
+
 export interface EvaluateMeasureOut {
   /** Semantic document revision captured with the query engine snapshot. */
   documentRevision: number
@@ -2937,6 +3134,85 @@ export interface ExportModelParams {
   title?: string | null
   /** Replace an existing file. */
   overwrite?: boolean
+}
+
+export interface ExportPdfOut {
+  outputPath: string
+  pageCount: number
+  bytesWritten: number
+  warnings?: string[]
+}
+
+export interface ExportPdfParams {
+  docId: string
+  report?: string | null
+  outputPath: string
+  overwrite?: boolean
+  pages?: string[] | null
+  includeHidden?: boolean
+  useCurrentState?: boolean
+  /** Place the active page first before remaining visible pages (default `true`). */
+  currentPageFirst?: boolean
+  /** Active page name or display name used when `currentPageFirst` is `true`. */
+  activePage?: string | null
+  /** Optional fixed RFC3339 timestamp for deterministic `/CreationDate`. */
+  now?: string | null
+  dpi?: number | null
+  layout?: LayoutMode
+}
+
+export interface ExportPptxOut {
+  outputPath: string
+  slideCount: number
+  bytesWritten: number
+  warnings?: string[]
+}
+
+export interface ExportPptxParams {
+  docId: string
+  report?: string | null
+  outputPath: string
+  overwrite?: boolean
+  pages?: string[] | null
+  includeHidden?: boolean
+  useCurrentState?: boolean
+  /** Place the active page first before remaining visible pages (default `true`). */
+  currentPageFirst?: boolean
+  /** Active page name or display name used when `currentPageFirst` is `true`. */
+  activePage?: string | null
+  /** Prepend a cover slide with report title and export timestamp. */
+  coverSlide?: boolean
+  /** Optional fixed RFC3339 timestamp for deterministic `docProps/core.xml` and cover slide. */
+  now?: string | null
+  dpi?: number | null
+  layout?: LayoutMode
+}
+
+export interface ExportPrintOut {
+  outputPath: string
+  printJobDir: string
+  pageCount: number
+  bytesWritten: number
+  opened: boolean
+  warnings?: string[]
+}
+
+export interface ExportPrintParams {
+  docId: string
+  report?: string | null
+  /** Parent directory where `print-job-<id>/<report>.pdf` is written (defaults to `target/tmp`). */
+  outputDir?: string | null
+  pages?: string[] | null
+  includeHidden?: boolean
+  useCurrentState?: boolean
+  /** Place the active page first before remaining visible pages (default `true`). */
+  currentPageFirst?: boolean
+  /** Active page name or display name used when `currentPageFirst` is `true`. */
+  activePage?: string | null
+  dpi?: number | null
+  layout?: LayoutMode
+  /** Open the generated PDF in the OS default viewer after 500 ms. */
+  openAfterExport?: boolean
 }
 
 export interface ExportTableOut {
@@ -3113,6 +3389,71 @@ export interface FileChangeOut {
   change: FileChangeKind
 }
 
+export interface FilterClearAllParams {
+  docId: string
+  report?: string | null
+  scope: FilterScopeParam
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+}
+
+/** Result of a document edit or history operation. */
+export interface FilterCreateOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /**
+   * The calculated tables and columns the edit recomputed over the
+   * loaded data, in order (absent when none); a failed one has no values
+   * until an edit or a refresh computes it again.
+   */
+  recalculated?: RecalculatedOut[]
+  /**
+   * `doc.applyEdits`: problems that did not stop the edits (a measure's
+   * DAX that does not parse); absent when none.
+   */
+  warnings?: string[]
+  filterName: string
+}
+
+export interface FilterCreateParams {
+  docId: string
+  report?: string | null
+  scope: FilterScopeParam
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  table: string
+  field: string
+  fieldKind?: FilterFieldKindParam
+  filterType: FilterTypeParam
+  config?: JsonValue
+  displayName?: string | null
+  isLocked?: boolean
+  isHidden?: boolean
+  requireSingleSelection?: boolean
+  isInvertedSelectionMode?: boolean
+  howCreated?: string | null
+}
+
+export interface FilterDeleteParams {
+  docId: string
+  report?: string | null
+  scope: FilterScopeParam
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  filterName: string
+}
+
+/** Kind of model field targeted by a filter card. */
+export type FilterFieldKindParam = 'column' | 'measure' | 'hierarchyLevel'
+
 export interface FilterOut {
   name: string
   displayName?: string | null
@@ -3130,10 +3471,87 @@ export interface FilterOut {
   howCreated?: string | null
 }
 
+export interface FilterReorderParams {
+  docId: string
+  report?: string | null
+  scope: FilterScopeParam
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  orderedNames: string[]
+}
+
+/** Filter container scope. */
+export type FilterScopeParam = 'report' | 'page' | 'visual'
+
+export interface FilterSetSortOrderParams {
+  docId: string
+  report?: string | null
+  scope: FilterScopeParam
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  sortOrder: FilterSortOrderParam
+}
+
+/** Filter pane sort order for a scope. */
+export type FilterSortOrderParam = 'ascending' | 'descending' | 'custom'
+
 /** A filter specification: column filters (AND) plus what was not applied. */
 export interface FilterSpecOut {
   filters: ColumnFilterOut[]
   unsupported: UnsupportedFilterOut[]
+}
+
+/** Filter card type. */
+export type FilterTypeParam = 'categorical' | 'advanced' | 'topN' | 'relativeDate' | 'relativeTime' | 'tuple'
+
+export interface FilterUpdateParams {
+  docId: string
+  report?: string | null
+  scope: FilterScopeParam
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  filterName: string
+  filterType?: FilterTypeParam | null
+  config?: JsonValue
+  clearCondition?: boolean
+  displayName?: string | null
+  isLocked?: boolean | null
+  isHidden?: boolean | null
+  requireSingleSelection?: boolean | null
+  isInvertedSelectionMode?: boolean | null
+}
+
+export interface FilterValueItemOut {
+  value: JsonValue
+  label: string
+  count: number
+}
+
+export interface FilterValuesOut {
+  values: FilterValueItemOut[]
+  totalDistinct: number
+  hasMore: boolean
+}
+
+export interface FilterValuesParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  table: string
+  column: string
+  search?: string | null
+  offset?: number | null
+  limit?: number | null
+  applyContextFilters?: boolean | null
 }
 
 /** One finding. */
@@ -3202,6 +3620,9 @@ export interface FormatPropertyCatalogOut {
   kind: string
   supportsFx: boolean
   suppressFormatPainter: boolean
+  controlKind: ControlKindOut
+  unit?: string | null
+  defaultHint?: string | null
 }
 
 export interface GenerateMeasureOut {
@@ -3368,6 +3789,9 @@ export interface ItemsOut {
 
 /** Where an API key came from. */
 export type KeySource = 'notRequired' | 'keychain' | 'environment' | 'missing'
+
+/** Layout mode for rendering (`desktop` or `mobile`). */
+export type LayoutMode = 'desktop' | 'mobile'
 
 export interface LevelOut {
   name: string
@@ -3824,6 +4248,28 @@ export interface MeasuresValuesParams {
 export interface MemberPositionOut {
   visual: string
   position: PositionOut
+}
+
+export interface MobileRectDto {
+  name: string
+  x: number
+  y: number
+  width: number
+  height: number
+  z: number
+  tabOrder?: number | null
+  hidden: boolean
+}
+
+export interface MobileRectParam {
+  name: string
+  x: number
+  y: number
+  width: number
+  height: number
+  z?: number | null
+  tabOrder?: number | null
+  hidden?: boolean
 }
 
 export interface ModelCalcGroupCreateParams {
@@ -4300,6 +4746,21 @@ export interface OtherItemOut {
   itemType: string
 }
 
+export interface PageBindingFieldInput {
+  table: string
+  field: string
+  fieldKind?: string | null
+  asAggregation?: boolean | null
+}
+
+export type PageBindingTypeParam = 'normal' | 'tooltip' | 'drillthrough'
+
+export interface PageCanvasLayerParam {
+  color?: string | null
+  transparency?: number | null
+  extra?: { [key: string]: never } | null
+}
+
 export interface PageCreateParams {
   docId: string
   report?: string | null
@@ -4357,6 +4818,13 @@ export interface PageFormatSetParams {
   isColor?: boolean
 }
 
+export interface PageGetMobileLayoutParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+}
+
 /** A page of a report. */
 export interface PageInfoOut {
   /** 1-based position. */
@@ -4372,6 +4840,16 @@ export interface PageInfoOut {
   visuals: number
   /** Page-level filters. */
   filters: number
+}
+
+export interface PageMobileLayoutOut {
+  page: string
+  placed: MobileRectDto[]
+  unplacedVisualIds: string[]
+  canvasWidth: number
+  canvasHeight: number
+  viewportHeight: number
+  maxCanvasHeight: number
 }
 
 export interface PageOut {
@@ -4413,6 +4891,29 @@ export interface PageReorderParams {
   pageOrder: number[]
 }
 
+export interface PageSetBindingParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  bindingType: PageBindingTypeParam
+  fields?: PageBindingFieldInput[]
+  crossReport?: boolean | null
+  keepAllFilters?: boolean | null
+}
+
+export interface PageSetCanvasParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  preset?: PageSizePresetParam | null
+  width?: number | null
+  height?: number | null
+  background?: PageCanvasLayerParam | null
+  wallpaper?: PageCanvasLayerParam | null
+}
+
 export interface PageSetMobileLayoutParams {
   docId: string
   report?: string | null
@@ -4420,6 +4921,12 @@ export interface PageSetMobileLayoutParams {
   pageId?: number | null
   /** Mobile layout JSON (`{ visuals: [{ name, x, y, width, height, hidden }] }`), or null to clear. */
   layout?: JsonValue
+  /** Placed mobile rectangles (alternative to `layout`). */
+  placed?: MobileRectParam[] | null
+  /** Automatically stack visible visuals in desktop reading order. */
+  autoStack?: boolean
+  /** Account for stylable visual header height during `autoStack` (default `true`). */
+  stylableHeader?: boolean | null
 }
 
 export interface PageSetVisibilityParams {
@@ -4429,6 +4936,8 @@ export interface PageSetVisibilityParams {
   pageId?: number | null
   hidden: boolean
 }
+
+export type PageSizePresetParam = '16:9' | '4:3' | 'letter' | 'tooltip' | 'custom'
 
 export interface PaginatedReportOut {
   /** RDL schema, e.g. `2016/01`. */
@@ -4575,7 +5084,7 @@ export interface PreviewLocalSourceOut {
 
 export interface PreviewLocalSourceParams {
   docId: string
-  /** `csv`, `excel`, `json`, `xml`, `parquet`, `folder`. */
+  /** `csv`, `excel`, `json`, `xml`, `parquet`, `folder`, `pdf`. */
   kind: string
   path: string
   maxRows?: number | null
@@ -4590,6 +5099,13 @@ export interface PreviewPeopleParams {
   column: string
   /** Distinct samples returned (default 50, at most 200). */
   limit?: number
+}
+
+export interface PrivacySourceOut {
+  sourceKey: string
+  kind: string
+  displayName: string
+  level: string
 }
 
 export interface ProjectionAddParams {
@@ -4761,6 +5277,36 @@ export interface QnaSynonymEntry {
   terms: string[]
 }
 
+export interface QueryAddConditionalColumnParams {
+  docId: string
+  query: string
+  newColumnName: string
+  clauses: ConditionalClauseParam[]
+  elseValue: string
+  elseIsColumn?: boolean
+}
+
+export interface QueryAddIndexColumnParams {
+  docId: string
+  query: string
+  newColumnName?: string | null
+  start?: number | null
+  increment?: number | null
+}
+
+export interface QueryAppendOut {
+  revision: number
+  queryName: string
+  stepName: string
+  mExpression: string
+}
+
+export interface QueryAppendParams {
+  docId: string
+  queries: string[]
+  asNewQuery?: string | null
+}
+
 export interface QueryApplyTransformOut {
   mExpression: string
   steps: QueryStepOut[]
@@ -4769,6 +5315,43 @@ export interface QueryApplyTransformOut {
 export interface QueryApplyTransformParams {
   mExpression: string
   transform: JsonValue
+}
+
+export interface QueryCloneOut {
+  revision: number
+  queryName: string
+}
+
+export interface QueryCloneParams {
+  docId: string
+  sourceQuery: string
+  newName: string
+}
+
+export interface QueryCloseAndApplyOut {
+  revision: number
+  refreshedTables: string[]
+  totalErrorRows: number
+  errors: CloseAndApplyTableErrorOut[]
+}
+
+export interface QueryCloseAndApplyParams {
+  docId: string
+  applyChanges: boolean
+  snapshotRevision?: number | null
+}
+
+export interface QueryColumnFromExamplesInferOut {
+  inferredMExpression: string
+  previewValues: Array<string | null>
+  confidence: number
+}
+
+export interface QueryColumnFromExamplesInferParams {
+  docId: string
+  query: string
+  sourceColumns?: string[] | null
+  examples: ColumnExampleParam[]
 }
 
 export interface QueryColumnOut {
@@ -4817,6 +5400,29 @@ export interface QueryDeleteParams {
   name: string
 }
 
+export interface QueryDepEdgeOut {
+  from: string
+  to: string
+}
+
+export interface QueryDepNodeOut {
+  id: string
+  kind: string
+  loadEnabled: boolean
+  queryGroup?: string | null
+  sourceKind?: string | null
+  sourcePath?: string | null
+}
+
+export interface QueryDependenciesOut {
+  nodes: QueryDepNodeOut[]
+  edges: QueryDepEdgeOut[]
+}
+
+export interface QueryDependenciesParams {
+  docId: string
+}
+
 export interface QueryEnterDataOut {
   table: string
   rows: number
@@ -4836,6 +5442,8 @@ export interface QueryEntryOut {
   name: string
   /** `table` (M-partitioned table) or `expression` (shared query / parameter). */
   targetKind: string
+  enableLoad: boolean
+  includeInReportRefresh: boolean
   isParameter: boolean
   parameterType?: string | null
   queryGroup?: string | null
@@ -4845,12 +5453,85 @@ export interface QueryEntryOut {
   steps: QueryStepOut[]
 }
 
+export interface QueryErrorsListOut {
+  tables: TableLoadErrorsOut[]
+}
+
+export interface QueryErrorsListParams {
+  docId: string
+  query?: string | null
+}
+
+export interface QueryFuzzyMergeParam {
+  threshold?: number | null
+  ignoreCase?: boolean | null
+  ignoreSpace?: boolean | null
+  numberOfMatches?: number | null
+  similarityColumnName?: string | null
+  culture?: string | null
+  transformationTable?: string | null
+}
+
+export type QueryGroupAction = 'create' | 'rename' | 'delete'
+
+export interface QueryGroupManageOut {
+  revision: number
+  groups: QueryGroupOut[]
+}
+
+export interface QueryGroupManageParams {
+  docId: string
+  action: QueryGroupAction
+  folder: string
+  newFolder?: string | null
+  description?: string | null
+}
+
+export interface QueryGroupOut {
+  id: number
+  folder: string
+  description?: string | null
+}
+
 export interface QueryListOut {
   queries: QueryEntryOut[]
+  groups: QueryGroupOut[]
 }
 
 export interface QueryListParams {
   docId: string
+}
+
+export type QueryMergeJoinKindParam = 'leftOuter' | 'rightOuter' | 'fullOuter' | 'inner' | 'leftAnti' | 'rightAnti'
+
+export interface QueryMergeOut {
+  revision: number
+  queryName: string
+  stepName: string
+  mExpression: string
+}
+
+export interface QueryMergeParams {
+  docId: string
+  leftQuery: string
+  rightQuery: string
+  leftKeys: string[]
+  rightKeys: string[]
+  joinKind: QueryMergeJoinKindParam
+  newColumnName?: string | null
+  fuzzy?: QueryFuzzyMergeParam | null
+  asNewQuery?: string | null
+}
+
+export type QueryPivotAggregationParam = 'sum' | 'count' | 'min' | 'max' | 'avg' | 'median' | 'dontAggregate'
+
+export interface QueryPivotParams {
+  docId: string
+  query: string
+  namesColumn: string
+  valuesColumn: string
+  aggregation: QueryPivotAggregationParam
+  pivotValues?: string[] | null
 }
 
 export interface QueryPreviewOut {
@@ -4872,6 +5553,46 @@ export interface QueryPreviewParams {
   includeProfiles?: boolean
 }
 
+export interface QueryPrivacyListParams {
+  docId: string
+}
+
+export interface QueryPrivacyOut {
+  revision: number
+  globalMode: string
+  sources: PrivacySourceOut[]
+}
+
+export interface QueryPrivacySetParams {
+  docId: string
+  sourceKey?: string | null
+  level?: string | null
+  globalMode?: string | null
+}
+
+export interface QuerySetPropertiesOut {
+  revision: number
+  queryName: string
+  targetKind: string
+  enableLoad: boolean
+  includeInReportRefresh: boolean
+}
+
+export interface QuerySetPropertiesParams {
+  docId: string
+  query: string
+  queryGroup?: string | null
+  enableLoad?: boolean | null
+  includeInReportRefresh?: boolean | null
+  description?: string | null
+}
+
+export interface QueryStepMutationOut {
+  revision: number
+  stepName: string
+  mExpression: string
+}
+
 export interface QueryStepOut {
   name: string
   formula: string
@@ -4884,6 +5605,17 @@ export interface QueryStepsOut {
 
 export interface QueryStepsParams {
   mExpression: string
+}
+
+export type QueryUnpivotModeParam = 'selected' | 'other' | 'onlySelected'
+
+export interface QueryUnpivotParams {
+  docId: string
+  query: string
+  mode: QueryUnpivotModeParam
+  columns: string[]
+  attributeName?: string | null
+  valueName?: string | null
 }
 
 export interface QueryUpdateOut {
@@ -5380,6 +6112,8 @@ export interface RenderPageParams {
   outputPath?: string | null
   /** Replace an existing `outputPath`. */
   overwrite?: boolean
+  /** Layout mode: `desktop` (default) or `mobile` (9:16). */
+  layout?: LayoutMode
 }
 
 export interface RenderVisualParams {
@@ -5712,8 +6446,26 @@ export interface SecurityViewAsParams {
   customData?: string | null
 }
 
+/** One selected data point returned by `canvas.click`. */
+export interface SelectedPointOut {
+  visual: string
+  fields: JsonValue[][]
+}
+
 /** Kind of a Filters pane selection card. */
 export type SelectionKind = 'slicer' | 'crossFilter' | 'drillthrough'
+
+export interface SelectionMoveInTreeParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visuals?: string[]
+  visualIds?: number[]
+  targetGroup?: string | null
+  targetGroupId?: number | null
+  merge?: boolean
+}
 
 /** A slicer selection or the cross-filter, as a Filters pane card. */
 export interface SelectionOut {
@@ -5725,6 +6477,53 @@ export interface SelectionOut {
   fields: string[]
   /** `is West or East`, `is not Online`, … */
   summary: string
+}
+
+export interface SelectionRenameParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  displayName: string
+}
+
+export interface SelectionSetTabOrderParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  orderedVisuals?: string[] | null
+  orderedVisualIds?: number[] | null
+  entries?: TabOrderEntryParam[]
+  resetByPosition?: boolean
+}
+
+export interface SelectionSetVisibilityParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visuals?: string[]
+  visualIds?: number[]
+  hidden: boolean
+  keepSelection?: boolean
+}
+
+export interface SelectionSetZOrderParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  beforeVisual?: string | null
+  beforeVisualId?: number | null
+  afterVisual?: string | null
+  afterVisualId?: number | null
+  orderedVisuals?: string[] | null
+  orderedVisualIds?: number[] | null
 }
 
 export interface SetMeasureExpressionParams {
@@ -5791,6 +6590,49 @@ export interface SettingsSetParams {
 /** A diagnostic severity. */
 export type SeverityParam = 'error' | 'warning' | 'info'
 
+/** Result of a document edit or history operation. */
+export interface SlicerApplySyncMatrixOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  /**
+   * The calculated tables and columns the edit recomputed over the
+   * loaded data, in order (absent when none); a failed one has no values
+   * until an edit or a refresh computes it again.
+   */
+  recalculated?: RecalculatedOut[]
+  /**
+   * `doc.applyEdits`: problems that did not stop the edits (a measure's
+   * DAX that does not parse); absent when none.
+   */
+  warnings?: string[]
+  createdVisuals: string[]
+  updatedVisuals: string[]
+}
+
+export interface SlicerApplySyncMatrixParams {
+  docId: string
+  report?: string | null
+  sourcePage?: string | null
+  sourcePageId?: number | null
+  sourceVisual?: string | null
+  sourceVisualId?: number | null
+  groupName: string
+  fieldChanges?: boolean
+  filterChanges?: boolean
+  pages: SlicerSyncPageParam[]
+}
+
+export interface SlicerGetSyncMatrixParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+}
+
 /** A slicer selection applied to the render. */
 export interface SlicerOut {
   visual: string
@@ -5830,8 +6672,49 @@ export interface SlicerSetSyncGroupParams {
   visualId?: number | null
   /** Sync group name, or null to unsync. */
   groupName?: string | null
+  fieldChanges?: boolean
+  filterChanges?: boolean | null
+  /** Legacy alias for `filterChanges`. */
   syncFilter?: boolean
+  /** Legacy parameter (ignored in PBIR 2.7.0 `syncGroup` contract). */
   syncVisible?: boolean
+}
+
+export interface SlicerSyncMatrixOut {
+  groupName?: string | null
+  suggestedGroupName: string
+  fieldChanges: boolean
+  filterChanges: boolean
+  rows: SlicerSyncRowOut[]
+}
+
+export interface SlicerSyncPageParam {
+  page?: string | null
+  pageId?: number | null
+  sync: boolean
+  visible: boolean
+}
+
+export interface SlicerSyncRowOut {
+  pageId: number
+  pageName: string
+  pageDisplayName: string
+  sync: boolean
+  visible: boolean
+  visualName?: string | null
+  disabledReason?: string | null
+}
+
+/** Small Multiples pagination/scroll state for a visual. */
+export interface SmallMultiplesPaginationOut {
+  page: number
+  totalPages: number
+  pageSize: number
+  totalFacets: number
+  rows: number
+  columns: number
+  scrollY: number
+  maxScrollY: number
 }
 
 /** The language of a snippet. */
@@ -5848,6 +6731,16 @@ export interface SnippetOut {
   /** The text in the document. */
   after?: string | null
 }
+
+export interface SortClauseInput {
+  table: string
+  field: string
+  fieldKind?: string | null
+  aggregation?: AggregationParam | null
+  direction: SortDirectionInput
+}
+
+export type SortDirectionInput = 'ascending' | 'descending'
 
 /** A field a visual can be sorted by. */
 export interface SortFieldOut {
@@ -5979,6 +6872,12 @@ export interface SuggestionValue {
 /** Default summarization for a column (`SummarizeBy`). */
 export type SummarizeByParam = 'default' | 'none' | 'sum' | 'min' | 'max' | 'count' | 'average' | 'distinctCount'
 
+export interface TabOrderEntryParam {
+  visual?: string | null
+  visualId?: number | null
+  tabOrder?: number | null
+}
+
 /** Result of `model.table.create`. */
 export interface TableCreateOut {
   changed: boolean
@@ -5999,6 +6898,12 @@ export interface TableCreateOut {
 
 /** Table export format. */
 export type TableFormat = 'csv' | 'parquet'
+
+export interface TableLoadErrorsOut {
+  table: string
+  errorRowCount: number
+  sampleErrors: CellLoadErrorOut[]
+}
 
 export interface TableOut {
   name: string
@@ -6057,6 +6962,13 @@ export interface TableUpdateOut {
   removedColumns?: string[]
 }
 
+export interface TextParagraphInput {
+  textRuns?: TextRunInput[]
+  horizontalTextAlignment?: string | null
+  listType?: string | null
+  indentLevel?: number | null
+}
+
 /**
  * A cursor in a DAX text: `offset`, `utf16Offset`, or `line` with
  * `column`.
@@ -6085,6 +6997,23 @@ export interface TextPositionOut {
   line: number
   /** 1-based column, in characters. */
   column: number
+}
+
+export interface TextRunInput {
+  value?: string
+  url?: string | null
+  textStyle?: TextRunStyleInput | null
+  daxExpression?: string | null
+  formatString?: string | null
+}
+
+export interface TextRunStyleInput {
+  fontFamily?: string | null
+  fontSize?: string | null
+  fontWeight?: string | null
+  fontStyle?: string | null
+  textDecoration?: string | null
+  color?: string | null
 }
 
 export interface ThemeCustomizeParams {
@@ -6556,6 +7485,24 @@ export interface VisibleTableOut {
   loaded: boolean
 }
 
+export interface VisualActionSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  enabled: boolean
+  /**
+   * Action type: `Back`, `Bookmark`, `Drillthrough`, `PageNavigation`, `Qna`, `WebUrl`,
+   * `ApplyAllSlicers`, or `ClearAllSlicers`.
+   */
+  actionType: string
+  targetPage?: string | null
+  bookmarkId?: string | null
+  webUrl?: string | null
+  tooltip?: string | null
+}
+
 export interface VisualAlignParams {
   docId: string
   report?: string | null
@@ -6564,6 +7511,54 @@ export interface VisualAlignParams {
   visuals?: string[]
   visualIds?: number[]
   direction: AlignDirectionParam
+}
+
+export interface VisualAnalyticsDeleteParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  kind: AnalyticsKindParam
+  id?: string | null
+}
+
+export interface VisualAnalyticsListOut {
+  supportedKinds: AnalyticsKindParam[]
+  lines: AnalyticsLineOut[]
+  errorBars?: AnalyticsItemOut | null
+  forecast?: AnalyticsItemOut | null
+  anomalies?: AnalyticsItemOut | null
+}
+
+export interface VisualAnalyticsListParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+}
+
+export interface VisualAnalyticsUpsertOut {
+  changed: boolean
+  revision: number
+  dirty: boolean
+  changedObjectIds: number[]
+  itemId: string
+}
+
+export interface VisualAnalyticsUpsertParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  pageId?: number | null
+  visual?: string | null
+  visualId?: number | null
+  kind: AnalyticsKindParam
+  id?: string | null
+  config?: { [key: string]: never }
 }
 
 export interface VisualCalcItemOut {
@@ -6643,7 +7638,7 @@ export interface VisualCreateParams {
   report?: string | null
   page?: string | null
   pageId?: number | null
-  visualType: string
+  visualType?: string | null
   x?: number | null
   y?: number | null
   width?: number | null
@@ -6732,6 +7727,13 @@ export interface VisualFormatSetConditionalParams {
   hideText?: boolean
   minValue?: number | null
   maxValue?: number | null
+  iconLayout?: string | null
+  iconAlignment?: string | null
+  iconRules?: ConditionalRuleCaseParam[]
+  urlField?: string | null
+  textField?: string | null
+  seriesSelector?: string | null
+  scopeId?: JsonValue
 }
 
 export interface VisualFormatSetParams {
@@ -6883,6 +7885,16 @@ export interface VisualSortOut {
   changed: boolean
 }
 
+export interface VisualSortSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  clauses: SortClauseInput[]
+  isDefaultSort?: boolean | null
+}
+
 export interface VisualSparklineSetOut {
   edit: DocumentEditOut
   visual: string
@@ -6910,6 +7922,27 @@ export interface VisualStatusOut {
   truncated: boolean
   queryMicros: number
   renderMicros: number
+}
+
+export interface VisualTextboxSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  paragraphs: TextParagraphInput[]
+}
+
+export type VisualTooltipModeParam = 'default' | 'reportPage' | 'off'
+
+export interface VisualTooltipSetParams {
+  docId: string
+  report?: string | null
+  page?: string | null
+  visual?: string | null
+  visualId?: number | null
+  mode: VisualTooltipModeParam
+  tooltipPage?: string | null
 }
 
 export interface VisualUngroupParams {
@@ -6992,6 +8025,8 @@ export interface OpsCommands {
   'ai.verifiedAnswers.remove': { params: VerifiedAnswersRemoveParams; output: VerifiedAnswersOut }
   /** Content-based format detection of a file or folder (signals, models, reports) without reading it fully. */
   'doc.detect': { params: PathParams; output: DetectOut }
+  /** Creates a new in-memory blank PBIP document (empty semantic model compatibility 1600 + PBIR report with Page 1 and base theme CY26SU08). */
+  'doc.new': { params: DocNewParams; output: DocNewOut }
   /** Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. */
   'doc.open': { params: DocOpenParams; output: DocSummary }
   /** Closes an open document and frees its data; unsaved edits require explicit discardChanges. */
@@ -7154,10 +8189,22 @@ export interface OpsCommands {
   'report.page.reorder': { params: PageReorderParams; output: DocumentEditOut }
   /** Shows or hides a report page in reading view. */
   'report.page.setVisibility': { params: PageSetVisibilityParams; output: PageEditOut }
+  /** Sets a page's binding type, target fields, cross-report scope and keep-all-filters option using Power BI's exact PBIR omission rules. */
+  'report.page.setBinding': { params: PageSetBindingParams; output: DocumentEditOut }
   /** Returns typed dataRoles, conditions, mappings, and flags for built-in visuals. */
   'report.visual.capabilities': { params: VisualCapabilitiesParams; output: VisualCapabilitiesOut }
   /** Adds a visual, button, navigator, shape, textbox, image, or custom visual metadata container to a page. */
   'report.visual.create': { params: VisualCreateParams; output: VisualCreateOut }
+  /** Binds a field to the first compatible role of a selected visual, or creates the Power BI recommended visual on the canvas (using autoviz scoring and default aggregation). */
+  'report.visual.autoBindField': { params: AutoBindFieldParams; output: AutoBindFieldOut }
+  /** Updates rich-text paragraphs, runs, styles, links, lists and dynamic DAX value runs on a textbox visual as one undoable edit. */
+  'report.visual.textbox.set': { params: VisualTextboxSetParams; output: DocumentEditOut }
+  /** Configures visualContainerObjects.visualLink on a button, shape or image as an undoable edit. */
+  'report.visual.action.set': { params: VisualActionSetParams; output: DocumentEditOut }
+  /** Persists query.sortDefinition on a visual as an undoable edit (omitted when clauses is empty). */
+  'report.visual.sort.set': { params: VisualSortSetParams; output: DocumentEditOut }
+  /** Configures visualContainerObjects.visualTooltip (default, reportPage with optional page section, or off). */
+  'report.visual.tooltip.set': { params: VisualTooltipSetParams; output: DocumentEditOut }
   /** Adds an image asset to the report's RegisteredResources package. */
   'report.resource.addImage': { params: ResourceAddImageParams; output: ResourceAddImageOut }
   /** Changes a visual's type and migrates compatible field projections. */
@@ -7196,12 +8243,20 @@ export interface OpsCommands {
   'report.visual.format.set': { params: VisualFormatSetParams; output: DocumentEditOut }
   /** Resets a formatting property on a visual back to its theme default. */
   'report.visual.format.reset': { params: VisualFormatResetParams; output: DocumentEditOut }
-  /** Applies Gradient, Rules, Field Value, or Data Bars conditional formatting (`fx`) to a visual property. */
+  /** Applies Gradient, Rules, Field Value, Data Bars, Icons, Web URL, or Text Expression conditional formatting (`fx`) to a visual property. */
   'report.visual.format.setConditional': { params: VisualFormatSetConditionalParams; output: DocumentEditOut }
   /** Removes conditional formatting (`fx`) from a visual property. */
   'report.visual.format.clearConditional': { params: VisualFormatResetParams; output: DocumentEditOut }
   /** Sets or resets a page formatting property (canvas size, background, wallpaper). */
   'report.page.format.set': { params: PageFormatSetParams; output: DocumentEditOut }
+  /** Configures a page's canvas size preset/dimensions, background, and wallpaper (`outspace`). */
+  'report.page.setCanvas': { params: PageSetCanvasParams; output: DocumentEditOut }
+  /** Lists supported analytics features and configured reference lines, error bars, forecast, and anomaly detection for a visual. */
+  'report.visual.analytics.list': { params: VisualAnalyticsListParams; output: VisualAnalyticsListOut }
+  /** Creates or updates an analytics reference line, error bars, forecast, or anomaly detection configuration on a visual. */
+  'report.visual.analytics.upsert': { params: VisualAnalyticsUpsertParams; output: VisualAnalyticsUpsertOut }
+  /** Removes an analytics reference line, error bars, forecast, or anomaly detection entry from a visual. */
+  'report.visual.analytics.delete': { params: VisualAnalyticsDeleteParams; output: DocumentEditOut }
   /** Sets or clears the cross-filter interaction mode (filter, highlight, none, default) between two visuals. */
   'report.interactions.set': { params: InteractionsSetParams; output: DocumentEditOut }
   /** Toggles whether drilling in a visual filters other visuals on the page. */
@@ -7218,11 +8273,13 @@ export interface OpsCommands {
   'report.visual.ungroup': { params: VisualUngroupParams; output: DocumentEditOut }
   /** Merges 2 or more visual groups into the first group. */
   'report.visual.mergeGroups': { params: VisualMergeGroupsParams; output: DocumentEditOut }
+  /** Returns the placed 9:16 mobile layout rectangles and unplaced visual names for a page. */
+  'report.page.getMobileLayout': { params: PageGetMobileLayoutParams; output: PageMobileLayoutOut }
   /** Saves or clears the 9:16 mobile layout configuration for a report page. */
   'report.page.setMobileLayout': { params: PageSetMobileLayoutParams; output: DocumentEditOut }
-  /** Adds a new bookmark to the report. */
+  /** Adds a new bookmark to the report, capturing current canvas state if explorationState is omitted. */
   'report.bookmark.create': { params: BookmarkCreateParams; output: DocumentEditOut }
-  /** Updates an existing bookmark's options or captured exploration state. */
+  /** Updates an existing bookmark's options or recaptures its exploration state from the canvas. */
   'report.bookmark.update': { params: BookmarkUpdateParams; output: DocumentEditOut }
   /** Renames a bookmark or bookmark group. */
   'report.bookmark.rename': { params: BookmarkRenameParams; output: DocumentEditOut }
@@ -7230,8 +8287,42 @@ export interface OpsCommands {
   'report.bookmark.delete': { params: BookmarkDeleteParams; output: DocumentEditOut }
   /** Groups one or more bookmarks into a bookmark group. */
   'report.bookmark.group': { params: BookmarkGroupParams; output: DocumentEditOut }
+  /** Updates Data, Display, Current page, and All/Selected visuals flags on a bookmark. */
+  'report.bookmark.setOptions': { params: BookmarkSetOptionsParams; output: DocumentEditOut }
+  /** Reorders bookmarks at the root level or inside a bookmark group. */
+  'report.bookmark.reorder': { params: BookmarkReorderParams; output: DocumentEditOut }
+  /** Ungroups a bookmark group, promoting its children to the root list. */
+  'report.bookmark.ungroup': { params: BookmarkUngroupParams; output: DocumentEditOut }
   /** Assigns or clears a slicer's sync group across pages. */
   'report.slicer.setSyncGroup': { params: SlicerSetSyncGroupParams; output: DocumentEditOut }
+  /** Returns the multi-page Sync Slicers matrix and group options for a slicer. */
+  'report.slicer.getSyncMatrix': { params: SlicerGetSyncMatrixParams; output: SlicerSyncMatrixOut }
+  /** Applies multi-page Sync Slicers matrix changes, cloning missing slicers and propagating selections. */
+  'report.slicer.applySyncMatrix': { params: SlicerApplySyncMatrixParams; output: SlicerApplySyncMatrixOut }
+  /** Adds a new filter card on a report, page, or visual. */
+  'report.filter.create': { params: FilterCreateParams; output: FilterCreateOut }
+  /** Updates an existing filter's type, condition, visibility, lock, or display name. */
+  'report.filter.update': { params: FilterUpdateParams; output: DocumentEditOut }
+  /** Removes a filter card from a report, page, or visual. */
+  'report.filter.delete': { params: FilterDeleteParams; output: DocumentEditOut }
+  /** Reorders filter cards in a scope and switches its sort order to Custom. */
+  'report.filter.reorder': { params: FilterReorderParams; output: DocumentEditOut }
+  /** Sets how filter cards in a scope are sorted (ascending, descending, or custom). */
+  'report.filter.setSortOrder': { params: FilterSetSortOrderParams; output: DocumentEditOut }
+  /** Clears all filter conditions in a scope while keeping the filter cards. */
+  'report.filter.clearAll': { params: FilterClearAllParams; output: DocumentEditOut }
+  /** Returns paginated distinct values with row counts for a categorical filter card. */
+  'report.filter.values': { params: FilterValuesParams; output: FilterValuesOut }
+  /** Shows or hides one or more visuals on a page and clears highlights when hiding. */
+  'report.selection.setVisibility': { params: SelectionSetVisibilityParams; output: DocumentEditOut }
+  /** Renames a visual's title or a visual group's display name in the Selection Pane. */
+  'report.selection.rename': { params: SelectionRenameParams; output: DocumentEditOut }
+  /** Moves a visual relative to neighbors or applies an explicit layer order using midpoint spacing. */
+  'report.selection.setZOrder': { params: SelectionSetZOrderParams; output: DocumentEditOut }
+  /** Sets explicit tab order values, hides visuals from tab order (<0), or resets by position. */
+  'report.selection.setTabOrder': { params: SelectionSetTabOrderParams; output: DocumentEditOut }
+  /** Moves visuals into a group, out to the page root, or merges them into an existing group. */
+  'report.selection.moveInTree': { params: SelectionMoveInTreeParams; output: DocumentEditOut }
   /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
   'report.state.persist': { params: PersistStateParams; output: PersistStateOut }
   /** Applies a group of document edits atomically as one undoable history step. */
@@ -7310,9 +8401,41 @@ export interface OpsCommands {
   'query.applyTransform': { params: QueryApplyTransformParams; output: QueryApplyTransformOut }
   /** Creates a new model table from inline grid data using Power BI Desktop's compressed Table.FromRows M pattern and loads it into the engine. */
   'query.enterData': { params: QueryEnterDataParams; output: QueryEnterDataOut }
-  /** Inspects a local CSV, Excel, JSON, XML, Parquet, or Folder source through PathPolicy and returns Navigator items with preview rows and M queries. */
+  /** Generates Table.NestedJoin or Table.FuzzyNestedJoin across all 6 join kinds, in-place or as a new query. */
+  'query.merge': { params: QueryMergeParams; output: QueryMergeOut }
+  /** Generates Table.Combine across two or more queries, in-place or as a new query. */
+  'query.append': { params: QueryAppendParams; output: QueryAppendOut }
+  /** Appends a Table.Pivot step using the specified names, values, and aggregation function. */
+  'query.pivot': { params: QueryPivotParams; output: QueryStepMutationOut }
+  /** Appends a Table.Unpivot or Table.UnpivotOtherColumns step. */
+  'query.unpivot': { params: QueryUnpivotParams; output: QueryStepMutationOut }
+  /** Appends a Table.AddColumn step with an if/else if/else conditional expression. */
+  'query.addConditionalColumn': { params: QueryAddConditionalColumnParams; output: QueryStepMutationOut }
+  /** Appends a Table.AddIndexColumn step with configurable start and increment. */
+  'query.addIndexColumn': { params: QueryAddIndexColumnParams; output: QueryStepMutationOut }
+  /** Synthesizes an M row expression from user-provided row examples and evaluates it on preview rows. */
+  'query.columnFromExamples.infer': { params: QueryColumnFromExamplesInferParams; output: QueryColumnFromExamplesInferOut }
+  /** Creates a new query with an independent copy of the source query's M expression. */
+  'query.duplicate': { params: QueryCloneParams; output: QueryCloneOut }
+  /** Creates a new query whose Source step references the source query. */
+  'query.reference': { params: QueryCloneParams; output: QueryCloneOut }
+  /** Updates queryGroup, description, enableLoad (Table <-> NamedExpression), and includeInReportRefresh. */
+  'query.setProperties': { params: QuerySetPropertiesParams; output: QuerySetPropertiesOut }
+  /** Creates, renames, or deletes a Power Query group folder. */
+  'query.group.manage': { params: QueryGroupManageParams; output: QueryGroupManageOut }
+  /** Returns the dependency graph across M tables, shared expressions, parameters, functions, and external data sources. */
+  'query.dependencies': { params: QueryDependenciesParams; output: QueryDependenciesOut }
+  /** Lists detected data sources, their configured privacy levels, and the global Formula Firewall mode. */
+  'query.privacy.list': { params: QueryPrivacyListParams; output: QueryPrivacyOut }
+  /** Updates a data source's privacy level (none/public/organizational/private) or the global Formula Firewall mode. */
+  'query.privacy.set': { params: QueryPrivacySetParams; output: QueryPrivacyOut }
+  /** Returns cell-level errors recorded as NULL during the last refresh. */
+  'query.errors.list': { params: QueryErrorsListParams; output: QueryErrorsListOut }
+  /** Applies Power Query edits by refreshing loaded tables, or rolls back to snapshotRevision when applyChanges is false. */
+  'query.closeAndApply': { params: QueryCloseAndApplyParams; output: QueryCloseAndApplyOut }
+  /** Inspects a local CSV, Excel, JSON, XML, Parquet, Folder, or PDF source through PathPolicy and returns Navigator items with preview rows and M queries. */
   'data.previewLocalSource': { params: PreviewLocalSourceParams; output: PreviewLocalSourceOut }
-  /** Imports a local CSV, Excel, JSON, XML, Parquet, or Folder source into a new model table and loads its data. */
+  /** Imports a local CSV, Excel, JSON, XML, Parquet, Folder, or PDF source into a new model table and loads its data. */
   'data.importLocalSource': { params: ImportLocalSourceParams; output: ImportLocalSourceOut }
   /** Lists up to 15 recently used data sources with UTF-16 truncated titles (100) and tooltips (512). */
   'data.recentSources.list': { params: RecentSourcesListParams; output: RecentSourcesListOut }
@@ -7392,6 +8515,12 @@ export interface OpsCommands {
   'export.visualData': { params: ExportVisualDataParams; output: ExportVisualDataOut }
   /** The model documentation as JSON (model doc) or a Markdown data dictionary, inline or to a file; no data needed. */
   'export.model': { params: ExportModelParams; output: ExportModelOut }
+  /** Renders report pages to a deterministic multi-page PDF document. */
+  'export.pdf': { params: ExportPdfParams; output: ExportPdfOut }
+  /** Renders report pages into a deterministic OOXML PowerPoint (.pptx) deck. */
+  'export.pptx': { params: ExportPptxParams; output: ExportPptxOut }
+  /** Renders report pages to a print-job PDF and optionally opens it in the system viewer. */
+  'export.print': { params: ExportPrintParams; output: ExportPrintOut }
   /** Writes the document, unsaved edits included, as a PBIP project (TMDL + PBIR) into a folder; the open document keeps its source (doc.saveAs moves it). */
   'convert.pbip': { params: ConvertPbipParams; output: ConvertPbipOut }
   /** Writes a PBIT template (model schema and one report, no data), unsaved edits included. */
@@ -7438,6 +8567,7 @@ export const OPS_META = {
   'ai.verifiedAnswers.upsert': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'ai.verifiedAnswers.remove': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.detect': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'doc.new': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.open': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.close': { category: 'workspace', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.list': { category: 'workspace', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
@@ -7519,8 +8649,14 @@ export const OPS_META = {
   'report.page.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.reorder': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.setVisibility': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.setBinding': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.capabilities': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.autoBindField': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.textbox.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.action.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.sort.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.tooltip.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.resource.addImage': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.setType': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.projection.add': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -7543,6 +8679,10 @@ export const OPS_META = {
   'report.visual.format.setConditional': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.format.clearConditional': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.format.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.setCanvas': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.analytics.list': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.analytics.upsert': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.visual.analytics.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.interactions.set': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.setDrillFilterOtherVisuals': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.reorderZ': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -7551,13 +8691,31 @@ export const OPS_META = {
   'report.visual.group': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.ungroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.visual.mergeGroups': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.page.getMobileLayout': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'report.page.setMobileLayout': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.bookmark.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.bookmark.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.bookmark.rename': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.bookmark.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.bookmark.group': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.setOptions': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.reorder': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.bookmark.ungroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.slicer.setSyncGroup': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.slicer.getSyncMatrix': { category: 'inspect', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.slicer.applySyncMatrix': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.create': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.update': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.delete': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.reorder': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.setSortOrder': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.clearAll': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.filter.values': { category: 'data', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.selection.setVisibility': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.selection.rename': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.selection.setZOrder': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.selection.setTabOrder': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'report.selection.moveInTree': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'report.state.persist': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.applyEdits': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'doc.undo': { category: 'edit', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
@@ -7597,6 +8755,22 @@ export const OPS_META = {
   'query.preview': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'query.applyTransform': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'query.enterData': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.merge': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.append': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.pivot': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.unpivot': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.addConditionalColumn': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.addIndexColumn': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.columnFromExamples.infer': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.duplicate': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.reference': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.setProperties': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.group.manage': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.dependencies': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.privacy.list': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.privacy.set': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.errors.list': { category: 'm', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
+  'query.closeAndApply': { category: 'm', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'data.previewLocalSource': { category: 'data', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
   'data.importLocalSource': { category: 'data', mutatesDocument: true, longRunning: false, agentSafe: true, writesFiles: false },
   'data.recentSources.list': { category: 'data', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
@@ -7638,6 +8812,9 @@ export const OPS_META = {
   'export.table': { category: 'export', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'export.visualData': { category: 'export', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'export.model': { category: 'export', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: true },
+  'export.pdf': { category: 'export', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
+  'export.pptx': { category: 'export', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
+  'export.print': { category: 'export', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'convert.pbip': { category: 'convert', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'convert.pbit': { category: 'convert', mutatesDocument: false, longRunning: true, agentSafe: true, writesFiles: true },
   'text.parsePeople': { category: 'transform', mutatesDocument: false, longRunning: false, agentSafe: true, writesFiles: false },
@@ -7683,6 +8860,8 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     aiVerifiedAnswersRemove: (params: VerifiedAnswersRemoveParams, options?: O) => run('ai.verifiedAnswers.remove', params, options),
     /** Content-based format detection of a file or folder (signals, models, reports) without reading it fully. */
     docDetect: (params: PathParams, options?: O) => run('doc.detect', params, options),
+    /** Creates a new in-memory blank PBIP document (empty semantic model compatibility 1600 + PBIR report with Page 1 and base theme CY26SU08). */
+    docNew: (params: DocNewParams = {}, options?: O) => run('doc.new', params, options),
     /** Opens a Power BI file or folder into the workspace (no data loaded yet) and returns its docId and summary. */
     docOpen: (params: DocOpenParams, options?: O) => run('doc.open', params, options),
     /** Closes an open document and frees its data; unsaved edits require explicit discardChanges. */
@@ -7845,10 +9024,22 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportPageReorder: (params: PageReorderParams, options?: O) => run('report.page.reorder', params, options),
     /** Shows or hides a report page in reading view. */
     reportPageSetVisibility: (params: PageSetVisibilityParams, options?: O) => run('report.page.setVisibility', params, options),
+    /** Sets a page's binding type, target fields, cross-report scope and keep-all-filters option using Power BI's exact PBIR omission rules. */
+    reportPageSetBinding: (params: PageSetBindingParams, options?: O) => run('report.page.setBinding', params, options),
     /** Returns typed dataRoles, conditions, mappings, and flags for built-in visuals. */
     reportVisualCapabilities: (params: VisualCapabilitiesParams = {}, options?: O) => run('report.visual.capabilities', params, options),
     /** Adds a visual, button, navigator, shape, textbox, image, or custom visual metadata container to a page. */
     reportVisualCreate: (params: VisualCreateParams, options?: O) => run('report.visual.create', params, options),
+    /** Binds a field to the first compatible role of a selected visual, or creates the Power BI recommended visual on the canvas (using autoviz scoring and default aggregation). */
+    reportVisualAutoBindField: (params: AutoBindFieldParams, options?: O) => run('report.visual.autoBindField', params, options),
+    /** Updates rich-text paragraphs, runs, styles, links, lists and dynamic DAX value runs on a textbox visual as one undoable edit. */
+    reportVisualTextboxSet: (params: VisualTextboxSetParams, options?: O) => run('report.visual.textbox.set', params, options),
+    /** Configures visualContainerObjects.visualLink on a button, shape or image as an undoable edit. */
+    reportVisualActionSet: (params: VisualActionSetParams, options?: O) => run('report.visual.action.set', params, options),
+    /** Persists query.sortDefinition on a visual as an undoable edit (omitted when clauses is empty). */
+    reportVisualSortSet: (params: VisualSortSetParams, options?: O) => run('report.visual.sort.set', params, options),
+    /** Configures visualContainerObjects.visualTooltip (default, reportPage with optional page section, or off). */
+    reportVisualTooltipSet: (params: VisualTooltipSetParams, options?: O) => run('report.visual.tooltip.set', params, options),
     /** Adds an image asset to the report's RegisteredResources package. */
     reportResourceAddImage: (params: ResourceAddImageParams, options?: O) => run('report.resource.addImage', params, options),
     /** Changes a visual's type and migrates compatible field projections. */
@@ -7887,12 +9078,20 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportVisualFormatSet: (params: VisualFormatSetParams, options?: O) => run('report.visual.format.set', params, options),
     /** Resets a formatting property on a visual back to its theme default. */
     reportVisualFormatReset: (params: VisualFormatResetParams, options?: O) => run('report.visual.format.reset', params, options),
-    /** Applies Gradient, Rules, Field Value, or Data Bars conditional formatting (`fx`) to a visual property. */
+    /** Applies Gradient, Rules, Field Value, Data Bars, Icons, Web URL, or Text Expression conditional formatting (`fx`) to a visual property. */
     reportVisualFormatSetConditional: (params: VisualFormatSetConditionalParams, options?: O) => run('report.visual.format.setConditional', params, options),
     /** Removes conditional formatting (`fx`) from a visual property. */
     reportVisualFormatClearConditional: (params: VisualFormatResetParams, options?: O) => run('report.visual.format.clearConditional', params, options),
     /** Sets or resets a page formatting property (canvas size, background, wallpaper). */
     reportPageFormatSet: (params: PageFormatSetParams, options?: O) => run('report.page.format.set', params, options),
+    /** Configures a page's canvas size preset/dimensions, background, and wallpaper (`outspace`). */
+    reportPageSetCanvas: (params: PageSetCanvasParams, options?: O) => run('report.page.setCanvas', params, options),
+    /** Lists supported analytics features and configured reference lines, error bars, forecast, and anomaly detection for a visual. */
+    reportVisualAnalyticsList: (params: VisualAnalyticsListParams, options?: O) => run('report.visual.analytics.list', params, options),
+    /** Creates or updates an analytics reference line, error bars, forecast, or anomaly detection configuration on a visual. */
+    reportVisualAnalyticsUpsert: (params: VisualAnalyticsUpsertParams, options?: O) => run('report.visual.analytics.upsert', params, options),
+    /** Removes an analytics reference line, error bars, forecast, or anomaly detection entry from a visual. */
+    reportVisualAnalyticsDelete: (params: VisualAnalyticsDeleteParams, options?: O) => run('report.visual.analytics.delete', params, options),
     /** Sets or clears the cross-filter interaction mode (filter, highlight, none, default) between two visuals. */
     reportInteractionsSet: (params: InteractionsSetParams, options?: O) => run('report.interactions.set', params, options),
     /** Toggles whether drilling in a visual filters other visuals on the page. */
@@ -7909,11 +9108,13 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportVisualUngroup: (params: VisualUngroupParams, options?: O) => run('report.visual.ungroup', params, options),
     /** Merges 2 or more visual groups into the first group. */
     reportVisualMergeGroups: (params: VisualMergeGroupsParams, options?: O) => run('report.visual.mergeGroups', params, options),
+    /** Returns the placed 9:16 mobile layout rectangles and unplaced visual names for a page. */
+    reportPageGetMobileLayout: (params: PageGetMobileLayoutParams, options?: O) => run('report.page.getMobileLayout', params, options),
     /** Saves or clears the 9:16 mobile layout configuration for a report page. */
     reportPageSetMobileLayout: (params: PageSetMobileLayoutParams, options?: O) => run('report.page.setMobileLayout', params, options),
-    /** Adds a new bookmark to the report. */
+    /** Adds a new bookmark to the report, capturing current canvas state if explorationState is omitted. */
     reportBookmarkCreate: (params: BookmarkCreateParams, options?: O) => run('report.bookmark.create', params, options),
-    /** Updates an existing bookmark's options or captured exploration state. */
+    /** Updates an existing bookmark's options or recaptures its exploration state from the canvas. */
     reportBookmarkUpdate: (params: BookmarkUpdateParams, options?: O) => run('report.bookmark.update', params, options),
     /** Renames a bookmark or bookmark group. */
     reportBookmarkRename: (params: BookmarkRenameParams, options?: O) => run('report.bookmark.rename', params, options),
@@ -7921,8 +9122,42 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     reportBookmarkDelete: (params: BookmarkDeleteParams, options?: O) => run('report.bookmark.delete', params, options),
     /** Groups one or more bookmarks into a bookmark group. */
     reportBookmarkGroup: (params: BookmarkGroupParams, options?: O) => run('report.bookmark.group', params, options),
+    /** Updates Data, Display, Current page, and All/Selected visuals flags on a bookmark. */
+    reportBookmarkSetOptions: (params: BookmarkSetOptionsParams, options?: O) => run('report.bookmark.setOptions', params, options),
+    /** Reorders bookmarks at the root level or inside a bookmark group. */
+    reportBookmarkReorder: (params: BookmarkReorderParams, options?: O) => run('report.bookmark.reorder', params, options),
+    /** Ungroups a bookmark group, promoting its children to the root list. */
+    reportBookmarkUngroup: (params: BookmarkUngroupParams, options?: O) => run('report.bookmark.ungroup', params, options),
     /** Assigns or clears a slicer's sync group across pages. */
     reportSlicerSetSyncGroup: (params: SlicerSetSyncGroupParams, options?: O) => run('report.slicer.setSyncGroup', params, options),
+    /** Returns the multi-page Sync Slicers matrix and group options for a slicer. */
+    reportSlicerGetSyncMatrix: (params: SlicerGetSyncMatrixParams, options?: O) => run('report.slicer.getSyncMatrix', params, options),
+    /** Applies multi-page Sync Slicers matrix changes, cloning missing slicers and propagating selections. */
+    reportSlicerApplySyncMatrix: (params: SlicerApplySyncMatrixParams, options?: O) => run('report.slicer.applySyncMatrix', params, options),
+    /** Adds a new filter card on a report, page, or visual. */
+    reportFilterCreate: (params: FilterCreateParams, options?: O) => run('report.filter.create', params, options),
+    /** Updates an existing filter's type, condition, visibility, lock, or display name. */
+    reportFilterUpdate: (params: FilterUpdateParams, options?: O) => run('report.filter.update', params, options),
+    /** Removes a filter card from a report, page, or visual. */
+    reportFilterDelete: (params: FilterDeleteParams, options?: O) => run('report.filter.delete', params, options),
+    /** Reorders filter cards in a scope and switches its sort order to Custom. */
+    reportFilterReorder: (params: FilterReorderParams, options?: O) => run('report.filter.reorder', params, options),
+    /** Sets how filter cards in a scope are sorted (ascending, descending, or custom). */
+    reportFilterSetSortOrder: (params: FilterSetSortOrderParams, options?: O) => run('report.filter.setSortOrder', params, options),
+    /** Clears all filter conditions in a scope while keeping the filter cards. */
+    reportFilterClearAll: (params: FilterClearAllParams, options?: O) => run('report.filter.clearAll', params, options),
+    /** Returns paginated distinct values with row counts for a categorical filter card. */
+    reportFilterValues: (params: FilterValuesParams, options?: O) => run('report.filter.values', params, options),
+    /** Shows or hides one or more visuals on a page and clears highlights when hiding. */
+    reportSelectionSetVisibility: (params: SelectionSetVisibilityParams, options?: O) => run('report.selection.setVisibility', params, options),
+    /** Renames a visual's title or a visual group's display name in the Selection Pane. */
+    reportSelectionRename: (params: SelectionRenameParams, options?: O) => run('report.selection.rename', params, options),
+    /** Moves a visual relative to neighbors or applies an explicit layer order using midpoint spacing. */
+    reportSelectionSetZOrder: (params: SelectionSetZOrderParams, options?: O) => run('report.selection.setZOrder', params, options),
+    /** Sets explicit tab order values, hides visuals from tab order (<0), or resets by position. */
+    reportSelectionSetTabOrder: (params: SelectionSetTabOrderParams, options?: O) => run('report.selection.setTabOrder', params, options),
+    /** Moves visuals into a group, out to the page root, or merges them into an existing group. */
+    reportSelectionMoveInTree: (params: SelectionMoveInTreeParams, options?: O) => run('report.selection.moveInTree', params, options),
     /** Writes the applied slicer selections and changed filters into the report as one undoable edit, so a save keeps them; refused when persistent filters are off. */
     reportStatePersist: (params: PersistStateParams, options?: O) => run('report.state.persist', params, options),
     /** Applies a group of document edits atomically as one undoable history step. */
@@ -8001,9 +9236,41 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     queryApplyTransform: (params: QueryApplyTransformParams, options?: O) => run('query.applyTransform', params, options),
     /** Creates a new model table from inline grid data using Power BI Desktop's compressed Table.FromRows M pattern and loads it into the engine. */
     queryEnterData: (params: QueryEnterDataParams, options?: O) => run('query.enterData', params, options),
-    /** Inspects a local CSV, Excel, JSON, XML, Parquet, or Folder source through PathPolicy and returns Navigator items with preview rows and M queries. */
+    /** Generates Table.NestedJoin or Table.FuzzyNestedJoin across all 6 join kinds, in-place or as a new query. */
+    queryMerge: (params: QueryMergeParams, options?: O) => run('query.merge', params, options),
+    /** Generates Table.Combine across two or more queries, in-place or as a new query. */
+    queryAppend: (params: QueryAppendParams, options?: O) => run('query.append', params, options),
+    /** Appends a Table.Pivot step using the specified names, values, and aggregation function. */
+    queryPivot: (params: QueryPivotParams, options?: O) => run('query.pivot', params, options),
+    /** Appends a Table.Unpivot or Table.UnpivotOtherColumns step. */
+    queryUnpivot: (params: QueryUnpivotParams, options?: O) => run('query.unpivot', params, options),
+    /** Appends a Table.AddColumn step with an if/else if/else conditional expression. */
+    queryAddConditionalColumn: (params: QueryAddConditionalColumnParams, options?: O) => run('query.addConditionalColumn', params, options),
+    /** Appends a Table.AddIndexColumn step with configurable start and increment. */
+    queryAddIndexColumn: (params: QueryAddIndexColumnParams, options?: O) => run('query.addIndexColumn', params, options),
+    /** Synthesizes an M row expression from user-provided row examples and evaluates it on preview rows. */
+    queryColumnFromExamplesInfer: (params: QueryColumnFromExamplesInferParams, options?: O) => run('query.columnFromExamples.infer', params, options),
+    /** Creates a new query with an independent copy of the source query's M expression. */
+    queryDuplicate: (params: QueryCloneParams, options?: O) => run('query.duplicate', params, options),
+    /** Creates a new query whose Source step references the source query. */
+    queryReference: (params: QueryCloneParams, options?: O) => run('query.reference', params, options),
+    /** Updates queryGroup, description, enableLoad (Table <-> NamedExpression), and includeInReportRefresh. */
+    querySetProperties: (params: QuerySetPropertiesParams, options?: O) => run('query.setProperties', params, options),
+    /** Creates, renames, or deletes a Power Query group folder. */
+    queryGroupManage: (params: QueryGroupManageParams, options?: O) => run('query.group.manage', params, options),
+    /** Returns the dependency graph across M tables, shared expressions, parameters, functions, and external data sources. */
+    queryDependencies: (params: QueryDependenciesParams, options?: O) => run('query.dependencies', params, options),
+    /** Lists detected data sources, their configured privacy levels, and the global Formula Firewall mode. */
+    queryPrivacyList: (params: QueryPrivacyListParams, options?: O) => run('query.privacy.list', params, options),
+    /** Updates a data source's privacy level (none/public/organizational/private) or the global Formula Firewall mode. */
+    queryPrivacySet: (params: QueryPrivacySetParams, options?: O) => run('query.privacy.set', params, options),
+    /** Returns cell-level errors recorded as NULL during the last refresh. */
+    queryErrorsList: (params: QueryErrorsListParams, options?: O) => run('query.errors.list', params, options),
+    /** Applies Power Query edits by refreshing loaded tables, or rolls back to snapshotRevision when applyChanges is false. */
+    queryCloseAndApply: (params: QueryCloseAndApplyParams, options?: O) => run('query.closeAndApply', params, options),
+    /** Inspects a local CSV, Excel, JSON, XML, Parquet, Folder, or PDF source through PathPolicy and returns Navigator items with preview rows and M queries. */
     dataPreviewLocalSource: (params: PreviewLocalSourceParams, options?: O) => run('data.previewLocalSource', params, options),
-    /** Imports a local CSV, Excel, JSON, XML, Parquet, or Folder source into a new model table and loads its data. */
+    /** Imports a local CSV, Excel, JSON, XML, Parquet, Folder, or PDF source into a new model table and loads its data. */
     dataImportLocalSource: (params: ImportLocalSourceParams, options?: O) => run('data.importLocalSource', params, options),
     /** Lists up to 15 recently used data sources with UTF-16 truncated titles (100) and tooltips (512). */
     dataRecentSourcesList: (params: RecentSourcesListParams = {}, options?: O) => run('data.recentSources.list', params, options),
@@ -8083,6 +9350,12 @@ export function makeOps<O = undefined>(run: OpsRunner<O>) {
     exportVisualData: (params: ExportVisualDataParams, options?: O) => run('export.visualData', params, options),
     /** The model documentation as JSON (model doc) or a Markdown data dictionary, inline or to a file; no data needed. */
     exportModel: (params: ExportModelParams, options?: O) => run('export.model', params, options),
+    /** Renders report pages to a deterministic multi-page PDF document. */
+    exportPdf: (params: ExportPdfParams, options?: O) => run('export.pdf', params, options),
+    /** Renders report pages into a deterministic OOXML PowerPoint (.pptx) deck. */
+    exportPptx: (params: ExportPptxParams, options?: O) => run('export.pptx', params, options),
+    /** Renders report pages to a print-job PDF and optionally opens it in the system viewer. */
+    exportPrint: (params: ExportPrintParams, options?: O) => run('export.print', params, options),
     /** Writes the document, unsaved edits included, as a PBIP project (TMDL + PBIR) into a folder; the open document keeps its source (doc.saveAs moves it). */
     convertPbip: (params: ConvertPbipParams, options?: O) => run('convert.pbip', params, options),
     /** Writes a PBIT template (model schema and one report, no data), unsaved edits included. */

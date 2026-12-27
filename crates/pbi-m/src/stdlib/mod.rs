@@ -12,7 +12,9 @@ pub(crate) mod convert;
 mod csv;
 mod date_names;
 mod datetime;
-mod deflate;
+pub(crate) mod deflate;
+mod extra_fns;
+mod fuzzy_ext;
 mod list;
 mod number;
 mod record;
@@ -97,6 +99,8 @@ pub(crate) fn library() -> &'static Library {
         let mut b = Builder::default();
         table::register(&mut b);
         table_ops::register(&mut b);
+        fuzzy_ext::register(&mut b);
+        extra_fns::register(&mut b);
         table_rows::register(&mut b);
         text::register(&mut b);
         list::register(&mut b);
@@ -130,6 +134,11 @@ pub(crate) fn library() -> &'static Library {
             "Excel.Workbook",
             &["workbook", "?useHeaders", "?delayTypes"],
             crate::connectors::excel_workbook,
+        );
+        b.func(
+            "Pdf.Tables",
+            &["pdf", "?options"],
+            crate::connectors::pdf_tables,
         );
         b.func(
             "Xml.Tables",

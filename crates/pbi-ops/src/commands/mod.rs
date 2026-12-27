@@ -3,12 +3,14 @@
 //! them in catalog order.
 
 pub mod ai_prep;
+pub mod analytics;
 pub mod canvas;
 pub mod clipboard;
 pub mod data;
 pub mod dax;
 pub mod edit;
 pub mod export;
+pub mod filters;
 pub mod format;
 pub mod governance;
 pub mod inspect;
@@ -22,6 +24,7 @@ pub mod recovery;
 pub mod render;
 pub mod report;
 pub mod security;
+pub mod selection;
 pub mod tmdl;
 pub mod transform;
 pub mod workspace;
@@ -72,6 +75,7 @@ pub fn catalog() -> Registry {
         .with::<ai_prep::AiVerifiedAnswersRemove>()
         // workspace
         .with::<workspace::DocDetect>()
+        .with::<workspace::DocNew>()
         .with::<workspace::DocOpen>()
         .with::<workspace::DocClose>()
         .with::<workspace::DocList>()
@@ -155,8 +159,14 @@ pub fn catalog() -> Registry {
         .with::<report::ReportPageDelete>()
         .with::<report::ReportPageReorder>()
         .with::<report::ReportPageSetVisibility>()
+        .with::<report::ReportPageSetBinding>()
         .with::<report::ReportVisualCapabilities>()
         .with::<report::ReportVisualCreate>()
+        .with::<report::ReportVisualAutoBindField>()
+        .with::<report::ReportVisualTextboxSet>()
+        .with::<report::ReportVisualActionSet>()
+        .with::<report::ReportVisualSortSet>()
+        .with::<report::ReportVisualTooltipSet>()
         .with::<report::ReportResourceAddImage>()
         .with::<report::ReportVisualSetType>()
         .with::<report::ReportVisualProjectionAdd>()
@@ -179,6 +189,10 @@ pub fn catalog() -> Registry {
         .with::<format::ReportVisualFormatSetConditional>()
         .with::<format::ReportVisualFormatClearConditional>()
         .with::<format::ReportPageFormatSet>()
+        .with::<format::ReportPageSetCanvas>()
+        .with::<analytics::ReportVisualAnalyticsList>()
+        .with::<analytics::ReportVisualAnalyticsUpsert>()
+        .with::<analytics::ReportVisualAnalyticsDelete>()
         .with::<format::ReportInteractionsSet>()
         .with::<format::ReportVisualSetDrillFilterOtherVisuals>()
         .with::<format::ReportVisualReorderZ>()
@@ -187,13 +201,31 @@ pub fn catalog() -> Registry {
         .with::<format::ReportVisualGroup>()
         .with::<format::ReportVisualUngroup>()
         .with::<format::ReportVisualMergeGroups>()
+        .with::<format::ReportPageGetMobileLayout>()
         .with::<format::ReportPageSetMobileLayout>()
         .with::<format::ReportBookmarkCreate>()
         .with::<format::ReportBookmarkUpdate>()
         .with::<format::ReportBookmarkRename>()
         .with::<format::ReportBookmarkDelete>()
         .with::<format::ReportBookmarkGroup>()
+        .with::<format::ReportBookmarkSetOptions>()
+        .with::<format::ReportBookmarkReorder>()
+        .with::<format::ReportBookmarkUngroup>()
         .with::<format::ReportSlicerSetSyncGroup>()
+        .with::<format::ReportSlicerGetSyncMatrix>()
+        .with::<format::ReportSlicerApplySyncMatrix>()
+        .with::<filters::ReportFilterCreate>()
+        .with::<filters::ReportFilterUpdate>()
+        .with::<filters::ReportFilterDelete>()
+        .with::<filters::ReportFilterReorder>()
+        .with::<filters::ReportFilterSetSortOrder>()
+        .with::<filters::ReportFilterClearAll>()
+        .with::<filters::ReportFilterValues>()
+        .with::<selection::ReportSelectionSetVisibility>()
+        .with::<selection::ReportSelectionRename>()
+        .with::<selection::ReportSelectionSetZOrder>()
+        .with::<selection::ReportSelectionSetTabOrder>()
+        .with::<selection::ReportSelectionMoveInTree>()
         .with::<edit::ReportStatePersist>()
         .with::<edit::DocumentApplyEdits>()
         .with::<edit::DocumentUndo>()
@@ -237,6 +269,22 @@ pub fn catalog() -> Registry {
         .with::<pq::QueryPreview>()
         .with::<pq::QueryApplyTransform>()
         .with::<pq::QueryEnterData>()
+        .with::<pq::QueryMerge>()
+        .with::<pq::QueryAppend>()
+        .with::<pq::QueryPivot>()
+        .with::<pq::QueryUnpivot>()
+        .with::<pq::QueryAddConditionalColumn>()
+        .with::<pq::QueryAddIndexColumn>()
+        .with::<pq::QueryColumnFromExamplesInfer>()
+        .with::<pq::QueryDuplicate>()
+        .with::<pq::QueryReference>()
+        .with::<pq::QuerySetProperties>()
+        .with::<pq::QueryGroupManage>()
+        .with::<pq::QueryDependenciesCmd>()
+        .with::<pq::QueryPrivacyList>()
+        .with::<pq::QueryPrivacySet>()
+        .with::<pq::QueryErrorsList>()
+        .with::<pq::QueryCloseAndApply>()
         .with::<pq::DataPreviewLocalSource>()
         .with::<pq::DataImportLocalSource>()
         .with::<pq::DataRecentSourcesList>()
@@ -281,6 +329,9 @@ pub fn catalog() -> Registry {
         .with::<export::ExportTable>()
         .with::<export::ExportVisualData>()
         .with::<export::ExportModel>()
+        .with::<export::ExportPdf>()
+        .with::<export::ExportPptx>()
+        .with::<export::ExportPrint>()
         .with::<export::ConvertPbip>()
         .with::<export::ConvertPbit>()
         // transform

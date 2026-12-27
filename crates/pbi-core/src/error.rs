@@ -35,6 +35,15 @@ pub enum CoreError {
         /// Why, and what to try instead.
         hint: String,
     },
+    /// The input is protected (e.g. MIP sensitivity label / encrypted OLE2
+    /// container) and cannot be opened without decryption.
+    #[error("protected {format}: {hint}")]
+    Protected {
+        /// Detected format label.
+        format: String,
+        /// Why the file cannot be opened.
+        hint: String,
+    },
     /// The document cannot be written in the requested form.
     #[error("cannot save: {0}")]
     Save(String),

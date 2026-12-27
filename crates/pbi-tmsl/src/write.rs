@@ -100,6 +100,11 @@ fn write_table(t: &Table, style: KeyOrder) -> Value {
     w.put("description", &OPT_MULTI, &t.description);
     w.put("isHidden", &FLAG, &t.is_hidden);
     w.put("isPrivate", &FLAG, &t.is_private);
+    w.put(
+        "excludeFromModelRefresh",
+        &FLAG,
+        &t.exclude_from_model_refresh,
+    );
     w.put("dataCategory", &OPT_SINGLE, &t.data_category);
     w.put("lineageTag", &OPT_SINGLE, &t.lineage_tag);
     w.put("sourceLineageTag", &OPT_SINGLE, &t.source_lineage_tag);

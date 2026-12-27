@@ -169,9 +169,13 @@ pub struct InteractionState {
     /// slicer when applied.
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
     pub pending_slicers: IndexMap<String, SlicerSelection>,
-    /// Selected data points (cross-filter source).
+    /// Selected data points (primary cross-filter source).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_points: Option<PointSelection>,
+    /// Additional selected data points from other visuals during additive `Ctrl+Click`
+    /// multi-visual selection (combined as `IN` filters alongside `selected_points`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub multi_selected_points: Vec<PointSelection>,
     /// Visual or group name → hidden, where a bookmark changed the saved
     /// `isHidden` (see [`InteractionState::set_hidden`]).
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
@@ -282,6 +286,25 @@ impl InteractionState {
     /// No selection.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// All active point selections across visuals (primary + additive multi-visual).
+    pub fn all_selected_points(&self) -> impl Iterator<Item = &PointSelection> {
+        self.selected_points
+            .iter()
+            .chain(self.multi_selected_points.iter())
+    }
+
+    /// Total number of selected data points across all visuals (checked against `SELECTION_LIMIT = 3500`).
+    #[must_use]
+    pub fn total_selected_point_count(&self) -> usize {
+        self.all_selected_points().map(|s| s.points.len()).sum()
+    }
+
+    /// Clears all selected data points across visuals.
+    pub fn clear_selected_points(&mut self) {
+        self.selected_points = None;
+        self.multi_selected_points.clear();
     }
 
     /// The persisted state of `page`: each slicer's saved selection (see

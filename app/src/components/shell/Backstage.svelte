@@ -1,5 +1,15 @@
 <script module lang="ts">
   export type BackstageSection = 'home' | 'open' | 'export' | 'compare' | 'options' | 'about'
+
+export interface ExportReportOptions {
+  pages: string
+  includeHidden: boolean
+  currentPageFirst: boolean
+  useCurrentState: boolean
+  mobile: boolean
+  dpi: number
+  coverSlide: boolean
+}
 </script>
 
 <script lang="ts">
@@ -7,13 +17,17 @@
     Backstage as CraftBackstage,
     BackstageNav,
     Button,
+    Checkbox,
     EmptyState,
     Icon,
     IconButton,
     Link,
+    NumberField,
+    PropertyRow,
     Row,
     Stack,
     Text,
+    TextField,
     Tooltip,
     type BackstageNavEntry,
     type IconName,
@@ -36,6 +50,7 @@
     hasBackend,
     onsection,
     onback,
+    onnew = null,
     onopen,
     onopenpath,
     onremoverecent,
@@ -46,6 +61,8 @@
     onsaveas,
     canExport = false,
     onexport,
+    onprint = null,
+    onprintreport = null,
     oncompare = null,
     onpublish = null,
     onoptions,
@@ -59,6 +76,8 @@
     hasBackend: boolean
     onsection: (s: BackstageSection) => void
     onback: () => void
+    /** File → New / Blank report (Ctrl+N): `null` disables it. */
+    onnew?: (() => void) | null
     onopen: (kind: 'file' | 'folder') => void
     onopenpath: (path: string) => void
     onremoverecent: (path: string | null) => void
@@ -71,7 +90,11 @@
     onsaveas?: (() => void) | null
     /** The open document can be written as PBIP / PBIT (it has a local model). */
     canExport?: boolean
-    onexport?: (kind: 'pbip' | 'pbit') => void
+    onexport?: (kind: 'pbip' | 'pbit' | 'pdf' | 'pptx', opts?: ExportReportOptions) => void
+    /** File → Print current page (Ctrl+P): `null` without an active page. */
+    onprint?: (() => void) | null
+    /** File → Print report (PDF): `null` without an active report. */
+    onprintreport?: ((opts: ExportReportOptions) => void) | null
     /** File → Compare: with the files on disk or a picked file or folder; `null` without a document. */
     oncompare?: ((against: 'disk' | 'file' | 'folder') => void) | null
     /** File → Publish: opt-in publish dialog; `null` without a document. */
@@ -82,11 +105,31 @@
     aiEnabled?: boolean
   } = $props()
 
+  let exportPages = $state('')
+  let exportIncludeHidden = $state(false)
+  let exportCurrentPageFirst = $state(true)
+  let exportUseCurrentState = $state(true)
+  let exportMobile = $state(false)
+  let exportCoverSlide = $state(false)
+  let exportDpi = $state(192)
+
+  function currentExportOptions(): ExportReportOptions {
+    return {
+      pages: exportPages,
+      includeHidden: exportIncludeHidden,
+      currentPageFirst: exportCurrentPageFirst,
+      useCurrentState: exportUseCurrentState,
+      mobile: exportMobile,
+      dpi: Math.max(48, Math.min(600, Math.round(exportDpi || 192))),
+      coverSlide: exportCoverSlide,
+    }
+  }
+
   type Nav = { id: string; label: string; icon: IconName; section?: BackstageSection; enabled: boolean; badge?: string; onclick?: () => void; title?: string }
 
   const rawNav = $derived<Array<Nav | null>>([
     { id: 'home', label: 'Home', icon: 'home', section: 'home', enabled: true },
-    { id: 'new', label: 'New', icon: 'document', enabled: false },
+    { id: 'new', label: 'New', icon: 'document', enabled: !!onnew && hasBackend, onclick: () => onnew?.(), title: 'Create a new blank report (Ctrl+N)' },
     { id: 'open', label: 'Open', icon: 'open', section: 'open', enabled: true },
     { id: 'save', label: 'Save', icon: 'save', enabled: !!onsave, onclick: () => onsave?.(), title: 'Save the edits into the project (Ctrl+S)' },
     { id: 'saveas', label: 'Save as', icon: 'save', enabled: !!onsaveas, onclick: () => onsaveas?.(), title: 'Save as a new Power BI project (PBIP) folder (Ctrl+Shift+S)' },
@@ -204,8 +247,8 @@
             </Tooltip>
           </div>
           <div class="tile-wrap">
-            <Tooltip text={NOT_AVAILABLE}>
-              <Button variant="secondary" disabled>
+            <Tooltip text={onnew && hasBackend ? 'Create a new blank report (Ctrl+N)' : NOT_AVAILABLE}>
+              <Button variant="secondary" onclick={() => onnew?.()} disabled={!hasBackend || !onnew}>
                 <Stack gap="item" align="center">
                   <Icon name="document" size="lg" />
                   <span>Blank report</span>
@@ -290,17 +333,72 @@
             </Tooltip>
           </div>
           <div class="action-wrap">
-            <Tooltip text={NOT_AVAILABLE}>
-              <Button variant="subtle" disabled>
+            <Tooltip text={hasDoc ? 'Render all visible pages into a PDF document' : 'Open a document with a report first'}>
+              <Button variant="subtle" disabled={!hasBackend || !hasDoc} onclick={() => onexport?.('pdf', currentExportOptions())}>
                 <Row gap="section" align="center">
                   <Icon name="document" size="lg" />
                   <Stack gap="tight" align="start">
                     <Text role="body-strong">Export to PDF</Text>
-                    <Text role="label" shade="muted">{NOT_AVAILABLE}</Text>
+                    <Text role="label" shade="muted">Multi-page PDF with 0.25 in margins and current state</Text>
                   </Stack>
                 </Row>
               </Button>
             </Tooltip>
+          </div>
+          <div class="action-wrap">
+            <Tooltip text={hasDoc ? 'Render all visible pages into a PowerPoint (.pptx) deck' : 'Open a document with a report first'}>
+              <Button variant="subtle" disabled={!hasBackend || !hasDoc} onclick={() => onexport?.('pptx', currentExportOptions())}>
+                <Row gap="section" align="center">
+                  <Icon name="document" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">Export to PowerPoint (.pptx)</Text>
+                    <Text role="label" shade="muted">16:9 widescreen slides with editable page titles</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+          <div class="action-wrap">
+            <Tooltip text={onprintreport ? 'Generate a multi-page PDF and open it in the system viewer' : 'Open a report page first'}>
+              <Button variant="subtle" disabled={!hasBackend || !onprintreport} onclick={() => onprintreport?.(currentExportOptions())}>
+                <Row gap="section" align="center">
+                  <Icon name="document" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">Print report (PDF)</Text>
+                    <Text role="label" shade="muted">Render report to a print job PDF and open in viewer</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+          <div class="action-wrap">
+            <Tooltip text={onprint ? 'Print the current report page (Ctrl+P)' : 'Open a report page first'}>
+              <Button variant="subtle" disabled={!onprint} onclick={() => onprint?.()}>
+                <Row gap="section" align="center">
+                  <Icon name="document" size="lg" />
+                  <Stack gap="tight" align="start">
+                    <Text role="body-strong">Print current page</Text>
+                    <Text role="label" shade="muted">Send the current page to the OS print dialog</Text>
+                  </Stack>
+                </Row>
+              </Button>
+            </Tooltip>
+          </div>
+        </div>
+        <div class="export-options">
+          <Text role="body-strong">PDF / PowerPoint / Print options</Text>
+          <div class="export-options-grid">
+            <Checkbox bind:checked={exportCurrentPageFirst} label="Current page first" />
+            <Checkbox bind:checked={exportIncludeHidden} label="Include hidden pages" />
+            <Checkbox bind:checked={exportUseCurrentState} label="Use current filters & slicers" />
+            <Checkbox bind:checked={exportMobile} label="Use 9:16 mobile layout" />
+            <Checkbox bind:checked={exportCoverSlide} label="Include cover slide (PowerPoint)" />
+            <PropertyRow label="Resolution (DPI)">
+              <NumberField min={48} max={600} step={24} bind:value={exportDpi} />
+            </PropertyRow>
+            <PropertyRow label="Pages (optional)">
+              <TextField bind:value={exportPages} placeholder="All pages (or comma-separated)" />
+            </PropertyRow>
           </div>
         </div>
       </Stack>
@@ -537,5 +635,23 @@
     margin: 0;
     padding-left: var(--dc-space-pad-roomy);
     line-height: var(--dc-type-body-large-line);
+  }
+
+  .export-options {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dc-space-gap-item);
+    padding: var(--dc-space-pad-regular);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-panel);
+    background: var(--dc-surface-panel);
+    width: 100%;
+  }
+
+  .export-options-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(var(--dc-size-popup-min), 1fr));
+    gap: var(--dc-space-gap-item);
+    align-items: center;
   }
 </style>

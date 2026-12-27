@@ -45,7 +45,7 @@
     </td>
     <td width="25%" valign="top">
       <h3>Real engines</h3>
-      Its own DAX and Power Query M engines, a clean-room VertiPaq decoder and an Arrow + DataFusion storage engine load and evaluate the model offline.
+      Its own DAX and Power Query M engines, a Rust VertiPaq decoder and an Arrow + DataFusion storage engine load and evaluate the model offline.
     </td>
     <td width="25%" valign="top">
       <h3>Interactive reports</h3>
@@ -143,8 +143,6 @@ flag in [docs/CLI.md](docs/CLI.md).
   executed ([docs/SECURITY.md](docs/SECURITY.md)).
 - **Deterministic and fast:** bundled fonts only, the same bytes on every OS; performance budgets
   checked by `cargo xtask perf` ([docs/perf.md](docs/perf.md)).
-- **Clean-room:** implemented from public documentation and observed behaviour, with no Microsoft
-  code, icons or assets ([ADR-0003](docs/adr/0003-vertipaq-xpress9-cleanroom.md)).
 
 ## Get started
 
@@ -206,8 +204,7 @@ DashCraft is open source under either the [MIT License](LICENSE-MIT) or the
 Carlito fonts (SIL OFL 1.1, unmodified), Lucide icons (ISC), Phosphor icons (MIT), Craft-derived
 design tokens (`storytold/craft-libs`, MIT OR Apache-2.0) and Fluent UI System Icons (MIT) for
 Power BI visual types and domain glyphs; no Power BI icons, images or CSS.
-The XPress9, ABF and VertiPaq decoders are clean-room implementations; shipping PBIX data decoding
-in a release needs the legal review recorded in [ADR-0003](docs/adr/0003-vertipaq-xpress9-cleanroom.md).
+The XPress9, ABF and VertiPaq decoders are Rust implementations ([ADR-0003](docs/adr/0003-vertipaq-xpress9.md)).
 Third-party attributions: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 DashCraft is an independent project, not affiliated with, endorsed or sponsored by Microsoft.

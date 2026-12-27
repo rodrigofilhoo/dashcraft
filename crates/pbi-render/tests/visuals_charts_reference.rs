@@ -183,9 +183,14 @@ fn store_performance_gauge_waterfall_and_map_placeholder() {
     for q in ["Q1", "Q2", "Q3", "Q4", "Total"] {
         assert!(t.contains(&q.to_owned()), "{q}: {t:?}");
     }
-    // Maps need online tiles: a labelled placeholder with the bound fields.
+    // Offline map renders continent polygons, geocoded city bubbles, and interactive data points.
     let map = find_visual(&scene.root, "a7199dc503d24da7b45e").expect("map");
+    assert!(
+        !data_points(map).is_empty(),
+        "map should emit interactive data points"
+    );
     let t = texts(map);
-    assert!(t.contains(&"Category: City".to_owned()), "{t:?}");
+    assert!(t.contains(&"Offline map".to_owned()), "{t:?}");
+    assert!(t.contains(&"City".to_owned()), "{t:?}");
     assert!(rendered.visuals.iter().all(|v| v.error.is_none()));
 }

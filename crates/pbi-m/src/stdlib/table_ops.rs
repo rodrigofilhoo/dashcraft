@@ -283,14 +283,14 @@ fn merge_columns(t: &TableValue, sources: &[usize], new: Column) -> Vec<Column> 
     cols
 }
 
-fn column_name(t: &TableValue, c: usize) -> Arc<str> {
+pub(super) fn column_name(t: &TableValue, c: usize) -> Arc<str> {
     t.column_names()
         .get(c)
         .cloned()
         .unwrap_or_else(|| Arc::from(""))
 }
 
-fn column_type(t: &TableValue, c: usize) -> TypeValue {
+pub(super) fn column_type(t: &TableValue, c: usize) -> TypeValue {
     t.column_type(c).cloned().unwrap_or_else(TypeValue::any)
 }
 
@@ -612,7 +612,7 @@ fn unpivot_columns(
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum JoinKind {
+pub(super) enum JoinKind {
     Inner,
     LeftOuter,
     RightOuter,
@@ -635,7 +635,7 @@ impl JoinKind {
         JoinKind::RightSemi,
     ];
 
-    fn from_arg(v: &Value, default: JoinKind) -> Result<Self, MError> {
+    pub(super) fn from_arg(v: &Value, default: JoinKind) -> Result<Self, MError> {
         Ok(enum_arg(v, "JoinKind", Self::ALL.len())?
             .and_then(|i| Self::ALL.get(i).copied())
             .unwrap_or(default))
@@ -988,7 +988,7 @@ fn check_expanded_names(t: &TableValue, ci: usize, new: &[Arc<str>]) -> Result<(
     Keys::try_new(all).map(|_| ())
 }
 
-fn expand_table_column(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+pub(super) fn expand_table_column(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
     let col = req_text(args, 1)?;
     let ci = t.column_index(col).ok_or_else(|| missing_column(col))?;

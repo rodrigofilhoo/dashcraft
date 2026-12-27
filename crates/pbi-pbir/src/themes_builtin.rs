@@ -77,6 +77,32 @@ impl BaseThemeDef {
             "null": self.null_color,
             "hyperlink": self.hyperlink,
             "textClasses": Value::Object(text_classes),
+            "visualStyles": {
+                "*": {
+                    "*": {
+                        "categoryAxis": [{
+                            "showAxisTitle": true,
+                            "gridlineStyle": "dotted",
+                            "concatenateLabels": false,
+                        }],
+                        "valueAxis": [{
+                            "showAxisTitle": true,
+                            "gridlineStyle": "dotted",
+                        }],
+                        "spacing": [{
+                            "spaceAboveSubtitle": 2,
+                            "spaceAboveDivider": 16,
+                            "spaceAbovePlotArea": 16,
+                        }],
+                        "lineStyles": [{
+                            "strokeWidth": 3,
+                        }],
+                        "border": [{
+                            "width": 1,
+                        }],
+                    },
+                },
+            },
         })
     }
 }
@@ -114,6 +140,52 @@ impl BuiltInThemeDef {
     }
 }
 
+/// Order of `PowerBIConstants.BuiltInReportThemeNames`.
+/// The second value is the file stem (`"Executive"` -> `"NewExecutive"`).
+pub const BUILT_IN_REPORT_THEME_NAMES: &[(&str, &str)] = &[
+    ("Bloom", "Bloom"),
+    ("CityPark", "CityPark"),
+    ("Classic", "Classic"),
+    ("Classroom", "Classroom"),
+    ("ColorblindSafe", "ColorblindSafe"),
+    ("Custom", "Custom"),
+    ("Default", "Default"),
+    ("Divergent", "Divergent"),
+    ("Electric", "Electric"),
+    ("Executive", "NewExecutive"),
+    ("Frontier", "Frontier"),
+    ("HighContrast", "HighContrast"),
+    ("Highrise", "Highrise"),
+    ("Innovate", "Innovate"),
+    ("Solar", "Solar"),
+    ("Storm", "Storm"),
+    ("Sunset", "Sunset"),
+    ("Temperature", "Temperature"),
+    ("Tidal", "Tidal"),
+    ("Twilight", "Twilight"),
+];
+
+/// Position of a bundled theme file in `BUILT_IN_REPORT_THEME_NAMES`, or `None`
+/// for extra themes (`Accessible*`, `CopilotDefault`, ...).
+pub fn built_in_rank(file: &str) -> Option<usize> {
+    let stem = file
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(file)
+        .trim_end_matches(".json");
+    BUILT_IN_REPORT_THEME_NAMES
+        .iter()
+        .position(|(_, f)| f.eq_ignore_ascii_case(stem))
+}
+
+/// Returns built-in themes ordered by the official 20-theme list first,
+/// followed by extra themes (`Accessible*`, `CopilotDefault`, ...).
+pub fn ordered_builtin_themes() -> Vec<&'static BuiltInThemeDef> {
+    let mut themes: Vec<&'static BuiltInThemeDef> = BUILT_IN_THEMES.iter().collect();
+    themes.sort_by_key(|t| (built_in_rank(t.file).unwrap_or(usize::MAX), t.name));
+    themes
+}
+
 /// Looks up a built-in theme by `id`, `name`, `raw_name`, or `file`.
 pub fn find_builtin_theme(id_or_name: &str) -> Option<&'static BuiltInThemeDef> {
     BUILT_IN_THEMES.iter().find(|t| {
@@ -136,5 +208,30 @@ mod tests {
         assert_eq!(BUILT_IN_THEMES[0].name, "Bloom");
         assert!(find_builtin_theme("NewExecutive").is_some());
         assert!(find_builtin_theme("Executive").is_some());
+    }
+
+    #[test]
+    fn ordered_builtins_place_official_themes_before_extras() {
+        let ordered = ordered_builtin_themes();
+        assert_eq!(ordered.len(), BUILT_IN_THEMES.len());
+        assert_eq!(built_in_rank("Bloom.json"), Some(0));
+        assert_eq!(built_in_rank("NewExecutive.json"), Some(9));
+        assert_eq!(built_in_rank("CopilotDefault.json"), None);
+        let copilot_pos = ordered
+            .iter()
+            .position(|t| t.id == "CopilotDefault")
+            .unwrap();
+        let twilight_pos = ordered.iter().position(|t| t.id == "Twilight").unwrap();
+        assert!(twilight_pos < copilot_pos);
+    }
+
+    #[test]
+    fn base_theme_json_includes_cy26su08_visual_styles_defaults() {
+        let v = BASE_THEME_CY26SU08.to_theme_json();
+        let star = &v["visualStyles"]["*"]["*"];
+        assert_eq!(star["categoryAxis"][0]["gridlineStyle"], "dotted");
+        assert_eq!(star["valueAxis"][0]["gridlineStyle"], "dotted");
+        assert_eq!(star["lineStyles"][0]["strokeWidth"], 3);
+        assert_eq!(star["border"][0]["width"], 1);
     }
 }

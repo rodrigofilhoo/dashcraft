@@ -9,6 +9,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::connectors::FoldHandle;
 use crate::merror::MError;
 use crate::value::{Keys, Lazy, RecordValue, TypeValue, Value};
 
@@ -17,6 +18,7 @@ struct TableData {
     types: Vec<TypeValue>,
     columns: Vec<Arc<Vec<Lazy>>>,
     rows: usize,
+    fold: Option<Box<FoldHandle>>,
 }
 
 /// An M table.
@@ -57,6 +59,7 @@ impl TableValue {
             types,
             columns,
             rows,
+            fold: None,
         })))
     }
 
@@ -190,6 +193,7 @@ impl TableValue {
             types: self.0.types.clone(),
             columns,
             rows: indices.len(),
+            fold: None,
         }))
     }
 
@@ -202,6 +206,25 @@ impl TableValue {
             types,
             columns: self.0.columns.clone(),
             rows: self.0.rows,
+            fold: self.0.fold.clone(),
+        }))
+    }
+
+    /// Returns the attached query-folding handle, if this table originates from a foldable source.
+    #[must_use]
+    pub fn fold_handle(&self) -> Option<&FoldHandle> {
+        self.0.fold.as_deref()
+    }
+
+    /// Returns a shallow clone of this table with `fold` attached (or cleared when `None`).
+    #[must_use]
+    pub fn with_fold(&self, fold: Option<FoldHandle>) -> TableValue {
+        TableValue(Arc::new(TableData {
+            keys: self.0.keys.clone(),
+            types: self.0.types.clone(),
+            columns: self.0.columns.clone(),
+            rows: self.0.rows,
+            fold: fold.map(Box::new),
         }))
     }
 

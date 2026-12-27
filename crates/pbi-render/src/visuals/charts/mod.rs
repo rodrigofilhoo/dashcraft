@@ -75,8 +75,8 @@ pub mod waterfall;
 use pbi_engine::Value;
 use pbi_model::DataType;
 
-use crate::conditional::{Action, CellSource, CfSpec, Input, evaluate_cells, find_input};
-use crate::dataview::{BLANK_LABEL, Categorical, CellValue, ColumnMeta, DataView};
+use crate::conditional::{Action, CfSpec, evaluate_categorical_fills};
+use crate::dataview::{BLANK_LABEL, CellValue, ColumnMeta, DataView, FieldRefKind};
 use crate::scene::{Color, Group, HitId, Paint, PathData, PathNode, Rect, Stroke, TextAnchor};
 use crate::text::{FontBook, TextStyle};
 use crate::theme::{PropLookup, ThemeResolver, VisualProps};
@@ -253,55 +253,6 @@ impl SeriesData {
     }
 }
 
-/// The values of one series as conditional-formatting rules see them.
-struct SeriesCells<'a> {
-    dv: &'a DataView,
-    cat: &'a Categorical,
-    column: usize,
-    len: usize,
-}
-
-const HIDDEN: usize = usize::MAX / 4;
-
-impl CellSource for SeriesCells<'_> {
-    fn cell_count(&self) -> usize {
-        self.len
-    }
-
-    fn is_total(&self, _cell: usize) -> bool {
-        false
-    }
-
-    fn bind(&self, input: &Input) -> Option<usize> {
-        let Input::Field(field) = input else {
-            return Some(self.column);
-        };
-        let meta = find_input(&self.dv.metadata, field)?;
-        if let Some(c) = self
-            .cat
-            .values
-            .iter()
-            .position(|v| v.meta_idx == meta && v.series.is_none())
-        {
-            return Some(c);
-        }
-        let h = self.cat.hidden.iter().position(|h| h.meta_idx == meta)?;
-        Some(HIDDEN + h)
-    }
-
-    fn value(&self, column: usize, cell: usize) -> Value {
-        let found = if column >= HIDDEN {
-            self.cat
-                .hidden
-                .get(column - HIDDEN)
-                .and_then(|h| h.values.get(cell))
-        } else {
-            self.cat.values.get(column).and_then(|v| v.values.get(cell))
-        };
-        found.map(|c| c.raw.clone()).unwrap_or_default()
-    }
-}
-
 /// Chart-ready view of a categorical DataView.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ChartData {
@@ -464,7 +415,8 @@ impl ChartData {
     }
 
     /// Evaluates the visual's conditional `dataPoint.fill` rules into
-    /// [`SeriesData::fills`] (see the module docs).
+    /// [`SeriesData::fills`] (see the module docs), including series/legend
+    /// and per-point `scopeId` selectors.
     pub fn apply_conditional(
         &mut self,
         visual: &pbi_model::Visual,
@@ -472,13 +424,17 @@ impl ChartData {
         theme: &ThemeResolver,
     ) {
         let spec = CfSpec::parse(visual);
-        if spec.is_empty() || self.series_meta.is_some() {
+        if spec.is_empty() || dv.categorical.is_none() {
             return;
         }
-        let Some(cat) = dv.categorical.as_ref() else {
-            return;
-        };
-        let len = self.categories.len();
+        let series_field = self.series_meta.as_ref().and_then(|m| {
+            let ent = m.source.entity.as_deref()?;
+            let prop = m.source.property.as_deref()?;
+            Some(match m.source.kind {
+                FieldRefKind::Measure => pbi_model::FieldExpr::measure(ent, prop),
+                _ => pbi_model::FieldExpr::column(ent, prop),
+            })
+        });
         for s in &mut self.series {
             let rules: Vec<_> = spec
                 .rules_for(&s.query_ref, true)
@@ -488,16 +444,14 @@ impl ChartData {
             if rules.is_empty() {
                 continue;
             }
-            let source = SeriesCells {
+            s.fills = evaluate_categorical_fills(
+                &rules,
                 dv,
-                cat,
-                column: s.column,
-                len,
-            };
-            s.fills = evaluate_cells(&rules, &source, theme)
-                .into_iter()
-                .map(|style| style.fill.map(|p| p.color))
-                .collect();
+                s.column,
+                series_field.as_ref(),
+                s.series_value.as_ref(),
+                theme,
+            );
         }
     }
 
@@ -591,6 +545,36 @@ pub enum ContinuousKind {
     Number,
 }
 
+/// Computed plot area and axis scales exposed by cartesian and scatter charts
+/// for analytics overlays.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlotGeometry {
+    pub rect: Rect,
+    pub horizontal: bool,
+    pub x_scale: scale::LinearScale,
+    pub y_scale: scale::LinearScale,
+    pub secondary_y_scale: Option<scale::LinearScale>,
+}
+
+pub(crate) fn x_scale_from_axis(x: &cartesian::XAxis) -> scale::LinearScale {
+    match x {
+        cartesian::XAxis::Bands {
+            first,
+            count,
+            x0,
+            step,
+            ..
+        } => {
+            let c = (*count).max(1) as f64;
+            scale::LinearScale::new(
+                (*first as f64, *first as f64 + c),
+                (*x0 + 0.5 * *step, *x0 + (c + 0.5) * *step),
+            )
+        }
+        cartesian::XAxis::Continuous { scale, .. } => *scale,
+    }
+}
+
 /// Shared state of one chart render.
 #[derive(Debug, Clone, Copy)]
 pub struct ChartCtx<'a> {
@@ -600,6 +584,8 @@ pub struct ChartCtx<'a> {
     pub kind: ChartKind,
     /// The drawing area (`frame.content`).
     pub area: Rect,
+    /// Optional shared Y-axis domain (used by Small Multiples).
+    pub shared_y_domain: Option<(f64, f64)>,
 }
 
 impl<'a> ChartCtx<'a> {
@@ -681,30 +667,31 @@ pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
         data: &data,
         kind,
         area,
+        shared_y_domain: None,
     };
     let mut g = if analytics::has_small_multiples(ctx.visual, dv) {
         analytics::render_small_multiples(&cc, dv).unwrap_or_default()
     } else {
-        let mut inner = match kind {
-            ChartKind::Pie | ChartKind::Donut => pie::render(&cc),
-            ChartKind::Bar(stacking) => bar::render_bar(&cc, stacking),
-            ChartKind::Column(stacking) => bar::render_column(&cc, stacking, false),
-            ChartKind::Combo(stacking) => bar::render_column(&cc, stacking, true),
+        let (mut inner, geom) = match kind {
+            ChartKind::Pie | ChartKind::Donut => (pie::render(&cc), None),
+            ChartKind::Bar(stacking) => bar::render_bar_with_geometry(&cc, stacking),
+            ChartKind::Column(stacking) => bar::render_column_with_geometry(&cc, stacking, false),
+            ChartKind::Combo(stacking) => bar::render_column_with_geometry(&cc, stacking, true),
             ChartKind::Line
             | ChartKind::Area
             | ChartKind::StackedArea
-            | ChartKind::RealTimeLine => line::render(&cc),
-            ChartKind::PercentArea => extra_charts::render_percent_area(&cc),
-            ChartKind::Ribbon => extra_charts::render_ribbon(&cc),
-            ChartKind::Gantt => extra_charts::render_gantt(&cc),
-            ChartKind::HeatMap => extra_charts::render_heatmap(&cc),
-            ChartKind::Scatter => scatter::render(&cc),
-            ChartKind::Funnel => funnel::render(&cc),
-            ChartKind::Gauge => gauge::render(&cc),
-            ChartKind::Treemap => treemap::render(&cc),
-            ChartKind::Waterfall => waterfall::render(&cc),
+            | ChartKind::RealTimeLine => line::render_with_geometry(&cc),
+            ChartKind::PercentArea => (extra_charts::render_percent_area(&cc), None),
+            ChartKind::Ribbon => (extra_charts::render_ribbon(&cc), None),
+            ChartKind::Gantt => (extra_charts::render_gantt(&cc), None),
+            ChartKind::HeatMap => (extra_charts::render_heatmap(&cc), None),
+            ChartKind::Scatter => scatter::render_with_geometry(&cc),
+            ChartKind::Funnel => (funnel::render(&cc), None),
+            ChartKind::Gauge => (gauge::render(&cc), None),
+            ChartKind::Treemap => (treemap::render(&cc), None),
+            ChartKind::Waterfall => (waterfall::render(&cc), None),
         };
-        if let Some(overlays) = analytics::render_overlays(&cc) {
+        if let Some(overlays) = analytics::render_overlays(&cc, geom.as_ref()) {
             inner.push(overlays);
         }
         inner

@@ -2006,3 +2006,79 @@ async fn reading_state_is_saved_with_the_report() {
     assert_eq!(err.code, OpErrorCode::Unsupported, "{err:?}");
     assert!(err.message.contains("persistent filters"), "{err:?}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn visual_auto_layout_and_conversion_round_trip() {
+    let dir = tmp_dir("pbi-ops-visual-authoring-");
+    let pbip = mini_pbip(dir.path());
+    let r = Runner::new();
+    let doc = r.open(json!({"path": pbip})).await;
+
+    // Create an empty page and insert a visual without position or visualType.
+    let pg = r
+        .run(
+            "report.page.create",
+            json!({"docId": doc, "displayName": "Blank"}),
+        )
+        .await;
+    let page_id = pg["pageId"].as_u64().unwrap();
+
+    let created = r
+        .run(
+            "report.visual.create",
+            json!({"docId": doc, "pageId": page_id}),
+        )
+        .await;
+    assert_eq!(created["visualType"], "columnChart");
+    let vid = created["visualId"].as_u64().unwrap();
+
+    // Add Category (Sales.Region) and Y (Sales.Total).
+    r.run(
+        "report.visual.projection.add",
+        json!({"docId": doc, "visualId": vid, "role": "Category", "table": "Sales", "field": "Region", "isMeasure": false}),
+    )
+    .await;
+    let added_y = r
+        .run(
+            "report.visual.projection.add",
+            json!({"docId": doc, "visualId": vid, "role": "Y", "table": "Sales", "field": "Total", "isMeasure": true}),
+        )
+        .await;
+    assert_eq!(added_y["projectionCount"], 2);
+
+    // Convert columnChart -> card (1 projection) -> columnChart (restores both via conversionSourceContext).
+    let to_card = r
+        .run(
+            "report.visual.setType",
+            json!({"docId": doc, "visualId": vid, "visualType": "card"}),
+        )
+        .await;
+    assert_eq!(to_card["projectionCount"], 1);
+
+    let back = r
+        .run(
+            "report.visual.setType",
+            json!({"docId": doc, "visualId": vid, "visualType": "columnChart"}),
+        )
+        .await;
+    assert_eq!(back["projectionCount"], 2);
+
+    // Editing a projection clears conversionSourceContext: convert to card, remove its field, then back to columnChart -> 0 fields.
+    r.run(
+        "report.visual.setType",
+        json!({"docId": doc, "visualId": vid, "visualType": "card"}),
+    )
+    .await;
+    r.run(
+        "report.visual.projection.remove",
+        json!({"docId": doc, "visualId": vid, "role": "Values", "index": 0}),
+    )
+    .await;
+    let after_clear = r
+        .run(
+            "report.visual.setType",
+            json!({"docId": doc, "visualId": vid, "visualType": "columnChart"}),
+        )
+        .await;
+    assert_eq!(after_clear["projectionCount"], 0);
+}

@@ -43,6 +43,8 @@ pub struct Table {
     pub is_hidden: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub is_private: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub exclude_from_model_refresh: bool,
     /// E.g. `Time` for date tables.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_category: Option<String>,

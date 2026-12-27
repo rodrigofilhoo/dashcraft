@@ -57,6 +57,9 @@
 use pbi_model::{ComparisonKind, Condition, FieldExpr};
 use serde::{Deserialize, Serialize};
 
+use crate::conditional::{
+    ExtendedCfSpec, evaluate_dataview_paint, evaluate_dataview_text, evaluate_text_expr,
+};
 use crate::dataview::{BLANK_LABEL, CellValue, DataView, SlicerData};
 use crate::query::coerce_literal;
 use crate::query::relative::{self, RelativeAnchor, RelativeDateSpec, RelativePeriod};
@@ -507,6 +510,7 @@ impl Slicer {
             None => SlicerMode::List,
         };
 
+        let ext = ExtendedCfSpec::parse(ctx.visual);
         let header = o.bool("header", "show").unwrap_or(true).then(|| {
             let mut style = o.text_style("header", "label");
             if o.text("header", "fontFamily").is_none() {
@@ -516,6 +520,12 @@ impl Slicer {
                 && o.bool("header", "bold").is_none()
             {
                 style.weight = 600;
+            }
+            if let Some(d) = dv
+                && let Some(rule) = ext.visual_rule("header", "fontColor", None)
+                && let Some(paint) = evaluate_dataview_paint(rule, d, ctx.theme)
+            {
+                style.color = paint.color;
             }
             let outline_on = o
                 .text("header", "outline")
@@ -533,13 +543,29 @@ impl Slicer {
                         .min(10.0),
                 )
             });
+            let header_text = dv
+                .and_then(|d| {
+                    ext.visual_text_rule("header", "text", None)
+                        .and_then(|r| evaluate_dataview_text(r, d))
+                        .or_else(|| {
+                            o.get("header", "text")
+                                .and_then(|p| evaluate_text_expr(&p.value, d))
+                        })
+                })
+                .or_else(|| o.text("header", "text"))
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| field_name.clone());
+            let background = dv
+                .and_then(|d| {
+                    ext.visual_rule("header", "background", None)
+                        .and_then(|r| evaluate_dataview_paint(r, d, ctx.theme))
+                        .map(|p| p.color)
+                })
+                .or_else(|| o.color("header", "background"));
             HeaderSpec {
-                text: o
-                    .text("header", "text")
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| field_name.clone()),
+                text: header_text,
                 style,
-                background: o.color("header", "background"),
+                background,
                 outline,
             }
         });
@@ -550,6 +576,12 @@ impl Slicer {
                 .theme
                 .named_color("foregroundNeutralSecondary")
                 .unwrap_or(Color::rgb(0x60, 0x5E, 0x5C));
+        }
+        if let Some(d) = dv
+            && let Some(rule) = ext.visual_rule("items", "fontColor", None)
+            && let Some(paint) = evaluate_dataview_paint(rule, d, ctx.theme)
+        {
+            items_style.color = paint.color;
         }
         if ctx.visual.visual_type == "advancedSlicerVisual" {
             let value = o.text_style("value", "label");
@@ -644,7 +676,13 @@ impl Slicer {
             visual: ctx.visual.name.clone(),
             mode,
             header,
-            items_bg: o.color("items", "background"),
+            items_bg: dv
+                .and_then(|d| {
+                    ext.visual_rule("items", "background", None)
+                        .and_then(|r| evaluate_dataview_paint(r, d, ctx.theme))
+                        .map(|p| p.color)
+                })
+                .or_else(|| o.color("items", "background")),
             items_style,
             single_select,
             select_all: o

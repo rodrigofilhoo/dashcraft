@@ -687,7 +687,7 @@ fn report_changes_it_cannot_write_are_refused() {
         .iter_mut()
         .find(|r| r.name.contains("Online"))
         .unwrap();
-    report.pages[0].display_name = "Renamed page".into();
+    report.name = "Renamed report".into();
     let err = save_in_place(&opened, &mut fingerprint, &edited, false).unwrap_err();
     assert!(
         matches!(&err, CoreError::Save(m) if m.contains("cannot write yet")),
@@ -1273,4 +1273,293 @@ fn microsoft_pbir_samples_visual_to_pbir_round_trip() {
             }
         }
     }
+}
+
+#[test]
+fn spec02_save_reload_hidden_sync_bookmarks_and_filters() {
+    use pbi_model::{
+        Bookmark, CreateFilter, FilterKind, FilterSortOrder, PropValue, ReorderFilters,
+        SetFilterSortOrder, SetVisualVisibility, UpdateFilter,
+    };
+
+    let (_dir, root) = project();
+    let opened = open(&root);
+    let mut doc = opened.document.clone();
+    let report_id = doc.reports[0].id;
+    let page_id = doc.reports[0].pages[0].id;
+    let visual_id = doc.reports[0].pages[0].visuals[0].id;
+    let visual_name = doc.reports[0].pages[0].visuals[0].name.clone();
+
+    // R-01: Hide visual.
+    SetVisualVisibility {
+        page: page_id,
+        visuals: vec![visual_id],
+        hidden: true,
+    }
+    .apply(&mut doc)
+    .unwrap();
+
+    // R-02: SyncGroup on visual.
+    doc.reports[0].pages[0].visuals[0].extra.insert(
+        "syncGroup".to_owned(),
+        PropValue::Json(json!({
+            "groupName": "RegionSync",
+            "fieldChanges": true,
+            "filterChanges": true
+        })),
+    );
+
+    // R-03: Bookmark group with 2 bookmarks.
+    let bm1 = Bookmark {
+        name: "bm_a".into(),
+        display_name: "Bookmark A".into(),
+        children: Vec::new(),
+        options: json!({ "suppressData": false }),
+        exploration_state: json!({ "version": "1.3", "activeSection": doc.reports[0].pages[0].name }),
+    };
+    let bm2 = Bookmark {
+        name: "bm_b".into(),
+        display_name: "Bookmark B".into(),
+        children: Vec::new(),
+        options: json!({ "suppressDisplay": true }),
+        exploration_state: json!({ "version": "1.3", "activeSection": doc.reports[0].pages[0].name }),
+    };
+    doc.reports[0].bookmarks.push(Bookmark {
+        name: "grp_1".into(),
+        display_name: "Group 1".into(),
+        children: vec![bm1, bm2],
+        options: Value::Null,
+        exploration_state: Value::Null,
+    });
+
+    // R-04: Custom filter order + filter metadata.
+    CreateFilter {
+        target: report_id,
+        name: Some("flt_one".into()),
+        field: Some(FieldExpr::column("Products", "Category")),
+        kind: FilterKind::Categorical,
+        condition: Some(Condition::In {
+            exprs: vec![FieldExpr::column("Products", "Category")],
+            values: vec![vec![Literal::text("Bikes")]],
+        }),
+        display_name: Some("Cat Filter".into()),
+        how_created: Some("User".into()),
+        ordinal: None,
+        is_hidden_in_view_mode: false,
+        is_locked_in_view_mode: true,
+        require_single_select: true,
+        is_inverted_selection_mode: true,
+        raw: Value::Null,
+    }
+    .apply(&mut doc)
+    .unwrap();
+    let flt_one_id = doc.reports[0]
+        .filters
+        .iter()
+        .find(|f| f.name == "flt_one")
+        .unwrap()
+        .id;
+    CreateFilter {
+        target: report_id,
+        name: Some("flt_two".into()),
+        field: Some(FieldExpr::column("Orders", "Channel")),
+        kind: FilterKind::Categorical,
+        condition: None,
+        display_name: None,
+        how_created: Some("User".into()),
+        ordinal: None,
+        is_hidden_in_view_mode: true,
+        is_locked_in_view_mode: false,
+        require_single_select: false,
+        is_inverted_selection_mode: false,
+        raw: Value::Null,
+    }
+    .apply(&mut doc)
+    .unwrap();
+    SetFilterSortOrder {
+        target: report_id,
+        sort_order: FilterSortOrder::Custom,
+    }
+    .apply(&mut doc)
+    .unwrap();
+    let mut ordered: Vec<String> = doc.reports[0]
+        .filters
+        .iter()
+        .map(|f| f.name.clone())
+        .collect();
+    let pos_one = ordered.iter().position(|n| n == "flt_one").unwrap();
+    let pos_two = ordered.iter().position(|n| n == "flt_two").unwrap();
+    ordered.swap(pos_one, pos_two);
+    ReorderFilters {
+        target: report_id,
+        ordered_names: ordered,
+    }
+    .apply(&mut doc)
+    .unwrap();
+    UpdateFilter {
+        filter: flt_one_id,
+        kind: None,
+        condition: None,
+        clear_condition: false,
+        raw: None,
+        display_name: Some("Category Renamed".into()),
+        is_hidden_in_view_mode: None,
+        is_locked_in_view_mode: None,
+        require_single_select: None,
+        is_inverted_selection_mode: None,
+    }
+    .apply(&mut doc)
+    .unwrap();
+
+    let mut fp = ProjectFingerprint::scan(&opened).unwrap();
+    let outcome = save_in_place(&opened, &mut fp, &doc, false).unwrap();
+    assert!(!outcome.written.is_empty());
+
+    // Verify no-op save after reloading writes nothing.
+    let reloaded = open(&root);
+    let r_rep = &reloaded.document.reports[0];
+    let r_vis = r_rep.pages[0]
+        .visuals
+        .iter()
+        .find(|v| v.name == visual_name)
+        .unwrap();
+    assert!(r_vis.is_hidden);
+    let sg = r_vis.sync_group().unwrap();
+    assert_eq!(sg.group_name, "RegionSync");
+    assert!(sg.field_changes);
+    assert!(sg.filter_changes);
+
+    assert_eq!(r_rep.bookmarks.len(), 1);
+    assert_eq!(r_rep.bookmarks[0].name, "grp_1");
+    assert_eq!(r_rep.bookmarks[0].display_name, "Group 1");
+    assert_eq!(r_rep.bookmarks[0].children.len(), 2);
+    assert_eq!(r_rep.bookmarks[0].children[0].name, "bm_a");
+    assert_eq!(r_rep.bookmarks[0].children[1].name, "bm_b");
+
+    assert_eq!(
+        r_rep.extra.get("filterSortOrder").and_then(|v| v.as_str()),
+        Some("Custom")
+    );
+    let f2 = r_rep.filters.iter().find(|f| f.name == "flt_two").unwrap();
+    let f1 = r_rep.filters.iter().find(|f| f.name == "flt_one").unwrap();
+    assert!(f2.ordinal < f1.ordinal);
+    assert!(f2.is_hidden_in_view_mode);
+    assert_eq!(f1.display_name.as_deref(), Some("Category Renamed"));
+    assert!(f1.is_locked_in_view_mode);
+    assert!(f1.require_single_select);
+    assert!(f1.is_inverted_selection_mode);
+
+    let mut fp2 = ProjectFingerprint::scan(&reloaded).unwrap();
+    let noop = save_in_place(&reloaded, &mut fp2, &reloaded.document, false).unwrap();
+    assert!(
+        noop.written.is_empty(),
+        "expected no-op save, got {:?}",
+        noop.written
+    );
+    assert!(noop.deleted.is_empty());
+}
+
+#[test]
+fn save_in_place_writes_updates_and_deletes_mobile_json_without_touching_visual_json() {
+    let (_tmp, root) = project();
+    let opened = open_path(&root, &OpenOptions::default()).unwrap();
+    let mut fp = ProjectFingerprint::scan(&opened).unwrap();
+    let mut doc = opened.document.clone();
+
+    let ReportSource::Pbir {
+        folder: report_folder,
+        ..
+    } = &opened.report_sources[0]
+    else {
+        panic!("expected PBIR report source");
+    };
+    let page_id = doc.reports[0].pages[0].id;
+    let visual = doc.reports[0].pages[0].visuals[0].clone();
+    let page_dir = doc.reports[0].pages[0].name.clone();
+    let visual_dir = visual.name.clone();
+    let visual_rel =
+        format!("{report_folder}/definition/pages/{page_dir}/visuals/{visual_dir}/visual.json");
+    let mobile_rel =
+        format!("{report_folder}/definition/pages/{page_dir}/visuals/{visual_dir}/mobile.json");
+    let visual_bytes_before = std::fs::read(root.join(&visual_rel)).unwrap();
+
+    // 1. Add mobile layout -> writes mobile.json, leaves visual.json untouched.
+    let cmd1 = pbi_model::SetPageMobileLayout {
+        page: page_id,
+        layouts: vec![(
+            visual.id,
+            pbi_model::Position {
+                x: 0.0,
+                y: 20.0,
+                z: 1000.0,
+                width: 324.0,
+                height: 140.0,
+                tab_order: Some(0),
+                angle: None,
+            },
+        )],
+    };
+    cmd1.apply(&mut doc).unwrap();
+    let out1 = save_in_place(&opened, &mut fp, &doc, false).unwrap();
+    assert_eq!(out1.written, vec![mobile_rel.clone()]);
+    assert!(out1.deleted.is_empty());
+    assert_eq!(
+        std::fs::read(root.join(&visual_rel)).unwrap(),
+        visual_bytes_before
+    );
+
+    // 2. Update mobile position -> updates mobile.json, leaves visual.json untouched.
+    let cmd2 = pbi_model::SetPageMobileLayout {
+        page: page_id,
+        layouts: vec![(
+            visual.id,
+            pbi_model::Position {
+                x: 18.0,
+                y: 40.0,
+                z: 2000.0,
+                width: 288.0,
+                height: 160.0,
+                tab_order: Some(1),
+                angle: None,
+            },
+        )],
+    };
+    cmd2.apply(&mut doc).unwrap();
+    let out2 = save_in_place(&out1.saved, &mut fp, &doc, false).unwrap();
+    assert_eq!(out2.written, vec![mobile_rel.clone()]);
+    assert!(out2.deleted.is_empty());
+    assert_eq!(
+        std::fs::read(root.join(&visual_rel)).unwrap(),
+        visual_bytes_before
+    );
+
+    // Reopen and verify mobile.json was persisted properly.
+    let reopened = open_path(&root, &OpenOptions::default()).unwrap();
+    let m = reopened.document.reports[0].pages[0].visuals[0]
+        .mobile
+        .as_ref()
+        .expect("mobile.json should be loaded");
+    assert_eq!(m.position.x, 18.0);
+    assert_eq!(m.position.y, 40.0);
+    assert_eq!(m.position.width, 288.0);
+    assert_eq!(m.position.height, 160.0);
+
+    // 3. Clear mobile layout -> deletes mobile.json from disk, leaves visual.json untouched.
+    let cmd3 = pbi_model::SetPageMobileLayout {
+        page: page_id,
+        layouts: Vec::new(),
+    };
+    cmd3.apply(&mut doc).unwrap();
+    let out3 = save_in_place(&out2.saved, &mut fp, &doc, false).unwrap();
+    assert!(
+        out3.written.is_empty(),
+        "expected no writes, got {:?}",
+        out3.written
+    );
+    assert_eq!(out3.deleted, vec![mobile_rel.clone()]);
+    assert!(!root.join(&mobile_rel).exists());
+    assert_eq!(
+        std::fs::read(root.join(&visual_rel)).unwrap(),
+        visual_bytes_before
+    );
 }

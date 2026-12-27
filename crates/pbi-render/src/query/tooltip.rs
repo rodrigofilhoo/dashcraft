@@ -117,7 +117,7 @@ pub fn visual_tooltip_page(
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    if !kind.is_empty() && kind != "reportpage" {
+    if !kind.is_empty() && kind != "reportpage" && kind != "canvas" {
         return None;
     }
     let section = visual_tooltip_prop(visual, "section")

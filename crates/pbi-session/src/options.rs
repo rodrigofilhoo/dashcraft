@@ -52,6 +52,8 @@ pub struct SessionOptions {
     pub resolver: Option<Arc<dyn BlobResolver>>,
     /// Local file resolver for `File.Contents` / `Folder.Files` when authorized.
     pub local_files: Option<Arc<dyn pbi_m::LocalFileResolver>>,
+    /// Opt-in external data-source host (`Sql.Database`, `GoogleSheets.Contents`, `Web.Contents`).
+    pub data_source_host: Option<Arc<dyn pbi_m::DataSourceHost>>,
     /// Clock for `DateTimeZone.UtcNow()` & co. (default: the system clock).
     /// Inject a fixed clock for reproducible `Last Refreshed` tables.
     pub clock: Option<Arc<dyn Clock>>,
@@ -115,6 +117,8 @@ pub struct RefreshOptions {
     pub source: RefreshSource,
     /// Triple refresh mode: schema+data, schema-only, or data-only.
     pub mode: RefreshMode,
+    /// Optional per-refresh external data-source host (overrides `SessionOptions::data_source_host`).
+    pub data_source_host: Option<Arc<dyn pbi_m::DataSourceHost>>,
 }
 
 impl fmt::Debug for RefreshOptions {
@@ -124,6 +128,7 @@ impl fmt::Debug for RefreshOptions {
             .field("cancel", &self.cancel.is_cancelled())
             .field("progress", &self.progress.is_some())
             .field("source", &self.source)
+            .field("data_source_host", &self.data_source_host.is_some())
             .finish()
     }
 }

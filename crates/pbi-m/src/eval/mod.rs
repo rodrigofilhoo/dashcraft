@@ -41,6 +41,7 @@ pub mod arrow;
 pub(crate) mod env;
 pub(crate) mod interp;
 pub(crate) mod ir;
+pub mod stream;
 pub(crate) mod thunk;
 
 use std::fmt;
@@ -53,7 +54,7 @@ use chrono::{DateTime, FixedOffset, Offset, Utc};
 use indexmap::IndexMap;
 
 use crate::ast::Document;
-use crate::connectors::{BlobResolver, LocalFileResolver, NoBlobResolver};
+use crate::connectors::{BlobResolver, DataSourceHost, LocalFileResolver, NoBlobResolver};
 use crate::eval::interp::Interp;
 use crate::eval::ir::{Compiler, SourceText};
 use crate::merror::MError;
@@ -150,6 +151,9 @@ pub struct EvalOptions {
     pub resolver: Arc<dyn BlobResolver>,
     /// Resolves local files for `File.Contents` / `Folder.Files` when explicitly authorized.
     pub local_files: Option<Arc<dyn LocalFileResolver>>,
+    /// Resolves opt-in external data sources (`Sql.Database`, `GoogleSheets.Contents`,
+    /// `Web.Contents`, `Value.NativeQuery`) when explicitly authorized.
+    pub data_source_host: Option<Arc<dyn DataSourceHost>>,
     pub clock: Arc<dyn Clock>,
     pub limits: Limits,
     /// Set to `true` to stop a running evaluation with [`MError::Cancelled`].
@@ -161,6 +165,7 @@ impl Default for EvalOptions {
         Self {
             resolver: Arc::new(NoBlobResolver),
             local_files: None,
+            data_source_host: None,
             clock: Arc::new(SystemClock),
             limits: Limits::default(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -172,6 +177,7 @@ impl fmt::Debug for EvalOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EvalOptions")
             .field("resolver", &self.resolver)
+            .field("data_source_host", &self.data_source_host.is_some())
             .field("clock", &self.clock)
             .field("limits", &self.limits)
             .field("cancel", &self.cancel)

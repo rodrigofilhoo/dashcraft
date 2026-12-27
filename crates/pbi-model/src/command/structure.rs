@@ -837,16 +837,17 @@ impl Command for RestoreTable {
     }
 }
 
-/// Adds a calculated table. Its `id` and its columns' and partition's ids
-/// are ignored: the table gets a fresh one (see [`CreateTable::created_id`])
-/// and its columns, then its partition, the next ones in order.
+/// Adds a calculated (DAX) or regular (M) table. Its `id` and its columns' and
+/// partition's ids are ignored: the table gets a fresh one (see
+/// [`CreateTable::created_id`]) and its columns, then its partition, the next
+/// ones in order.
 ///
-/// Only calculated tables can be created (data tables come from a query):
-/// one partition with a DAX source, columns that come from the expression
-/// or are calculated, and no measures or hierarchies (add them with their
-/// own commands). The name must be valid and not used by another table; the
-/// column names valid and unique. The caller computes the columns and their
-/// data types from the expression (the session does).
+/// The table must have a single DAX (`Calculated`) or M partition, no
+/// `calculation_group`, and no measures or hierarchies (add them with their own
+/// commands). Calculated tables accept `CalculatedTableColumn` or `Calculated`
+/// columns; regular M tables accept `Data` or `Calculated` columns. The table
+/// name must be valid and not used by another table; the column names valid and
+/// unique.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateTable {
     pub table: Table,
@@ -905,10 +906,17 @@ impl Command for CreateTable {
                 _ => false,
             };
             if !valid_col {
-                return Err(CommandError::Rejected(format!(
-                    "column '{}': invalid column kind for this table",
-                    column.name
-                )));
+                let msg = match new.kind() {
+                    TableKind::CalculatedTable => format!(
+                        "column '{}': calculated table columns must come from its expression",
+                        column.name
+                    ),
+                    _ => format!(
+                        "column '{}': data table columns must be data or calculated columns",
+                        column.name
+                    ),
+                };
+                return Err(CommandError::Rejected(msg));
             }
             if let Some(earlier) = new
                 .columns
@@ -997,6 +1005,7 @@ impl Command for SetTableDefinition {
             && new.partitions.iter().zip(&old.partitions).all(|(a, b)| {
                 let mut same_but_source = a.clone();
                 same_but_source.source = b.source.clone();
+                same_but_source.query_group = b.query_group.clone();
                 same_but_source == *b
                     && (a.source == b.source
                         || matches!(
@@ -1004,7 +1013,7 @@ impl Command for SetTableDefinition {
                             (
                                 PartitionSource::Calculated { .. },
                                 PartitionSource::Calculated { .. }
-                            )
+                            ) | (PartitionSource::M { .. }, PartitionSource::M { .. })
                         ))
             });
         if !same_partitions {

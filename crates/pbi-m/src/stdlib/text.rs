@@ -82,6 +82,21 @@ pub(super) fn register(b: &mut Builder) {
     b.func("Text.PadEnd", &["text", "count", "?character"], pad_end);
     b.func("Text.Remove", &["text", "removeChars"], remove);
     b.func("Text.Select", &["text", "selectChars"], select);
+    b.func(
+        "Text.RemoveRange",
+        &["text", "offset", "?count"],
+        remove_range,
+    );
+    b.func(
+        "Text.ReplaceRange",
+        &["text", "offset", "count", "newText"],
+        replace_range,
+    );
+    b.func(
+        "Text.InferNumberType",
+        &["text", "?culture"],
+        infer_number_type,
+    );
     b.func("Text.Insert", &["text", "offset", "newText"], insert);
     b.func("Text.Repeat", &["text", "count"], repeat);
     b.func("Text.Reverse", &["text"], reverse);
@@ -1423,4 +1438,59 @@ fn comparer_equals(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let f = func_arg(args, 0)?.ok_or_else(|| convert_error(&Value::Null, "Function"))?;
     let r = it.call(f, &[arg(args, 1).clone(), arg(args, 2).clone()])?;
     Ok(Value::Logical(r.as_number() == Some(0.0)))
+}
+
+fn remove_range(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let Some(t) = text_arg(args, 0, "Text.RemoveRange")? else {
+        return Ok(Value::Null);
+    };
+    let offset = int_arg(args, 1)?.unwrap_or(0).max(0) as usize;
+    let count = int_arg(args, 2)?.unwrap_or(1).max(0) as usize;
+    let chars: Vec<char> = t.chars().collect();
+    if offset >= chars.len() {
+        return Ok(Value::text(t));
+    }
+    let end = (offset + count).min(chars.len());
+    let mut out = String::with_capacity(t.len());
+    for (i, c) in chars.into_iter().enumerate() {
+        if i < offset || i >= end {
+            out.push(c);
+        }
+    }
+    Ok(Value::text(out))
+}
+
+fn replace_range(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let Some(t) = text_arg(args, 0, "Text.ReplaceRange")? else {
+        return Ok(Value::Null);
+    };
+    let offset = int_arg(args, 1)?.unwrap_or(0).max(0) as usize;
+    let count = int_arg(args, 2)?.unwrap_or(0).max(0) as usize;
+    let new_text = req_text(args, 3)?;
+    let chars: Vec<char> = t.chars().collect();
+    let start = offset.min(chars.len());
+    let end = (start + count).min(chars.len());
+    let mut out: String = chars[..start].iter().collect();
+    out.push_str(new_text);
+    out.extend(&chars[end..]);
+    Ok(Value::text(out))
+}
+
+fn infer_number_type(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let t = req_text(args, 0)?;
+    let culture_tag = text_arg(args, 1, "Text.InferNumberType")?;
+    let culture = crate::culture::lookup_culture(culture_tag)?;
+    let Some(n) = crate::culture::parse_number_with_culture(t, culture) else {
+        return Err(MError::data_format(format!(
+            "We couldn't convert '{t}' to Number."
+        )));
+    };
+    let facet = if n.fract() == 0.0 && n >= f64::from(i32::MIN) && n <= f64::from(i32::MAX) {
+        crate::value::Facet::Int64
+    } else if t.contains('%') {
+        crate::value::Facet::Percentage
+    } else {
+        crate::value::Facet::Double
+    };
+    Ok(Value::Type(crate::value::TypeValue::facet(facet)))
 }

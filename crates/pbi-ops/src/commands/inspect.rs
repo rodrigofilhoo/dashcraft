@@ -489,6 +489,9 @@ pub struct BookmarkOut {
     /// Display name of its group, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// Internal name of its group, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
     /// Internal name of the page it shows (none: it keeps the current page).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
@@ -498,6 +501,10 @@ pub struct BookmarkOut {
     pub data: bool,
     /// It applies visibility, sort and drill state ("Display").
     pub display: bool,
+    /// It navigates to the captured page ("Current page").
+    pub current_page: bool,
+    /// It applies only to `targetVisuals` ("Selected visuals").
+    pub apply_only_to_target_visuals: bool,
     /// Visuals it applies to ("Selected visuals"); empty: all visuals.
     pub target_visuals: Vec<String>,
 }
@@ -537,10 +544,15 @@ impl Command for ReportBookmarks {
         for item in &report.bookmarks {
             if item.is_group() {
                 for b in &item.children {
-                    bookmarks.push(bookmark_out(&report, b, Some(&item.display_name)));
+                    bookmarks.push(bookmark_out(
+                        &report,
+                        b,
+                        Some(&item.display_name),
+                        Some(&item.name),
+                    ));
                 }
             } else {
-                bookmarks.push(bookmark_out(&report, item, None));
+                bookmarks.push(bookmark_out(&report, item, None, None));
             }
         }
         Ok(ReportBookmarksOut {
@@ -550,9 +562,16 @@ impl Command for ReportBookmarks {
     }
 }
 
-fn bookmark_out(report: &Report, b: &Bookmark, group: Option<&str>) -> BookmarkOut {
+fn bookmark_out(
+    report: &Report,
+    b: &Bookmark,
+    group: Option<&str>,
+    group_id: Option<&str>,
+) -> BookmarkOut {
     let flag = |key: &str| b.options.get(key).and_then(Value::as_bool) == Some(true);
-    let page = (!flag("suppressActiveSection"))
+    let current_page = !flag("suppressActiveSection");
+    let apply_only_to_target_visuals = flag("applyOnlyToTargetVisuals");
+    let page = current_page
         .then(|| {
             b.exploration_state
                 .get("activeSection")
@@ -564,11 +583,14 @@ fn bookmark_out(report: &Report, b: &Bookmark, group: Option<&str>) -> BookmarkO
         name: b.name.clone(),
         display_name: b.display_name.clone(),
         group: group.map(str::to_owned),
+        group_id: group_id.map(str::to_owned),
         page: page.map(|p| p.name.clone()),
         page_display_name: page.map(|p| p.display_name.clone()),
         data: !flag("suppressData"),
         display: !flag("suppressDisplay"),
-        target_visuals: if flag("applyOnlyToTargetVisuals") {
+        current_page,
+        apply_only_to_target_visuals,
+        target_visuals: if apply_only_to_target_visuals {
             b.options
                 .get("targetVisualNames")
                 .and_then(Value::as_array)

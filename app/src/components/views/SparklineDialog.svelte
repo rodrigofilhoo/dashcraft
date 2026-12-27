@@ -55,6 +55,7 @@
   let yField = $state('')
   let xField = $state('')
   let chartType = $state<'line' | 'column'>('line')
+  // design: allow(raw-colour/literal, cor padrão de série de dados do Power BI CY26SU08)
   let color = $state('#118DFF')
   let items = $state<SparklineItem[]>([])
 
@@ -86,7 +87,7 @@
 </script>
 
 {#if open}
-<Dialog onclose={() => (open = false)} title="Add sparkline" size="least">
+<Dialog onclose={() => (open = false)} title="Add sparkline" width={480}>
   <div class="spark-form">
     <Text role="label" shade="muted">
       Add a mini line or column chart inside each row of the selected table or matrix.
@@ -141,6 +142,7 @@
 
       <label class="field">
         <Text role="label">Color</Text>
+        <!-- design: allow(primitive/bypass, seletor nativo de cor HTML5 input type=color) -->
         <input class="color-input" type="color" bind:value={color} aria-label="Sparkline color" />
       </label>
     </div>
@@ -175,38 +177,38 @@
   .spark-form {
     display: flex;
     flex-direction: column;
-    gap: var(--dc-space-3);
+    gap: var(--dc-space-gap-stack);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: var(--dc-space-1);
+    gap: var(--dc-space-gap-tight);
   }
   .row {
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: var(--dc-space-3);
+    gap: var(--dc-space-gap-stack);
     align-items: end;
   }
   .color-input {
-    width: var(--dc-ctrl-h);
-    height: var(--dc-ctrl-h-sm);
-    border: var(--dc-border-w) solid var(--dc-border-subtle);
+    width: var(--dc-size-control-md);
+    height: var(--dc-size-control-sm);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
     border-radius: var(--dc-radius-sm);
-    background: var(--dc-surface-base);
+    background: var(--dc-surface-sunken);
     cursor: pointer;
   }
   .existing {
     display: flex;
     flex-direction: column;
-    gap: var(--dc-space-1);
-    padding-top: var(--dc-space-2);
-    border-top: var(--dc-border-w) solid var(--dc-border-subtle);
+    gap: var(--dc-space-gap-tight);
+    padding-top: var(--dc-space-pad-control);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
   }
   .existing-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--dc-space-2);
+    gap: var(--dc-space-gap-inline);
   }
 </style>

@@ -293,7 +293,7 @@ Opens Power BI files offline on macOS, Windows and Linux, without Power BI Deskt
   - Also reads `.platform`, `definition.pbism`, `.pbi/localSettings.json` and `diagramLayout.json`.
 - **PBIX**:
   - Report from PBIR (`Report/definition/`) or the legacy `Report/Layout`.
-  - Model schema and **embedded data** from `DataModel`, decoded by a clean-room XPress9 + ABF + VertiPaq implementation.
+  - Model schema and **embedded data** from `DataModel`, decoded by a Rust XPress9 + ABF + VertiPaq implementation.
   - `SecurityBindings` is treated as opaque.
 - **PBIT**: `DataModelSchema` (TMSL, UTF-16LE) plus the report.
 - **Other inputs**: standalone `.bim`, TMDL folders, `.pbids`, and `.abf`.

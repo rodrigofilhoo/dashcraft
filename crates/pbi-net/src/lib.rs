@@ -3,8 +3,11 @@
 //! `net.*` registry commands. See ADR-0025 and ADR-0026.
 
 pub mod commands;
+pub mod connect;
 pub mod connectors;
 pub mod error;
+pub mod gateway;
+pub mod host_bridge;
 pub mod secrets;
 pub mod settings;
 
@@ -32,8 +35,16 @@ pub fn register(registry: &mut Registry) {
         .register::<commands::NetConsentRevoke>()
         .register::<commands::NetCredentialSet>()
         .register::<commands::NetCredentialClear>()
+        .register::<commands::NetCredentialStatus>()
+        .register::<commands::NetOAuthGoogleLogin>()
+        .register::<commands::NetConnectorCatalog>()
+        .register::<commands::NetConnectorTest>()
+        .register::<commands::NetConnectorNavigate>()
         .register::<commands::NetConnectorPreview>()
         .register::<commands::NetConnectorImport>()
+        .register::<commands::QueryFoldingInspect>()
+        .register::<commands::NetGatewayList>()
+        .register::<commands::NetGatewaySet>()
         .register::<commands::NetOneLakeBrowse>()
         .register::<commands::NetPublishPreview>()
         .register::<commands::NetPublishExecute>();

@@ -113,10 +113,14 @@ pub fn specta_builder<R: Runtime>() -> tauri_specta::Builder<R> {
             commands::remove_recent_file,
             commands::auto_recovery,
             commands::set_auto_recovery,
+            commands::open_power_query_window::<tauri::Wry>,
+            commands::notify_power_query_applied::<tauri::Wry>,
         ])
         .events(tauri_specta::collect_events![
             events::OpsProgress,
-            events::OpenFileRequested
+            events::OpenFileRequested,
+            events::PowerQueryFocus,
+            events::PowerQueryApplied,
         ])
         // One TS type per Rust type (no `Foo_Serialize`/`Foo_Deserialize` split); IPC DTOs
         // must therefore keep identical serialize/deserialize shapes.
@@ -1314,6 +1318,49 @@ mod tests {
             json!({ "docId": doc, "report": overview["name"] }),
         );
         assert_eq!(array(&filters["filters"], "filters").len(), 1, "{filters}");
+    }
+
+    #[test]
+    fn blank_report_opens_views_and_saves_as_pbip() {
+        let (_app, webview) = mock_app(StartupPath::default());
+
+        // Default blank report created in memory via doc.new.
+        let created = run(&webview, "doc.new", json!({}));
+        let doc = created["docId"].clone();
+        let views = invoke(&webview, "document_views", json!({ "docId": doc })).unwrap();
+        let summary = &views["summary"];
+        assert_eq!(summary["path"], "");
+        assert_eq!(summary["fileName"], "Untitled");
+        assert_eq!(summary["entryKind"], "directory");
+        assert!(summary["sizeBytes"].is_null());
+        assert_eq!(summary["hasDiskPath"], false);
+        assert_eq!(summary["counts"]["reports"], 1);
+        assert_eq!(summary["counts"]["pages"], 1);
+        assert_eq!(summary["counts"]["tables"], 0);
+        assert!(invoke(&webview, "model_diagram", json!({ "docId": doc })).is_ok());
+        assert!(invoke(&webview, "tmdl_view", json!({ "docId": doc })).is_ok());
+
+        // Custom-named blank report.
+        let named = run(&webview, "doc.new", json!({ "name": "My Blank" }));
+        let named_doc = named["docId"].clone();
+        let named_views =
+            invoke(&webview, "document_views", json!({ "docId": named_doc })).unwrap();
+        assert_eq!(named_views["summary"]["fileName"], "My Blank");
+        assert_eq!(named_views["summary"]["hasDiskPath"], false);
+
+        // Save As turns the blank in-memory document into a disk-backed PBIP project.
+        let out = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../target/tmp/app-blank-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        run(
+            &webview,
+            "doc.saveAs",
+            json!({ "docId": doc, "outDir": out }),
+        );
+        let saved_views = invoke(&webview, "document_views", json!({ "docId": doc })).unwrap();
+        assert_eq!(saved_views["summary"]["hasDiskPath"], true);
+        assert!(!saved_views["summary"]["path"].as_str().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&out);
     }
 
     #[test]

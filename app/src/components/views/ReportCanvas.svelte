@@ -2,9 +2,20 @@
   import { tick, untrack } from 'svelte'
   import { Button, Icon, IconButton, Menu, Tooltip, type IconName, type MenuEntry } from '../../lib/craft'
   import * as backend from '../../lib/backend'
-  import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
+  import type { CanvasAction, FilterSpec, PageDto, RenderedPage, ReportDto, SortClauseInput, TextParagraphDto, TextParagraphInput, TooltipLine, TooltipPage, VisualDto } from '../../lib/backend'
+  import { FIELD_DRAG_MIME, type DragFieldPayload } from '../panes/DataPane.svelte'
   import type { CanvasInteractionOut } from '../../lib/ops'
   import { contains, parseHit, sanitizeSvg, scrollableAt, wheelPixels, type Hit } from '../../lib/canvas'
+  import {
+    computeSmartGuides,
+    keyTransform,
+    marqueeSelectIds,
+    snapRect,
+    toggleSelectionIds,
+    type CanvasRect,
+    type GuideLine,
+    type NudgeDirection,
+  } from '../../lib/canvasLayout'
   import { DRILL_COMMANDS, canDrill, drillMenu, drillthroughMenu } from '../../lib/drillthrough'
   import type { DrillActionParam } from '../../lib/ops'
   import type { MenuItem } from '../../lib/shell'
@@ -58,7 +69,9 @@
     filters,
     dataVersion,
     selectedVisualId,
+    selectedVisualIds = [],
     onselectvisual,
+    onselectvisuals,
     incoming = null,
     formatPainterActive = false,
     formatPainterSourceVisual = null,
@@ -74,7 +87,11 @@
     onformatpaintercancel,
     onvisualcontextaction,
     onmovevisual,
+    onmovevisuals,
     onresizevisual,
+    ondropfield,
+    onsavetextbox,
+    onpersistsort,
   }: {
     report: ReportDto
     page: PageDto
@@ -82,7 +99,9 @@
     filters: FilterSpec | null
     dataVersion: number
     selectedVisualId: number | null
-    onselectvisual: (id: number | null) => void
+    selectedVisualIds?: number[]
+    onselectvisual: (id: number | null, additive?: boolean) => void
+    onselectvisuals?: (ids: number[]) => void
     /** A render produced outside the canvas (reset, Filters pane): shown if it is newer. */
     incoming?: RenderedPage | null
     formatPainterActive?: boolean
@@ -99,7 +118,11 @@
     onformatpaintercancel?: () => void
     onvisualcontextaction?: (action: 'cut' | 'copy' | 'paste' | 'formatPainter' | 'delete', visual: VisualDto | null) => void
     onmovevisual?: (visualName: string, x: number, y: number) => void
+    onmovevisuals?: (edits: Array<{ visualName: string; x: number; y: number; width?: number; height?: number }>, label: string) => void
     onresizevisual?: (visualName: string, x: number, y: number, width: number, height: number) => void
+    ondropfield?: (payload: DragFieldPayload, pos: { x: number; y: number }) => void
+    onsavetextbox?: (visualName: string, paragraphs: TextParagraphInput[]) => void
+    onpersistsort?: (visualName: string, clauses: SortClauseInput[]) => void
   } = $props()
 
   const wireframe = !backend.hasBackend
@@ -119,6 +142,10 @@
   const height = $derived(rendered?.height || page.height)
   const px = (v: number) => `${Math.round(v * zoom * 100) / 100}px`
   const byName = $derived(new Map(page.visuals.map((v) => [v.name, v])))
+  const effectiveSelectedIds = $derived(
+    selectedVisualIds.length > 0 ? selectedVisualIds : selectedVisualId != null ? [selectedVisualId] : [],
+  )
+  const selectedIdSet = $derived(new Set(effectiveSelectedIds))
   const selectedName = $derived(page.visuals.find((v) => v.id === selectedVisualId)?.name ?? null)
 
   type BoxDragMode = 'move' | 'tl' | 't' | 'tr' | 'r' | 'br' | 'b' | 'bl' | 'l'
@@ -127,26 +154,379 @@
     mode: BoxDragMode
     startX: number
     startY: number
-    orig: { x: number; y: number; width: number; height: number }
-    preview: { x: number; y: number; width: number; height: number }
+    orig: CanvasRect
+    preview: CanvasRect
+    items: Array<{ visualName: string; orig: CanvasRect; preview: CanvasRect }>
   } | null>(null)
+
+  let marquee = $state<{ startX: number; startY: number; curX: number; curY: number } | null>(null)
+  let justFinishedMarquee = false
+  let smartGuides = $state<GuideLine[]>([])
+  let fieldDragOver = $state(false)
+
+  interface EditingTextboxState {
+    visualName: string
+    rect: CanvasRect
+    fontFamily: string
+    fontSize: string
+    color: string
+    align: 'left' | 'center' | 'right'
+    dynamicDaxPrompt: boolean
+    dynamicDaxExpr: string
+    linkPrompt: boolean
+    linkUrl: string
+  }
+  let editingTextbox = $state<EditingTextboxState | null>(null)
+  let textboxEditorEl = $state<HTMLDivElement | null>(null)
+
+  const TB_FONTS = ['Segoe UI', 'Arial', 'Calibri', 'DIN', 'Georgia', 'Consolas']
+  const TB_SIZES = ['8pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '28pt', '36pt', '48pt']
+
+  async function openTextboxEditor(visual: VisualDto, rect: CanvasRect) {
+    const firstRun = visual.paragraphs?.[0]?.textRuns?.[0]
+    const alignRaw = (visual.paragraphs?.[0]?.horizontalTextAlignment ?? 'left').toLowerCase()
+    const align: 'left' | 'center' | 'right' = alignRaw === 'center' ? 'center' : alignRaw === 'right' ? 'right' : 'left'
+    editingTextbox = {
+      visualName: visual.name,
+      rect,
+      fontFamily: firstRun?.fontFamily ?? 'Segoe UI',
+      fontSize: firstRun?.fontSize ?? '12pt',
+      color: firstRun?.color ?? '',
+      align,
+      dynamicDaxPrompt: false,
+      dynamicDaxExpr: '',
+      linkPrompt: false,
+      linkUrl: '',
+    }
+    await tick()
+    const host = textboxEditorEl
+    if (!host) return
+    host.textContent = ''
+    const paragraphs: TextParagraphDto[] =
+      visual.paragraphs && visual.paragraphs.length > 0
+        ? visual.paragraphs
+        : [
+            {
+              textRuns: [
+                {
+                  value: '',
+                  url: null,
+                  fontFamily: null,
+                  fontSize: null,
+                  fontWeight: null,
+                  fontStyle: null,
+                  textDecoration: null,
+                  color: null,
+                  daxExpression: null,
+                  formatString: null,
+                },
+              ],
+              horizontalTextAlignment: null,
+              listType: null,
+              indentLevel: null,
+            },
+          ]
+    for (const para of paragraphs) {
+      const container =
+        para.listType === 'bullet'
+          ? document.createElement('ul')
+          : para.listType === 'numbered'
+            ? document.createElement('ol')
+            : null
+      const block = document.createElement(container ? 'li' : 'div')
+      if (para.horizontalTextAlignment) block.style.textAlign = para.horizontalTextAlignment
+      if (para.textRuns.length === 0) {
+        block.appendChild(document.createElement('br'))
+      } else {
+        for (const run of para.textRuns) {
+          if (run.daxExpression) {
+            const chip = document.createElement('span')
+            chip.className = 'tb-dax-chip'
+            chip.contentEditable = 'false'
+            chip.dataset.daxExpr = run.daxExpression
+            if (run.formatString) chip.dataset.formatString = run.formatString
+            chip.textContent = `fx: ${run.daxExpression}`
+            block.appendChild(chip)
+          } else {
+            const el = document.createElement(run.url ? 'a' : 'span')
+            if (run.url && el instanceof HTMLAnchorElement) {
+              el.href = run.url
+              el.dataset.url = run.url
+            }
+            if (run.fontFamily) el.style.fontFamily = run.fontFamily
+            if (run.fontSize) el.style.fontSize = run.fontSize
+            if (run.fontWeight) el.style.fontWeight = run.fontWeight
+            if (run.fontStyle) el.style.fontStyle = run.fontStyle
+            if (run.textDecoration) el.style.textDecoration = run.textDecoration
+            if (run.color) el.style.color = run.color
+            el.textContent = run.value
+            block.appendChild(el)
+          }
+        }
+      }
+      if (container) {
+        container.appendChild(block)
+        host.appendChild(container)
+      } else {
+        host.appendChild(block)
+      }
+    }
+    host.focus()
+  }
+
+  function rgbToHex(raw: string): string | null {
+    const trimmed = raw.trim()
+    if (!trimmed) return null
+    if (/^#[0-9a-f]{3,8}$/i.test(trimmed)) return trimmed
+    const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(trimmed)
+    if (!m) return null
+    const hex = (n: string) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0')
+    return `#${hex(m[1])}${hex(m[2])}${hex(m[3])}`
+  }
+
+  function extractRunsFromNode(
+    node: Node,
+    inherited: {
+      fontFamily?: string | null
+      fontSize?: string | null
+      fontWeight?: string | null
+      fontStyle?: string | null
+      textDecoration?: string | null
+      color?: string | null
+      url?: string | null
+    },
+    out: NonNullable<TextParagraphInput['textRuns']>,
+  ) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent ?? ''
+      if (text.length > 0) {
+        const hasStyle =
+          inherited.fontFamily ||
+          inherited.fontSize ||
+          inherited.fontWeight ||
+          inherited.fontStyle ||
+          inherited.textDecoration ||
+          inherited.color
+        out.push({
+          value: text,
+          url: inherited.url ?? null,
+          textStyle: hasStyle
+            ? {
+                fontFamily: inherited.fontFamily ?? null,
+                fontSize: inherited.fontSize ?? null,
+                fontWeight: inherited.fontWeight ?? null,
+                fontStyle: inherited.fontStyle ?? null,
+                textDecoration: inherited.textDecoration ?? null,
+                color: inherited.color ?? null,
+              }
+            : null,
+        })
+      }
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    const el = node as HTMLElement
+    if (el.dataset.daxExpr) {
+      out.push({
+        value: '',
+        daxExpression: el.dataset.daxExpr,
+        formatString: el.dataset.formatString ?? null,
+      })
+      return
+    }
+    const tag = el.tagName
+    const next = { ...inherited }
+    if (tag === 'B' || tag === 'STRONG') next.fontWeight = 'bold'
+    if (tag === 'I' || tag === 'EM') next.fontStyle = 'italic'
+    if (tag === 'U') next.textDecoration = 'underline'
+    if (tag === 'A') next.url = el.dataset.url ?? el.getAttribute('href') ?? next.url
+    if (el.style.fontFamily) next.fontFamily = el.style.fontFamily.replace(/['"]/g, '')
+    if (el.style.fontSize) next.fontSize = el.style.fontSize
+    if (el.style.fontWeight) next.fontWeight = el.style.fontWeight
+    if (el.style.fontStyle) next.fontStyle = el.style.fontStyle
+    if (el.style.textDecoration) next.textDecoration = el.style.textDecoration
+    if (el.style.color) next.color = rgbToHex(el.style.color) ?? el.style.color
+    if (tag === 'FONT') {
+      const face = el.getAttribute('face')
+      const color = el.getAttribute('color')
+      if (face) next.fontFamily = face
+      if (color) next.color = rgbToHex(color) ?? color
+    }
+    for (const child of Array.from(el.childNodes)) {
+      extractRunsFromNode(child, next, out)
+    }
+  }
+
+  function serializeTextboxDom(root: HTMLElement): TextParagraphInput[] {
+    const paragraphs: TextParagraphInput[] = []
+    const pushBlock = (el: HTMLElement, listType: string | null) => {
+      const runs: NonNullable<TextParagraphInput['textRuns']> = []
+      extractRunsFromNode(el, {}, runs)
+      const align = el.style.textAlign || null
+      paragraphs.push({
+        textRuns: runs.length > 0 ? runs : [{ value: '' }],
+        horizontalTextAlignment: align,
+        listType,
+      })
+    }
+    for (const child of Array.from(root.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const text = child.textContent ?? ''
+        if (text.length > 0) paragraphs.push({ textRuns: [{ value: text }] })
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const el = child as HTMLElement
+        if (el.tagName === 'UL' || el.tagName === 'OL') {
+          const lt = el.tagName === 'UL' ? 'bullet' : 'numbered'
+          const items = Array.from(el.children).filter((c): c is HTMLElement => c.tagName === 'LI')
+          if (items.length > 0) {
+            for (const li of items) pushBlock(li, lt)
+          } else {
+            pushBlock(el, lt)
+          }
+        } else {
+          pushBlock(el, null)
+        }
+      }
+    }
+    return paragraphs.length > 0 ? paragraphs : [{ textRuns: [{ value: '' }] }]
+  }
+
+  function execTextboxCmd(cmd: string, value?: string) {
+    textboxEditorEl?.focus()
+    try {
+      document.execCommand(cmd, false, value)
+    } catch {
+      // ignore unsupported execCommand in stripped engines
+    }
+  }
+
+  function applyTextboxFontSize(size: string) {
+    if (!editingTextbox) return
+    editingTextbox.fontSize = size
+    const host = textboxEditorEl
+    if (!host) return
+    host.focus()
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed && host.contains(sel.anchorNode)) {
+      const span = document.createElement('span')
+      span.style.fontSize = size
+      try {
+        sel.getRangeAt(0).surroundContents(span)
+      } catch {
+        host.style.fontSize = size
+      }
+    } else {
+      host.style.fontSize = size
+    }
+  }
+
+  function insertTextboxDaxChip() {
+    if (!editingTextbox || !textboxEditorEl) return
+    const expr = editingTextbox.dynamicDaxExpr.trim()
+    editingTextbox.dynamicDaxPrompt = false
+    editingTextbox.dynamicDaxExpr = ''
+    if (!expr) return
+    const chip = document.createElement('span')
+    chip.className = 'tb-dax-chip'
+    chip.contentEditable = 'false'
+    chip.dataset.daxExpr = expr
+    chip.textContent = `fx: ${expr}`
+    textboxEditorEl.focus()
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0 && textboxEditorEl.contains(sel.anchorNode)) {
+      const range = sel.getRangeAt(0)
+      range.deleteContents()
+      range.insertNode(chip)
+      range.setStartAfter(chip)
+      range.collapse(true)
+      sel.removeAllRanges()
+      sel.addRange(range)
+    } else {
+      textboxEditorEl.appendChild(chip)
+    }
+  }
+
+  function applyTextboxLink() {
+    if (!editingTextbox) return
+    const url = editingTextbox.linkUrl.trim()
+    editingTextbox.linkPrompt = false
+    editingTextbox.linkUrl = ''
+    if (!url) return
+    execTextboxCmd('createLink', url)
+  }
+
+  function commitTextboxEdit() {
+    if (!editingTextbox || !textboxEditorEl) {
+      editingTextbox = null
+      return
+    }
+    const visualName = editingTextbox.visualName
+    const paragraphs = serializeTextboxDom(textboxEditorEl)
+    editingTextbox = null
+    onsavetextbox?.(visualName, paragraphs)
+  }
+
+  function cancelTextboxEdit() {
+    editingTextbox = null
+  }
+
+  function ondragover(e: DragEvent) {
+    if (!canEditReport || !ondropfield) return
+    if (e.dataTransfer?.types.includes(FIELD_DRAG_MIME)) {
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+      fieldDragOver = true
+    }
+  }
+
+  function ondragleave(e: DragEvent) {
+    if (e.currentTarget === e.target) fieldDragOver = false
+  }
+
+  function ondrop(e: DragEvent) {
+    fieldDragOver = false
+    if (!canEditReport || !ondropfield) return
+    const raw = e.dataTransfer?.getData(FIELD_DRAG_MIME)
+    if (!raw) return
+    try {
+      const payload = JSON.parse(raw) as DragFieldPayload
+      if (payload?.table && payload?.name) {
+        e.preventDefault()
+        const pt = toPage(e)
+        ondropfield(payload, { x: Math.round(pt.x), y: Math.round(pt.y) })
+      }
+    } catch {
+      // ignore invalid drag payload
+    }
+  }
 
   function snapVal(v: number): number {
     return snapToGrid ? Math.round(v / 8) * 8 : Math.round(v * 10) / 10
   }
 
-  function startBoxDrag(e: PointerEvent, mode: BoxDragMode) {
-    if (!canEditReport || lockObjects || !selectedRect || !selectedName) return
+  function startBoxDrag(e: PointerEvent, mode: BoxDragMode, targetName = selectedName) {
+    if (!canEditReport || lockObjects || !targetName) return
+    const targetRect = visualInfo.get(targetName)?.rect ?? selectedRect
+    if (!targetRect) return
     e.stopPropagation()
     e.preventDefault()
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    const items =
+      mode === 'move'
+        ? selectedVisualEntries.map((entry) => ({
+            visualName: entry.name,
+            orig: { ...entry.rect },
+            preview: { ...entry.rect },
+          }))
+        : [{ visualName: targetName, orig: { ...targetRect }, preview: { ...targetRect } }]
     boxDrag = {
-      visualName: selectedName,
+      visualName: targetName,
       mode,
       startX: e.clientX,
       startY: e.clientY,
-      orig: { ...selectedRect },
-      preview: { ...selectedRect },
+      orig: { ...targetRect },
+      preview: { ...targetRect },
+      items: items.length > 0 ? items : [{ visualName: targetName, orig: { ...targetRect }, preview: { ...targetRect } }],
     }
   }
 
@@ -155,45 +535,123 @@
     const dx = (e.clientX - boxDrag.startX) / Math.max(zoom, 0.1)
     const dy = (e.clientY - boxDrag.startY) / Math.max(zoom, 0.1)
     const o = boxDrag.orig
-    const minSize = 24
+    const minSize = 15
+    const movingNames = new Set(boxDrag.items.map((i) => i.visualName))
+    const siblings: CanvasRect[] = (rendered?.visuals ?? [])
+      .filter((v) => !v.hidden && v.rect && !movingNames.has(v.name) && !byName.get(v.name)?.isGroup)
+      .map((v) => v.rect!)
+
     let x = o.x
     let y = o.y
     let w = o.width
     let h = o.height
 
     if (boxDrag.mode === 'move') {
-      x = snapVal(o.x + dx)
-      y = snapVal(o.y + dy)
-    } else {
-      if (boxDrag.mode.includes('l')) {
-        const nx = snapVal(Math.min(o.x + dx, o.x + o.width - minSize))
-        w = Math.max(minSize, o.width - (nx - o.x))
-        x = nx
+      const raw: CanvasRect = { x: o.x + dx, y: o.y + dy, width: o.width, height: o.height }
+      const sg = computeSmartGuides(raw, siblings, { width, height }, {
+        zoom,
+        altHeld: e.altKey,
+        multiSelection: boxDrag.items.length > 1,
+        mode: 'move',
+      })
+      if (!e.altKey && sg.guides.length > 0) {
+        smartGuides = sg.guides
+        x = sg.snappedRect.x
+        y = sg.snappedRect.y
+      } else {
+        smartGuides = []
+        if (snapToGrid && !e.altKey) {
+          const snapped = snapRect(raw, width, height)
+          x = snapped.x
+          y = snapped.y
+        } else {
+          x = Math.round(raw.x * 10) / 10
+          y = Math.round(raw.y * 10) / 10
+        }
       }
-      if (boxDrag.mode.includes('r')) {
-        w = Math.max(minSize, snapVal(o.width + dx))
+      const adx = x - o.x
+      const ady = y - o.y
+      boxDrag = {
+        ...boxDrag,
+        preview: { x, y, width: w, height: h },
+        items: boxDrag.items.map((item) => ({
+          ...item,
+          preview: {
+            x: Math.max(0, Math.min(item.orig.x + adx, width - item.orig.width)),
+            y: Math.max(0, Math.min(item.orig.y + ady, height - item.orig.height)),
+            width: item.orig.width,
+            height: item.orig.height,
+          },
+        })),
       }
-      if (boxDrag.mode.includes('t')) {
-        const ny = snapVal(Math.min(o.y + dy, o.y + o.height - minSize))
-        h = Math.max(minSize, o.height - (ny - o.y))
-        y = ny
-      }
-      if (boxDrag.mode.includes('b')) {
-        h = Math.max(minSize, snapVal(o.height + dy))
-      }
+      return
     }
-    boxDrag = { ...boxDrag, preview: { x, y, width: w, height: h } }
+
+    if (boxDrag.mode.includes('l')) {
+      const nx = Math.min(o.x + dx, o.x + o.width - minSize)
+      w = Math.max(minSize, o.width - (nx - o.x))
+      x = nx
+    }
+    if (boxDrag.mode.includes('r')) {
+      w = Math.max(minSize, o.width + dx)
+    }
+    if (boxDrag.mode.includes('t')) {
+      const ny = Math.min(o.y + dy, o.y + o.height - minSize)
+      h = Math.max(minSize, o.height - (ny - o.y))
+      y = ny
+    }
+    if (boxDrag.mode.includes('b')) {
+      h = Math.max(minSize, o.height + dy)
+    }
+    const rawResize: CanvasRect = { x, y, width: w, height: h }
+    const sg = computeSmartGuides(rawResize, siblings, { width, height }, {
+      zoom,
+      altHeld: e.altKey,
+      multiSelection: false,
+      mode: boxDrag.mode,
+    })
+    let next: CanvasRect
+    if (!e.altKey && sg.guides.length > 0) {
+      smartGuides = sg.guides
+      next = sg.snappedRect
+    } else {
+      smartGuides = []
+      next = snapToGrid && !e.altKey
+        ? snapRect(rawResize, width, height)
+        : {
+            x: snapVal(x),
+            y: snapVal(y),
+            width: Math.max(minSize, snapVal(w)),
+            height: Math.max(minSize, snapVal(h)),
+          }
+    }
+    boxDrag = {
+      ...boxDrag,
+      preview: next,
+      items: boxDrag.items.map((item) => (item.visualName === boxDrag?.visualName ? { ...item, preview: next } : item)),
+    }
   }
 
   function endBoxDrag() {
+    smartGuides = []
     if (!boxDrag) return
     const d = boxDrag
     boxDrag = null
-    const p = d.preview
     if (d.mode === 'move') {
-      if (p.x !== d.orig.x || p.y !== d.orig.y) onmovevisual?.(d.visualName, p.x, p.y)
-    } else if (p.x !== d.orig.x || p.y !== d.orig.y || p.width !== d.orig.width || p.height !== d.orig.height) {
-      onresizevisual?.(d.visualName, p.x, p.y, p.width, p.height)
+      const changed = d.items.filter((i) => i.preview.x !== i.orig.x || i.preview.y !== i.orig.y)
+      if (changed.length > 1 && onmovevisuals) {
+        onmovevisuals(
+          changed.map((i) => ({ visualName: i.visualName, x: i.preview.x, y: i.preview.y })),
+          'Move visuals',
+        )
+      } else if (changed.length === 1) {
+        onmovevisual?.(changed[0].visualName, changed[0].preview.x, changed[0].preview.y)
+      }
+    } else {
+      const p = d.preview
+      if (p.x !== d.orig.x || p.y !== d.orig.y || p.width !== d.orig.width || p.height !== d.orig.height) {
+        onresizevisual?.(d.visualName, p.x, p.y, p.width, p.height)
+      }
     }
   }
   const visualInfo = $derived(new Map((rendered?.visuals ?? []).map((v) => [v.name, v])))
@@ -337,22 +795,26 @@
   const inOverlay = (event: Event) => !!(event.target as Element | null)?.closest?.('.overlay-layer')
   const modifiers = (event: MouseEvent | KeyboardEvent) => ({ ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey })
 
-  function selectVisual(name: string | null) {
+  function selectVisual(name: string | null, additive = false) {
     const v = name ? byName.get(name) : undefined
-    onselectvisual(v ? v.id : null)
+    onselectvisual(v ? v.id : null, additive)
   }
 
   async function click(hitId: string | null, mods: { ctrl: boolean; shift: boolean }) {
     if (!rendered) return
     const { id: reportId } = report
     const { id: pageId } = page
-    const result = await run(() => backend.canvasClick(reportId, pageId, hitId, mods))
+    const result = await run(() => backend.canvasClick(reportId, pageId, hitId, { ...mods, editMode: canEditReport }))
     if (!result) return
     accept(result.page)
     if (result.action) onaction?.(result.action)
   }
 
   function onclick(event: MouseEvent) {
+    if (justFinishedMarquee) {
+      justFinishedMarquee = false
+      return
+    }
     if (!rendered || wireframe) return
     if (formatPainterActive) {
       const hit = hitOf(event)
@@ -376,7 +838,8 @@
       void toggleRow(hit.id)
       return
     }
-    selectVisual(hit?.visual ?? null)
+    const additive = event.ctrlKey || event.metaKey || event.shiftKey
+    selectVisual(hit?.visual ?? null, additive)
     if (hit?.kind === 'dataPoint' && drillMode.includes(hit.visual) && visualInfo.get(hit.visual)?.drill?.canDrillDown) {
       void drillAct(report.id, page.id, hit.visual, 'down', hit.id)
       return
@@ -473,10 +936,10 @@
   // Visual header: focus mode, spotlight, sort, show as a table, export data (M9.8)
   // ---------------------------------------------------------------------------------------------
 
-  /** The visual has a header: shown, not a group, not the data table of focus mode. */
+  /** The visual has a header: shown, not a group, not the data table of focus mode, and visualHeader.show != false. */
   function hasHeader(name: string | null): boolean {
     const info = name ? visualInfo.get(name) : undefined
-    return !!info?.rect && !info.hidden && !byName.get(info.name)?.isGroup && !info.name.endsWith('~table')
+    return !!info?.rect && !info.hidden && info.showHeader !== false && !byName.get(info.name)?.isGroup && !info.name.endsWith('~table')
   }
 
   /** The "More options" items of `visual` (empty when it has no header). */
@@ -528,12 +991,52 @@
         ),
       )
       if (sort.changed) items.push({ label: 'Reset to saved sort', onclick: () => void pageOp(() => backend.sortVisual(reportId, pageId, visual, null, null)) })
+      if (canEditReport && onpersistsort && current) {
+        items.push({
+          label: 'Save as default sort',
+          onclick: () => {
+            const v = byName.get(visual)
+            const matched = v?.fields.find(
+              (f) =>
+                (f.table && f.field && `${f.table}.${f.field}` === current.queryRef) ||
+                f.displayName === current.queryRef ||
+                f.field === current.queryRef,
+            )
+            let table = matched?.table ?? ''
+            let field = matched?.field ?? ''
+            if (!table || !field) {
+              const qref = current.queryRef ?? ''
+              const dot = qref.indexOf('.')
+              if (dot > 0) {
+                table = qref.slice(0, dot)
+                field = qref.slice(dot + 1)
+              }
+            }
+            if (table && field) {
+              onpersistsort(visual, [
+                {
+                  table,
+                  field,
+                  fieldKind: matched?.kind === 'measure' ? 'measure' : 'column',
+                  direction: current.direction,
+                },
+              ])
+            }
+          },
+        })
+      }
     }
     items.push(
       SEPARATOR,
       { label: 'Export data (summarized)', icon: 'export', onclick: () => void exportData(visual, 'summarized') },
       { label: 'Export data (underlying)', onclick: () => void exportData(visual, 'underlying') },
     )
+    if (canEditReport) {
+      const dto = byName.get(visual)
+      if (dto) {
+        items.push(SEPARATOR, { label: 'Remove', icon: 'close', onclick: () => onvisualcontextaction?.('delete', dto) })
+      }
+    }
     return items
   }
 
@@ -583,8 +1086,15 @@
     for (const name of [hoverVisual, selectedName]) {
       const info = name ? visualInfo.get(name) : undefined
       if (!info?.rect || !hasHeader(info.name)) continue
-      const w = ((info.drill ? DRILL_BUTTONS.length : 0) + 2) * 22
-      return { visual: info.name, drill: info.drill ?? null, x: info.rect.x + info.rect.width - w - 4, y: info.rect.y + 2 }
+      const activeFilters = info.activeFilters ?? []
+      const w = ((info.drill ? DRILL_BUTTONS.length : 0) + (activeFilters.length > 0 ? 1 : 0) + 2) * 22
+      return {
+        visual: info.name,
+        drill: info.drill ?? null,
+        activeFilters,
+        x: info.rect.x + info.rect.width - w - 4,
+        y: info.rect.y + 2,
+      }
     }
     return null
   })
@@ -607,6 +1117,15 @@
 
   function ondblclick(event: MouseEvent) {
     const hit = hitOf(event)
+    if (canEditReport && onsavetextbox && hit) {
+      const dto = byName.get(hit.visual)
+      const rect = visualInfo.get(hit.visual)?.rect ?? dto?.position
+      if (dto && dto.visualType === 'textbox' && rect) {
+        event.stopPropagation()
+        void openTextboxEditor(dto, rect)
+        return
+      }
+    }
     const type = hit ? visualInfo.get(hit.visual)?.visualType : undefined
     if (hit?.kind === 'dataPoint' && (type === 'pivotTable' || type === 'matrix') && !(event.target as Element).closest('.pbi-expander')) void toggleRow(hit.id)
   }
@@ -748,7 +1267,21 @@
     if (lines.length > 0 && hoverId === hit.id) tip = { lines, text: null, code: null, warn: false, x, y }
   }
 
+  function onpointerdown(event: PointerEvent) {
+    if (event.button !== 0 || !rendered || wireframe || formatPainterActive) return
+    if ((event.target as Element | null)?.closest?.('.chrome-control, .selected-outline, .overlay-layer')) return
+    if (hitOf(event)) return
+    const pt = toPage(event)
+    marquee = { startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y }
+    pageEl?.setPointerCapture(event.pointerId)
+  }
+
   function onpointermove(event: PointerEvent) {
+    if (marquee) {
+      const pt = toPage(event)
+      marquee = { ...marquee, curX: pt.x, curY: pt.y }
+      return
+    }
     if (!rendered || (event.target as Element | null)?.closest?.('.chrome-control')) return
     const hit = hitOf(event)
     hoverVisual = hit?.visual ?? null
@@ -763,6 +1296,40 @@
       }
     } else if (tip) {
       tip = { ...tip, x: event.clientX, y: event.clientY }
+    }
+  }
+
+  function onpointerup(event: PointerEvent) {
+    if (!marquee) return
+    const m = marquee
+    marquee = null
+    const rect: CanvasRect = {
+      x: Math.min(m.startX, m.curX),
+      y: Math.min(m.startY, m.curY),
+      width: Math.abs(m.curX - m.startX),
+      height: Math.abs(m.curY - m.startY),
+    }
+    if (rect.width < 2 && rect.height < 2) return
+    justFinishedMarquee = true
+    const candidates = page.visuals.map((v) => ({
+      id: v.id,
+      rect: visualInfo.get(v.name)?.rect ?? v.position,
+      isGroup: v.isGroup,
+      hidden: v.hidden,
+    }))
+    const hits = marqueeSelectIds(candidates, rect)
+    const additive = event.ctrlKey || event.metaKey || event.shiftKey
+    let nextIds = hits
+    if (additive) {
+      nextIds = [...effectiveSelectedIds]
+      for (const id of hits) {
+        if (!nextIds.includes(id)) nextIds = toggleSelectionIds(nextIds, id, true)
+      }
+    }
+    if (onselectvisuals) {
+      onselectvisuals(nextIds)
+    } else {
+      onselectvisual(nextIds[0] ?? null)
     }
   }
 
@@ -960,11 +1527,54 @@
   // ---------------------------------------------------------------------------------------------
 
   async function onkeydown(event: KeyboardEvent) {
-    // An open context menu takes Esc for itself (its window listener is registered after this one).
-    if (event.key !== 'Escape' || event.defaultPrevented || !rendered || menu) return
+    if (event.defaultPrevented || !rendered || menu) return
     const target = event.target as HTMLElement | null
     if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return
     if (document.querySelector('[aria-modal="true"]')) return
+
+    if (canEditReport && !lockObjects && selectedVisualEntries.length > 0) {
+      const dirMap: Record<string, NudgeDirection | undefined> = {
+        ArrowUp: 'up',
+        ArrowDown: 'down',
+        ArrowLeft: 'left',
+        ArrowRight: 'right',
+      }
+      const dir = dirMap[event.key]
+      if (dir) {
+        event.preventDefault()
+        const ctrl = event.ctrlKey || event.metaKey
+        const isResize = ctrl && event.shiftKey
+        const changes: Array<{ visualName: string; x: number; y: number; width?: number; height?: number }> = []
+        for (const entry of selectedVisualEntries) {
+          const next = keyTransform(entry.rect, dir, event.shiftKey, ctrl, snapToGrid, width, height)
+          if (
+            next.x !== entry.rect.x ||
+            next.y !== entry.rect.y ||
+            next.width !== entry.rect.width ||
+            next.height !== entry.rect.height
+          ) {
+            changes.push(
+              isResize
+                ? { visualName: entry.name, x: next.x, y: next.y, width: next.width, height: next.height }
+                : { visualName: entry.name, x: next.x, y: next.y },
+            )
+          }
+        }
+        if (changes.length > 0) {
+          if (changes.length === 1 && !isResize && onmovevisual) {
+            onmovevisual(changes[0].visualName, changes[0].x, changes[0].y)
+          } else if (changes.length === 1 && isResize && onresizevisual) {
+            onresizevisual(changes[0].visualName, changes[0].x, changes[0].y, changes[0].width!, changes[0].height!)
+          } else if (onmovevisuals) {
+            onmovevisuals(changes, isResize ? 'Resize visuals' : 'Move visuals')
+          }
+        }
+        return
+      }
+    }
+
+    // An open context menu takes Esc for itself (its window listener is registered after this one).
+    if (event.key !== 'Escape') return
     tip = null
     const { id: reportId } = report
     const { id: pageId } = page
@@ -993,6 +1603,13 @@
       .map((v) => ({ info: v, dto: byName.get(v.name) }))
       .filter((v): v is { info: (typeof v)['info']; dto: VisualDto } => !!v.dto),
   )
+  const selectedVisualEntries = $derived(
+    effectiveSelectedIds
+      .map((id) => page.visuals.find((v) => v.id === id))
+      .filter((v): v is VisualDto => !!v)
+      .map((v) => ({ id: v.id, name: v.name, rect: visualInfo.get(v.name)?.rect ?? null }))
+      .filter((e): e is { id: number; name: string; rect: CanvasRect } => !!e.rect),
+  )
   const selectedRect = $derived(selectedName ? (visualInfo.get(selectedName)?.rect ?? null) : null)
   const painterTargetRect = $derived(
     formatPainterActive && hoverVisual && hoverVisual !== formatPainterSourceVisual
@@ -1012,6 +1629,7 @@
   class="page"
   class:busy={slow}
   class:format-painter={formatPainterActive}
+  class:field-drag-over={fieldDragOver}
   bind:this={pageEl}
   style:width={px(width)}
   style:height={px(height)}
@@ -1024,14 +1642,19 @@
   {onclick}
   {ondblclick}
   {oncontextmenu}
+  {onpointerdown}
   {onpointermove}
+  {onpointerup}
+  {ondragover}
+  {ondragleave}
+  {ondrop}
   onpointerleave={onpointerleave}
 >
   {#if wireframe}
     {#each page.visuals.filter((v) => !v.isGroup && !v.hidden) as v (v.id)}
       <div
         class="wire"
-        class:selected={selectedVisualId === v.id}
+        class:selected={selectedIdSet.has(v.id)}
         style:left={px(v.position.x)}
         style:top={px(v.position.y)}
         style:width={px(v.position.width)}
@@ -1044,7 +1667,7 @@
             onclick={(e) => {
               e.stopPropagation()
               if (formatPainterActive) onformatpainterapply?.(v)
-              else onselectvisual(v.id)
+              else onselectvisual(v.id, e.ctrlKey || e.metaKey || e.shiftKey)
             }}
           >
             <Icon name={visualKind(v.visualType).icon} size="sm" />
@@ -1056,39 +1679,86 @@
   {:else}
     <div class="svg-layer" bind:this={svgHost}></div>
     {#if gridlines}
-      <div class="gridlines-layer" aria-hidden="true"></div>
+      <div
+        class="gridlines-layer"
+        aria-hidden="true"
+        style:background-size={`${px(16)} ${px(16)}`}
+      ></div>
     {/if}
     <div class="overlay-layer" bind:this={overlayHost}></div>
 
     <div class="chrome-layer">
-      {#if selectedRect}
-        {@const activeRect = boxDrag?.preview ?? selectedRect}
+      {#each selectedVisualEntries as entry (entry.id)}
+        {@const dragItem = boxDrag?.items.find((i) => i.visualName === entry.name)}
+        {@const activeRect = dragItem?.preview ?? entry.rect}
+        {@const isPrimary = entry.id === selectedVisualId}
         <div
           class="selected-outline"
           class:editable={canEditReport && !lockObjects}
+          role="group"
+          aria-label={`Selected visual ${entry.name}`}
           style:left={px(activeRect.x)}
           style:top={px(activeRect.y)}
           style:width={px(activeRect.width)}
           style:height={px(activeRect.height)}
-          onpointerdown={(e) => startBoxDrag(e, 'move')}
+          onpointerdown={(e) => startBoxDrag(e, 'move', entry.name)}
           onpointermove={moveBoxDrag}
           onpointerup={endBoxDrag}
-          onpointercancel={() => (boxDrag = null)}
+          onpointercancel={() => {
+            boxDrag = null
+            smartGuides = []
+          }}
         >
-          {#if canEditReport && !lockObjects}
+          {#if isPrimary && effectiveSelectedIds.length === 1 && canEditReport && !lockObjects}
             {#each ['tl', 't', 'tr', 'r', 'br', 'b', 'bl', 'l'] as const as h (h)}
               <span
                 class={`handle ${h}`}
-                onpointerdown={(e) => startBoxDrag(e, h)}
+                role="presentation"
+                onpointerdown={(e) => startBoxDrag(e, h, entry.name)}
                 onpointermove={moveBoxDrag}
                 onpointerup={endBoxDrag}
-                onpointercancel={() => (boxDrag = null)}
+                onpointercancel={() => {
+                  boxDrag = null
+                  smartGuides = []
+                }}
               ></span>
             {/each}
           {:else}
             <span class="handle tl"></span><span class="handle tr"></span><span class="handle bl"></span><span class="handle br"></span>
           {/if}
         </div>
+      {/each}
+      {#if smartGuides.length > 0}
+        <div class="smart-guides" aria-hidden="true">
+          {#each smartGuides as g, idx (idx)}
+            {#if g.vertical}
+              <div
+                class="smart-guide vertical"
+                class:spacing={g.kind === 'spacing'}
+                style:left={px(g.pos)}
+                style:top={px(g.from)}
+                style:height={px(Math.max(1, g.to - g.from))}
+              ></div>
+            {:else}
+              <div
+                class="smart-guide horizontal"
+                class:spacing={g.kind === 'spacing'}
+                style:left={px(g.from)}
+                style:top={px(g.pos)}
+                style:width={px(Math.max(1, g.to - g.from))}
+              ></div>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+      {#if marquee}
+        <div
+          class="marquee-box"
+          style:left={px(Math.min(marquee.startX, marquee.curX))}
+          style:top={px(Math.min(marquee.startY, marquee.curY))}
+          style:width={px(Math.abs(marquee.curX - marquee.startX))}
+          style:height={px(Math.abs(marquee.curY - marquee.startY))}
+        ></div>
       {/if}
       {#if painterTargetRect}
         <div
@@ -1173,6 +1843,17 @@
               </Tooltip>
             {/each}
           {/if}
+          {#if h.activeFilters.length > 0}
+            <Tooltip text={`Filters on this visual (${h.activeFilters.length}):\n${h.activeFilters.join('\n')}`}>
+              <IconButton
+                icon="filter"
+                label={`Filters on this visual (${h.activeFilters.length})`}
+                size="sm"
+                iconSize="sm"
+                onclick={(e) => e.stopPropagation()}
+              />
+            </Tooltip>
+          {/if}
           <Tooltip text={focused ? 'Back to report' : 'Focus mode'}>
             <IconButton
               icon="fitPage"
@@ -1196,6 +1877,121 @@
             />
           </Tooltip>
         </div>
+      {/if}
+      {#if editingTextbox}
+        {@const tb = editingTextbox}
+        <!-- design: allow-start(primitive/bypass, editor inline de caixa de texto com barra flutuante estilo Power BI Desktop) -->
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div
+          class="chrome-control tb-overlay"
+          style:left={px(tb.rect.x)}
+          style:top={px(tb.rect.y)}
+          style:width={px(tb.rect.width)}
+          style:height={px(tb.rect.height)}
+          onclick={(e) => e.stopPropagation()}
+          onpointerdown={(e) => e.stopPropagation()}
+        >
+          <div class="tb-toolbar" role="toolbar" aria-label="Text formatting">
+            <select
+              class="tb-select"
+              aria-label="Font family"
+              value={tb.fontFamily}
+              onchange={(e) => {
+                const v = (e.currentTarget as HTMLSelectElement).value
+                tb.fontFamily = v
+                execTextboxCmd('fontName', v)
+              }}
+            >
+              {#each TB_FONTS as f (f)}<option value={f}>{f}</option>{/each}
+            </select>
+            <select
+              class="tb-select tb-size"
+              aria-label="Font size"
+              value={tb.fontSize}
+              onchange={(e) => applyTextboxFontSize((e.currentTarget as HTMLSelectElement).value)}
+            >
+              {#each TB_SIZES as s (s)}<option value={s}>{s}</option>{/each}
+            </select>
+            <button type="button" class="tb-btn" aria-label="Bold" onmousedown={(e) => e.preventDefault()} onclick={() => execTextboxCmd('bold')}><strong>B</strong></button>
+            <button type="button" class="tb-btn" aria-label="Italic" onmousedown={(e) => e.preventDefault()} onclick={() => execTextboxCmd('italic')}><em>I</em></button>
+            <button type="button" class="tb-btn" aria-label="Underline" onmousedown={(e) => e.preventDefault()} onclick={() => execTextboxCmd('underline')}><u>U</u></button>
+            <input
+              type="color"
+              class="tb-color"
+              aria-label="Font color"
+              value={tb.color}
+              oninput={(e) => {
+                const c = (e.currentTarget as HTMLInputElement).value
+                tb.color = c
+                execTextboxCmd('foreColor', c)
+              }}
+            />
+            <button type="button" class="tb-btn" aria-label="Align left" onmousedown={(e) => e.preventDefault()} onclick={() => execTextboxCmd('justifyLeft')}>L</button>
+            <button type="button" class="tb-btn" aria-label="Align center" onmousedown={(e) => e.preventDefault()} onclick={() => execTextboxCmd('justifyCenter')}>C</button>
+            <button type="button" class="tb-btn" aria-label="Align right" onmousedown={(e) => e.preventDefault()} onclick={() => execTextboxCmd('justifyRight')}>R</button>
+            <button type="button" class="tb-btn" aria-label="Bulleted list" onmousedown={(e) => e.preventDefault()} onclick={() => execTextboxCmd('insertUnorderedList')}>•</button>
+            <button type="button" class="tb-btn" aria-label="Numbered list" onmousedown={(e) => e.preventDefault()} onclick={() => execTextboxCmd('insertOrderedList')}>1.</button>
+            <button type="button" class="tb-btn" aria-label="Insert link" onmousedown={(e) => e.preventDefault()} onclick={() => (tb.linkPrompt = !tb.linkPrompt)}>Link</button>
+            <button type="button" class="tb-btn tb-value" aria-label="Insert dynamic DAX value" onmousedown={(e) => e.preventDefault()} onclick={() => (tb.dynamicDaxPrompt = !tb.dynamicDaxPrompt)}>+ Value</button>
+            <button type="button" class="tb-btn tb-done" aria-label="Done (Ctrl+Enter)" onclick={commitTextboxEdit}>Done</button>
+            <button type="button" class="tb-btn" aria-label="Cancel (Esc)" onclick={cancelTextboxEdit}>✕</button>
+          </div>
+          {#if tb.dynamicDaxPrompt}
+            <div class="tb-subbar">
+              <input
+                type="text"
+                class="tb-input"
+                placeholder="DAX expression (e.g. SUM(Sales[Revenue]))"
+                bind:value={tb.dynamicDaxExpr}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    insertTextboxDaxChip()
+                  }
+                }}
+              />
+              <button type="button" class="tb-btn tb-done" onclick={insertTextboxDaxChip}>Insert</button>
+            </div>
+          {/if}
+          {#if tb.linkPrompt}
+            <div class="tb-subbar">
+              <input
+                type="url"
+                class="tb-input"
+                placeholder="https://example.com"
+                bind:value={tb.linkUrl}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    applyTextboxLink()
+                  }
+                }}
+              />
+              <button type="button" class="tb-btn tb-done" onclick={applyTextboxLink}>Apply</button>
+            </div>
+          {/if}
+          <div
+            class="tb-editor"
+            contenteditable="true"
+            role="textbox"
+            tabindex="0"
+            aria-multiline="true"
+            aria-label="Edit text box"
+            bind:this={textboxEditorEl}
+            onkeydown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                cancelTextboxEdit()
+              } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault()
+                e.stopPropagation()
+                commitTextboxEdit()
+              }
+            }}
+          ></div>
+        </div>
+        <!-- design: allow-end -->
       {/if}
       {#if rendered?.focus}
         <div class="chrome-control back-to-report" style:left={px(4)} style:top={px(2)}>
@@ -1445,6 +2241,14 @@
     pointer-events: none;
   }
 
+  .marquee-box {
+    position: absolute;
+    border: var(--dc-stroke-thin) dashed var(--dc-line-outline);
+    background: color-mix(in srgb, var(--dc-line-outline) 10%, transparent);
+    box-sizing: border-box;
+    pointer-events: none;
+  }
+
   .page.format-painter,
   .page.format-painter :global([data-hit]) {
     cursor: crosshair;
@@ -1538,13 +2342,14 @@
   }
 
   .gridlines-layer {
+    --dc-const-grid-line: 1px; /* const: espessura da linha da grade do canvas */
+    --dc-const-grid-bg:
+      linear-gradient(to right, var(--dc-line-border) var(--dc-const-grid-line), transparent var(--dc-const-grid-line)),
+      linear-gradient(to bottom, var(--dc-line-border) var(--dc-const-grid-line), transparent var(--dc-const-grid-line));
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background-image:
-      linear-gradient(to right, var(--dc-line-border) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--dc-line-border) 1px, transparent 1px);
-    background-size: calc(16px * var(--dc-zoom, 1)) calc(16px * var(--dc-zoom, 1));
+    background-image: var(--dc-const-grid-bg);
     opacity: 0.45;
   }
 
@@ -1858,5 +2663,157 @@
 
   .wire.selected {
     border-color: var(--dc-accent-border);
+  }
+
+  .page.field-drag-over {
+    outline: var(--dc-stroke-focus) dashed var(--dc-accent-border);
+    outline-offset: calc(-1 * var(--dc-stroke-focus));
+  }
+
+  .smart-guides {
+    position: absolute;
+    inset: 0;
+    z-index: var(--dc-layer-popup);
+    pointer-events: none;
+  }
+
+  .smart-guide {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .smart-guide.vertical {
+    border-left: var(--dc-stroke-thin) dashed var(--dc-status-bad-fg);
+  }
+
+  .smart-guide.horizontal {
+    border-top: var(--dc-stroke-thin) dashed var(--dc-status-bad-fg);
+  }
+
+  .smart-guide.spacing.vertical {
+    border-left-style: solid;
+    border-left-color: var(--dc-accent-strong);
+  }
+
+  .smart-guide.spacing.horizontal {
+    border-top-style: solid;
+    border-top-color: var(--dc-accent-strong);
+  }
+
+  .tb-overlay {
+    z-index: var(--dc-layer-popup);
+    display: flex;
+    flex-direction: column;
+    border: var(--dc-stroke-focus) solid var(--dc-accent-border);
+    background: var(--dc-report-surface);
+    color: var(--dc-report-text);
+  }
+
+  .tb-toolbar {
+    position: absolute;
+    bottom: calc(100% + var(--dc-space-gap-tight));
+    left: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--dc-space-gap-tight);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-control);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    background: var(--dc-surface-raised);
+    box-shadow: var(--dc-shadow-popup);
+    color: var(--dc-text-normal);
+    white-space: nowrap;
+  }
+
+  .tb-subbar {
+    --dc-const-tb-subbar-off: 36px; /* const: deslocamento vertical da sub-barra do editor inline */
+    position: absolute;
+    bottom: calc(100% + var(--dc-const-tb-subbar-off));
+    left: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--dc-space-gap-tight);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-control);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    background: var(--dc-surface-raised);
+    box-shadow: var(--dc-shadow-popup);
+  }
+
+  .tb-select,
+  .tb-input {
+    height: var(--dc-size-control-sm);
+    padding: 0 var(--dc-space-gap-inline);
+    border: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-sm);
+    background: var(--dc-surface-sunken);
+    color: var(--dc-text-normal);
+    font-family: var(--dc-font-ui);
+    font-size: var(--dc-type-caption-size);
+  }
+
+  .tb-size {
+    --dc-const-tb-size-w: 58px; /* const: largura do seletor de tamanho de fonte do editor inline */
+    width: var(--dc-const-tb-size-w);
+  }
+
+  .tb-color {
+    width: var(--dc-size-control-sm);
+    height: var(--dc-size-control-sm);
+    padding: 0;
+    border: var(--dc-stroke-thin) solid var(--dc-line-control-edge);
+    border-radius: var(--dc-radius-sm);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .tb-btn {
+    height: var(--dc-size-control-sm);
+    padding: 0 var(--dc-space-gap-inline);
+    border: var(--dc-stroke-thin) solid transparent;
+    border-radius: var(--dc-radius-sm);
+    background: transparent;
+    color: var(--dc-text-normal);
+    font-family: var(--dc-font-ui);
+    font-size: var(--dc-type-caption-size);
+    cursor: pointer;
+  }
+
+  .tb-btn:hover {
+    background: var(--dc-state-hover);
+  }
+
+  .tb-btn.tb-value {
+    border-color: var(--dc-accent-border);
+    color: var(--dc-accent-text);
+  }
+
+  .tb-btn.tb-done {
+    background: var(--dc-accent-strong);
+    color: var(--dc-report-on-accent);
+  }
+
+  .tb-editor {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    padding: var(--dc-space-pad-control);
+    overflow: auto;
+    outline: none;
+    font-family: var(--dc-font-ui);
+    font-size: var(--dc-type-body-size);
+    box-sizing: border-box;
+  }
+
+  .tb-editor :global(.tb-dax-chip) {
+    display: inline-block;
+    padding: 0 var(--dc-space-gap-tight);
+    border: var(--dc-stroke-thin) solid var(--dc-accent-border);
+    border-radius: var(--dc-radius-sm);
+    background: var(--dc-accent-soft);
+    color: var(--dc-accent-text);
+    font-family: var(--dc-type-mono-family);
+    font-size: var(--dc-type-caption-size);
   }
 </style>

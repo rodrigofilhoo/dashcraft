@@ -19,9 +19,11 @@ mod format;
 mod history;
 mod modeling;
 mod modeling_adv;
+mod query_group;
 mod rename;
 mod report;
 mod snapshot;
+mod spec02;
 mod structure;
 
 use std::fmt;
@@ -38,10 +40,12 @@ pub use edit::{
 };
 pub use expression::{CreateExpression, DeleteExpression, SetExpression};
 pub use format::{
-    AlignDirection, AlignVisuals, CreateBookmark, DeleteBookmark, DistributeAxis,
-    DistributeVisuals, GroupBookmarks, GroupVisuals, MergeVisualGroups, RenameBookmark,
-    ReorderVisualZ, SetPageExtraProp, SetPageFormat, SetVisualExtraProp, SetVisualFormat,
-    SetVisualInteractions, UngroupVisuals, UpdateBookmark, ZOrderMode,
+    AlignDirection, AlignVisuals, AnalyticsKind, CreateBookmark, DeleteBookmark, DistributeAxis,
+    DistributeVisuals, GroupBookmarks, GroupVisuals, MergeVisualGroups, PageCanvasLayer,
+    PageSizeType, RenameBookmark, ReorderVisualZ, SMALL_MULTIPLES_MAX_CELLS, SetPageCanvas,
+    SetPageExtraProp, SetPageFormat, SetPageMobileLayout, SetSmallMultiplesLayout,
+    SetVisualAnalytics, SetVisualExtraProp, SetVisualFormat, SetVisualInteractions, UngroupVisuals,
+    UpdateBookmark, ZOrderMode,
 };
 pub use history::{History, HistoryResult};
 pub use modeling::{
@@ -54,12 +58,23 @@ pub use modeling_adv::{
     CreateCalculationGroup, CreateRole, DeleteRole, EnableLocalModeling, ReplaceModel,
     SetCalculationGroup, SetLinguisticMetadata, SetModelAnnotation, UpdateRole,
 };
+pub use query_group::{
+    CreateQueryGroup, DeleteQueryGroup, RenameQueryGroup, SetQueryLoadEnabled, SetTableRefreshFlag,
+};
 pub use rename::{RenameColumn, RenameExpression, RenameMeasure, RenameTable};
 pub use report::{
     AddResourceItem, CreatePage, DeletePage, DuplicatePage, RenamePage, ReorderPages,
-    SetPageVisibility, SetReportExtra, SetReportTheme, SetVisualProjections, SetVisualType,
+    SetPageBinding, SetPageVisibility, SetReportExtra, SetReportTheme, SetVisualAction,
+    SetVisualProjections, SetVisualSortDefinition, SetVisualTextRuns, SetVisualTooltipConfig,
+    SetVisualType,
 };
 pub use snapshot::{ReplaceObjects, Snapshot};
+pub use spec02::{
+    ApplySyncMatrix, ClearAllFilters, CreateFilter, DeleteFilter, MoveVisualInTree,
+    RenameVisualOrGroup, ReorderBookmarks, ReorderFilters, SetBookmarkOptions, SetFilterSortOrder,
+    SetTabOrder, SetVisualVisibility, SetVisualZOrder, SyncPageTarget, UngroupBookmarks,
+    UpdateFilter,
+};
 pub use structure::{
     AddVisuals, CreateColumn, CreateHierarchy, CreateMeasure, CreateRelationship, CreateTable,
     DeleteColumn, DeleteHierarchy, DeleteMeasure, DeleteRelationship, DeleteTable, DeleteVisuals,

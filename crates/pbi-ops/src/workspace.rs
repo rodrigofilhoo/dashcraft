@@ -1,7 +1,7 @@
 //! [`Workspace`]: the open documents and their per-document state, shared
 //! by every command run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -84,6 +84,27 @@ pub struct DocEntry {
     /// Optional parameter override recorded in the recovery journal for the
     /// currently running mutating command (e.g. deterministic paste replay).
     journal_params: Mutex<Option<serde_json::Value>>,
+    /// VisualAuthoringCore `conversionSourceContext`: original `(visualType, projections)`
+    /// before the first type conversion, keyed by `visual_id`. Cleared on field edits.
+    conversion_sources: Mutex<HashMap<u64, (String, Vec<pbi_model::Projection>)>>,
+    /// Per-document Formula Firewall / data source privacy levels.
+    privacy: Mutex<PrivacyState>,
+}
+
+/// Per-document Formula Firewall global mode and data source privacy levels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PrivacyState {
+    pub global_mode: String,
+    pub levels: BTreeMap<String, String>,
+}
+
+impl Default for PrivacyState {
+    fn default() -> Self {
+        Self {
+            global_mode: "usePackage".to_owned(),
+            levels: BTreeMap::new(),
+        }
+    }
 }
 
 /// Where a document's edits are journaled.
@@ -192,6 +213,38 @@ impl DocEntry {
 
     pub(crate) fn take_journal_params(&self) -> Option<serde_json::Value> {
         lock(&self.journal_params).take()
+    }
+
+    pub(crate) fn conversion_source(
+        &self,
+        visual_id: u64,
+    ) -> Option<(String, Vec<pbi_model::Projection>)> {
+        lock(&self.conversion_sources).get(&visual_id).cloned()
+    }
+
+    pub(crate) fn set_conversion_source(
+        &self,
+        visual_id: u64,
+        visual_type: String,
+        projections: Vec<pbi_model::Projection>,
+    ) {
+        lock(&self.conversion_sources).insert(visual_id, (visual_type, projections));
+    }
+
+    pub(crate) fn clear_conversion_source(&self, visual_id: u64) {
+        lock(&self.conversion_sources).remove(&visual_id);
+    }
+
+    pub(crate) fn privacy_state(&self) -> PrivacyState {
+        lock(&self.privacy).clone()
+    }
+
+    pub(crate) fn set_privacy_global_mode(&self, mode: String) {
+        lock(&self.privacy).global_mode = mode;
+    }
+
+    pub(crate) fn set_privacy_level(&self, source_key: String, level: String) {
+        lock(&self.privacy).levels.insert(source_key, level);
     }
 
     /// The `doc.open` parameters that reopen the document (absolute paths).
@@ -881,6 +934,8 @@ impl Workspace {
             canvas: CanvasStore::default(),
             journal: Mutex::new(JournalState::None),
             journal_params: Mutex::new(None),
+            conversion_sources: Mutex::new(HashMap::new()),
+            privacy: Mutex::new(PrivacyState::default()),
         });
         docs.insert(n, Arc::clone(&entry));
         Ok(entry)

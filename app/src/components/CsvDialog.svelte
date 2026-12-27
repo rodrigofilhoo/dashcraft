@@ -64,7 +64,7 @@
   }
 </script>
 
-<Dialog title={`Load CSV manually — ${table}`} {onclose}>
+<Dialog title={`Load CSV manually — ${table}`} width={520} {onclose}>
   <Stack gap="section">
     {#if reason}
       <Notice tone="warn">{reason}</Notice>

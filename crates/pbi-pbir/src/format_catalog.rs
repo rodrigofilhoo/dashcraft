@@ -6,8 +6,15 @@ use serde::Serialize;
 
 #[path = "format_catalog_data.rs"]
 mod data;
+#[path = "format_controls.rs"]
+pub mod format_controls;
 
 pub use data::VISUAL_FORMAT_CATALOG;
+pub use format_controls::{
+    ControlKind, ControlMeta, EnumOption, FontCatalogEntry, PAGE_SIZE_PRESETS,
+    POWER_BI_FONT_CATALOG, PageSizePreset, PageSizeType, control_meta_for, find_font_entry,
+    page_size_preset, page_size_presets_for_type,
+};
 
 /// Property editor kind in the Format visual pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -74,6 +81,13 @@ pub struct FormatPropertyDef {
     pub kind: PropertyKind,
     pub raw_kind: &'static str,
     pub suppress_format_painter: bool,
+}
+
+impl FormatPropertyDef {
+    /// Returns the UI control metadata for this property within `card_name`.
+    pub fn control_meta(&self, card_name: &str) -> ControlMeta {
+        control_meta_for(card_name, self.name, self.kind)
+    }
 }
 
 /// Definition of a formatting card (e.g. `legend`, `dataPoint`, `title`).
@@ -582,5 +596,40 @@ mod tests {
             "title",
             "fontColor"
         ));
+    }
+
+    #[test]
+    fn property_def_exposes_control_meta() {
+        let title_card = GENERAL_FORMAT_CARDS
+            .iter()
+            .find(|c| c.name == "title")
+            .expect("title card");
+        let text_prop = title_card
+            .properties
+            .iter()
+            .find(|p| p.name == "text")
+            .expect("text prop");
+        assert_eq!(
+            text_prop.control_meta("title").control_kind,
+            ControlKind::FxText
+        );
+
+        let bg_card = PAGE_FORMAT_CARDS
+            .iter()
+            .find(|c| c.name == "background")
+            .expect("background card");
+        let transp_prop = bg_card
+            .properties
+            .iter()
+            .find(|p| p.name == "transparency")
+            .expect("transparency prop");
+        assert_eq!(
+            transp_prop.control_meta("background").control_kind,
+            ControlKind::Slider {
+                min: 0.0,
+                max: 100.0,
+                step: 1.0,
+            }
+        );
     }
 }

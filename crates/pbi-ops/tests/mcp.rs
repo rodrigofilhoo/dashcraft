@@ -869,17 +869,26 @@ async fn agents_edit_and_save_only_inside_write_roots() {
     let ws = Workspace::with_policy(PathPolicy::restricted([&read], [&write]).unwrap());
     let mut c = Client::start(&Registry::default_catalog(), ws, opts);
     c.initialize("2025-06-18").await;
-    let list = c.request("tools/list", json!({})).await;
-    let names: Vec<&str> = list["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap())
-        .collect();
-    for tool in ["doc_open", "model_measure_create", "doc_undo", "doc_save"] {
-        assert!(names.contains(&tool), "{tool} in {names:?}");
+    let mut names: Vec<String> = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let params = cursor
+            .as_ref()
+            .map_or_else(|| json!({}), |cur| json!({"cursor": cur}));
+        let list = c.request("tools/list", params).await;
+        let result = &list["result"];
+        for t in result["tools"].as_array().unwrap() {
+            names.push(t["name"].as_str().unwrap().to_owned());
+        }
+        match result["nextCursor"].as_str() {
+            Some(next) => cursor = Some(next.to_owned()),
+            None => break,
+        }
     }
-    assert!(!names.contains(&"render_page"), "{names:?}");
+    for tool in ["doc_open", "model_measure_create", "doc_undo", "doc_save"] {
+        assert!(names.iter().any(|n| n == tool), "{tool} in {names:?}");
+    }
+    assert!(!names.iter().any(|n| n == "render_page"), "{names:?}");
 
     let edit = |doc: &str| json!({"docId": doc, "table": "Sales", "name": "Twice", "expression": "[Total] * 2"});
     for (path, doc) in [(&readonly, "d1"), (&writable, "d2")] {

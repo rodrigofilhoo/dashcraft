@@ -9,7 +9,7 @@
     title,
     size = 'wrap',
     width,
-    draggableTitle = false,
+    draggableTitle = true,
     closeOnBackdrop = true,
     onclose,
     children,
@@ -25,8 +25,19 @@
     footer?: Snippet
   } = $props()
 
+  let dialogEl = $state<HTMLDivElement | null>(null)
+  let pointerDownOnBackdrop = false
   let offset = $state({ x: 0, y: 0 })
-  let dragging = $state<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+  let dragging = $state<{
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+    minX: number
+    maxX: number
+    minY: number
+    maxY: number
+  } | null>(null)
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
@@ -35,17 +46,52 @@
     }
   }
 
+  function clamp(val: number, min: number, max: number): number {
+    return min <= max ? Math.max(min, Math.min(max, val)) : val
+  }
+
   function startDrag(event: MouseEvent) {
     if (!draggableTitle || event.button !== 0) return
     if ((event.target as HTMLElement | null)?.closest('button')) return
-    dragging = { startX: event.clientX, startY: event.clientY, origX: offset.x, origY: offset.y }
+
+    let minX = -Infinity
+    let maxX = Infinity
+    let minY = -Infinity
+    let maxY = Infinity
+
+    if (dialogEl) {
+      const rect = dialogEl.getBoundingClientRect()
+      const baseLeft = rect.left - offset.x
+      const baseTop = rect.top - offset.y
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const keepVisibleX = Math.min(100, Math.max(48, rect.width * 0.25))
+      const headerHeight = 44
+      const topMargin = 8
+
+      minX = keepVisibleX - rect.width - baseLeft
+      maxX = vw - keepVisibleX - baseLeft
+      minY = topMargin - baseTop
+      maxY = vh - headerHeight - baseTop
+    }
+
+    dragging = {
+      startX: event.clientX,
+      startY: event.clientY,
+      origX: offset.x,
+      origY: offset.y,
+      minX,
+      maxX,
+      minY,
+      maxY,
+    }
   }
 
   function onMouseMove(event: MouseEvent) {
     if (!dragging) return
     offset = {
-      x: dragging.origX + (event.clientX - dragging.startX),
-      y: dragging.origY + (event.clientY - dragging.startY),
+      x: clamp(dragging.origX + (event.clientX - dragging.startX), dragging.minX, dragging.maxX),
+      y: clamp(dragging.origY + (event.clientY - dragging.startY), dragging.minY, dragging.maxY),
     }
   }
 
@@ -59,11 +105,16 @@
 <div
   class="dc-dialog-backdrop"
   role="presentation"
+  onmousedown={(e) => {
+    pointerDownOnBackdrop = e.target === e.currentTarget
+  }}
   onclick={(e) => {
-    if (closeOnBackdrop && e.target === e.currentTarget) onclose()
+    if (closeOnBackdrop && pointerDownOnBackdrop && e.target === e.currentTarget) onclose()
+    pointerDownOnBackdrop = false
   }}
 >
   <div
+    bind:this={dialogEl}
     class="dc-dialog"
     use:focusTrap
     role="dialog"
@@ -126,7 +177,7 @@
   }
 
   .dc-dialog[data-size='wrap'] {
-    width: var(--dc-size-dialog-wrap);
+    width: fit-content;
   }
 
   .dc-dialog[data-size='wide'] {
@@ -134,6 +185,7 @@
   }
 
   .dc-dialog-header {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     gap: var(--dc-space-gap-item);
@@ -154,11 +206,13 @@
   .dc-dialog-body {
     flex: 1 1 auto;
     min-height: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: var(--dc-space-pad-control) var(--dc-space-pad-roomy) var(--dc-space-pad-regular);
   }
 
   .dc-dialog-footer {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: flex-end;

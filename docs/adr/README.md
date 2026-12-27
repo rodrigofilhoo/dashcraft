@@ -4,7 +4,7 @@
 |---|---|---|
 | [0001](0001-ui-tauri-svelte.md) | Desktop UI with Tauri 2, Svelte 5 and TypeScript | Accepted |
 | [0002](0002-arrow-datafusion.md) | Data engine on Apache Arrow and DataFusion | Accepted |
-| [0003](0003-vertipaq-xpress9-cleanroom.md) | Clean-room XPress9, ABF and VertiPaq decoding (with license research) | Accepted (legal review pending on UNVERIFIED items) |
+| [0003](0003-vertipaq-xpress9.md) | XPress9, ABF and VertiPaq decoding | Accepted |
 | [0004](0004-desktop-ready-architecture.md) | Desktop-ready architecture | Accepted |
 | [0005](0005-rust-svg-renderer.md) | Report rendering in Rust (DataView → scene graph → SVG) | Accepted (§6 interaction superseded by ADR-0006) |
 | [0006](0006-interaction-state.md) | Report interaction state lives outside the document | Accepted |

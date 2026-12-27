@@ -58,7 +58,9 @@ use super::table::grid::{
     EXPANDER_LEAD, Grid, GridCell, GridColumn, GridMetrics, GridModel, GridRow, GridScroll,
     GridStyle, HeaderCell, PreparedGrid, RowKind,
 };
-use super::table::{dataview, env, parse_align, set_style};
+use super::table::{
+    apply_cell_overlays, apply_grid_extended_cf, dataview, env, parse_align, set_style,
+};
 
 /// Label of subtotal and grand-total rows and columns.
 pub const TOTAL_LABEL: &str = "Total";
@@ -105,7 +107,28 @@ pub fn render_with(ctx: &VisualCtx<'_>, opts: &MatrixOptions) -> Option<Group> {
         return super::placeholder::render(ctx);
     };
     let mut grid = Grid::new(env(ctx), &model, &style, opts.scroll);
-    Some(grid.render())
+    let mut g = grid.render();
+    apply_cell_overlays(&mut g, &model);
+    Some(g)
+}
+
+/// Conditional web URL of the body cell at `(column, row)`, if any.
+pub fn cell_web_url(
+    ctx: &VisualCtx<'_>,
+    opts: &MatrixOptions,
+    column: usize,
+    row: usize,
+) -> Option<String> {
+    let (model, _, _) = build(ctx, opts)?;
+    model
+        .rows
+        .get(row)?
+        .cells
+        .get(column)?
+        .cf
+        .as_deref()?
+        .web_url
+        .clone()
 }
 
 /// Scroll geometry of the matrix (`None` without matrix data).
@@ -251,7 +274,8 @@ fn build(
     let m = dv.matrix.as_ref()?;
     let props = ctx.theme.visual(ctx.visual);
     let o = props.objects();
-    let style = GridStyle::resolve(&props, "subTotals");
+    let mut style = GridStyle::resolve(&props, "subTotals");
+    apply_grid_extended_cf(ctx, dv, &mut style);
     let settings = Settings {
         stepped: o.bool("rowHeaders", "stepped").unwrap_or(true),
         indent: o

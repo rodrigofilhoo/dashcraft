@@ -79,7 +79,9 @@
     "resources": {
       "../../NOTICE": "licenses/NOTICE",
       "../src/assets/fonts/OFL.txt": "licenses/Selawik-OFL.txt",
-      "../src/assets/icons/LICENSE": "licenses/FluentUI-System-Icons-LICENSE.txt"
+      "../src/assets/icons/LICENSE": "licenses/FluentUI-System-Icons-LICENSE.txt",
+      "icons/PBIDocument.ico": "icons/PBIDocument.ico",
+      "icons/PBITemplate.ico": "icons/PBITemplate.ico"
     },
     "fileAssociations": [
       {
@@ -133,12 +135,25 @@
         "mimeType": "application/x-dashcraft-vpax"
       }
     ],
+    "macOS": {
+      "files": {
+        "Resources/PBIDocument.icns": "icons/PBIDocument.icns",
+        "Resources/PBITemplate.icns": "icons/PBITemplate.icns"
+      }
+    },
     "windows": {
       "wix": {
-        "upgradeCode": "070cde76-76b9-5f92-ad6d-f64f8824fa32"
+        "upgradeCode": "070cde76-76b9-5f92-ad6d-f64f8824fa32",
+        "fragmentPaths": [
+          "windows/file-icons.wxs"
+        ],
+        "componentRefs": [
+          "FileAssociationIcons"
+        ]
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "windows/nsis-hooks.nsh"
       }
     },
     "linux": {

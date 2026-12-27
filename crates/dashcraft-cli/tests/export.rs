@@ -735,3 +735,55 @@ fn export_table_to_csv_and_parquet() {
         .sum();
     assert_eq!(rows as u64, orders);
 }
+
+#[test]
+fn export_report_pdf_and_pptx_flags() {
+    let Some(_) = have_data() else {
+        return;
+    };
+    let tmp = TmpDir::new("report_export");
+    let pdf_path = tmp.file("overview.pdf");
+    let o = dashcraft(&[
+        "export",
+        PBIP,
+        "--pdf",
+        "--report",
+        "Overview",
+        "--pages",
+        "Executive Summary",
+        "--report-order",
+        "--mobile",
+        "--now",
+        "2026-10-21T21:35:00Z",
+        "--out",
+        &pdf_path,
+        "--blob-map",
+        BLOB_MAP,
+        "--force",
+    ]);
+    assert_exit(&o, 0);
+    let pdf_bytes = std::fs::read(&pdf_path).unwrap();
+    assert!(pdf_bytes.starts_with(b"%PDF-1.4"));
+
+    let pptx_path = tmp.file("overview.pptx");
+    let o = dashcraft(&[
+        "export",
+        PBIP,
+        "--pptx",
+        "--report",
+        "Overview",
+        "--pages",
+        "Executive Summary",
+        "--cover",
+        "--now",
+        "2026-10-21T21:35:00Z",
+        "--out",
+        &pptx_path,
+        "--blob-map",
+        BLOB_MAP,
+        "--force",
+    ]);
+    assert_exit(&o, 0);
+    let pptx_bytes = std::fs::read(&pptx_path).unwrap();
+    assert!(pptx_bytes.starts_with(b"PK\x03\x04"));
+}

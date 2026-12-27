@@ -22,6 +22,14 @@ pub enum ConnectorKind {
     Web,
     Odata,
     SqlServer,
+    PostgreSql,
+    MySql,
+    Snowflake,
+    Databricks,
+    BigQuery,
+    GoogleSheets,
+    SharePoint,
+    AzureStorage,
     Dataverse,
     AnalysisServices,
     Onelake,
@@ -35,6 +43,14 @@ impl ConnectorKind {
             ConnectorKind::Web => "web",
             ConnectorKind::Odata => "odata",
             ConnectorKind::SqlServer => "sqlServer",
+            ConnectorKind::PostgreSql => "postgreSql",
+            ConnectorKind::MySql => "mySql",
+            ConnectorKind::Snowflake => "snowflake",
+            ConnectorKind::Databricks => "databricks",
+            ConnectorKind::BigQuery => "bigQuery",
+            ConnectorKind::GoogleSheets => "googleSheets",
+            ConnectorKind::SharePoint => "sharePoint",
+            ConnectorKind::AzureStorage => "azureStorage",
             ConnectorKind::Dataverse => "dataverse",
             ConnectorKind::AnalysisServices => "analysisServices",
             ConnectorKind::Onelake => "onelake",
@@ -48,6 +64,14 @@ impl ConnectorKind {
             ConnectorKind::Web => "Web",
             ConnectorKind::Odata => "OData feed",
             ConnectorKind::SqlServer => "SQL Server",
+            ConnectorKind::PostgreSql => "PostgreSQL",
+            ConnectorKind::MySql => "MySQL",
+            ConnectorKind::Snowflake => "Snowflake",
+            ConnectorKind::Databricks => "Azure Databricks",
+            ConnectorKind::BigQuery => "Google BigQuery",
+            ConnectorKind::GoogleSheets => "Google Sheets",
+            ConnectorKind::SharePoint => "SharePoint Online",
+            ConnectorKind::AzureStorage => "Azure Storage",
             ConnectorKind::Dataverse => "Dataverse",
             ConnectorKind::AnalysisServices => "Analysis Services",
             ConnectorKind::Onelake => "OneLake catalog",
@@ -109,6 +133,12 @@ pub struct ConnectorTarget {
     /// Optional database, environment, or workspace name.
     #[serde(default)]
     pub database: Option<String>,
+    /// Optional Snowflake warehouse name.
+    #[serde(default)]
+    pub warehouse: Option<String>,
+    /// Optional Databricks SQL warehouse HTTP path.
+    #[serde(default)]
+    pub http_path: Option<String>,
     /// Optional item/table/entity name.
     #[serde(default)]
     pub item: Option<String>,
@@ -202,14 +232,85 @@ pub fn build_m_expression(target: &ConnectorTarget) -> String {
                     m_quote(q)
                 )
             } else {
+                let (schema, tbl) = item.split_once('.').unwrap_or(("dbo", item));
                 format!(
-                    "let\n    Source = Sql.Database({}, {}),\n    Data = Source{{[Schema=\"dbo\",Item={}]}}[Data]\nin\n    Data",
+                    "let\n    Source = Sql.Database({}, {}),\n    Data = Source{{[Schema={},Item={}]}}[Data]\nin\n    Data",
                     m_quote(endpoint),
                     m_quote(db),
-                    m_quote(item)
+                    m_quote(schema),
+                    m_quote(tbl)
                 )
             }
         }
+        ConnectorKind::PostgreSql => {
+            if let Some(q) = target.query.as_deref().filter(|q| !q.trim().is_empty()) {
+                format!(
+                    "let\n    Source = PostgreSQL.Database({}, {}, [Query={}])\nin\n    Source",
+                    m_quote(endpoint),
+                    m_quote(db),
+                    m_quote(q)
+                )
+            } else {
+                let (schema, tbl) = item.split_once('.').unwrap_or(("public", item));
+                format!(
+                    "let\n    Source = PostgreSQL.Database({}, {}),\n    Data = Source{{[Schema={},Item={}]}}[Data]\nin\n    Data",
+                    m_quote(endpoint),
+                    m_quote(db),
+                    m_quote(schema),
+                    m_quote(tbl)
+                )
+            }
+        }
+        ConnectorKind::MySql => {
+            if let Some(q) = target.query.as_deref().filter(|q| !q.trim().is_empty()) {
+                format!(
+                    "let\n    Source = MySQL.Database({}, {}, [Query={}])\nin\n    Source",
+                    m_quote(endpoint),
+                    m_quote(db),
+                    m_quote(q)
+                )
+            } else {
+                let (schema, tbl) = item.split_once('.').unwrap_or((db, item));
+                format!(
+                    "let\n    Source = MySQL.Database({}, {}),\n    Data = Source{{[Schema={},Item={}]}}[Data]\nin\n    Data",
+                    m_quote(endpoint),
+                    m_quote(db),
+                    m_quote(schema),
+                    m_quote(tbl)
+                )
+            }
+        }
+        ConnectorKind::Snowflake => format!(
+            "let\n    Source = Snowflake.Databases({}, {}),\n    Data = Source{{[Name={}]}}[Data]\nin\n    Data",
+            m_quote(endpoint),
+            m_quote(db),
+            m_quote(item)
+        ),
+        ConnectorKind::Databricks => format!(
+            "let\n    Source = Databricks.Catalogs({}, {}),\n    Data = Source{{[Name={}]}}[Data]\nin\n    Data",
+            m_quote(endpoint),
+            m_quote(db),
+            m_quote(item)
+        ),
+        ConnectorKind::BigQuery => format!(
+            "let\n    Source = GoogleBigQuery.Database([BillingProject={}]),\n    Data = Source{{[Name={}]}}[Data]\nin\n    Data",
+            m_quote(endpoint),
+            m_quote(item)
+        ),
+        ConnectorKind::GoogleSheets => format!(
+            "let\n    Source = GoogleSheets.Contents({}),\n    Data = Source{{[name={},ItemKind=\"Table\"]}}[Data]\nin\n    Data",
+            m_quote(endpoint),
+            m_quote(item)
+        ),
+        ConnectorKind::SharePoint => format!(
+            "let\n    Source = SharePoint.Tables({}),\n    Data = Source{{[Title={}]}}[Items]\nin\n    Data",
+            m_quote(endpoint),
+            m_quote(item)
+        ),
+        ConnectorKind::AzureStorage => format!(
+            "let\n    Source = AzureStorage.Blobs({})\nin\n    Source",
+            m_quote(endpoint)
+        ),
         ConnectorKind::Dataverse => format!(
             "let\n    Source = CommonDataService.Database({}),\n    Data = Source{{[Schema=\"dbo\",Item={}]}}[Data]\nin\n    Data",
             m_quote(endpoint),

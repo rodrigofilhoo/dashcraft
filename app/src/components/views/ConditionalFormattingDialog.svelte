@@ -1,8 +1,30 @@
 <script lang="ts">
-  import { Button, Checkbox, Dialog, NumberField, Select, Text, TextField, type SelectOption } from '../../lib/craft'
+  import { Button, Checkbox, Dialog, DialogFooter, NumberField, Select, Text, TextField, Tooltip, type SelectOption } from '../../lib/craft'
   import type { TableDto } from '../../lib/bindings'
+  import {
+    CF_ICON_CATALOG,
+    CY26SU08_DEFAULTS,
+    getAvailableModes,
+    hydrateCfState,
+    parseFieldKey,
+    resolveThemeDefaults,
+    resolveWireCfMode,
+    serializeIconRules,
+    serializeRuleCases,
+    type CfApplyTo,
+    type CfIconAlignment,
+    type CfIconLayout,
+    type CfIconStyle,
+    type CfMode,
+    type CfNullStrategy,
+    type CfPropertyType,
+    type CfRuleRow,
+    type CfSummarization,
+    type CfThemeDefaults,
+    type CfValueType,
+  } from '../../lib/conditionalFormatting'
 
-  export type CfMode = 'gradient' | 'rules' | 'fieldValue' | 'dataBars'
+  export type { CfMode }
 
   export interface CfTarget {
     container: boolean
@@ -13,6 +35,10 @@
     kind: string
     selectorMetadata?: string | null
     currentRawValue?: unknown
+    isTextField?: boolean
+    scopeId?: string | null
+    seriesSelector?: string | null
+    availableSeries?: string[]
   }
 
   export interface CfApplyPayload {
@@ -34,21 +60,30 @@
     hideText?: boolean
     minValue?: number
     maxValue?: number
+    iconLayout?: CfIconLayout
+    iconAlignment?: CfIconAlignment
+    iconStyle?: CfIconStyle
+    iconRules?: Array<{
+      operator: string
+      value: unknown
+      maxOperator?: string
+      maxValue?: unknown
+      valueType?: CfValueType
+      icon: string
+    }>
+    urlField?: string
+    textField?: string
+    summarization?: CfSummarization
+    scopeId?: string
+    seriesSelector?: string
   }
-
-  const H = '#'
-  const DEFAULT_MIN = `${H}F8696B`
-  const DEFAULT_MID = `${H}FFEB84`
-  const DEFAULT_MAX = `${H}63BE7B`
-  const DEFAULT_NEUTRAL = `${H}605E5C`
-  const DEFAULT_MUTED = `${H}CCCCCC`
-  const DEFAULT_ACCENT = `${H}118DFF`
 
   let {
     open = $bindable(false),
     target = null,
     tables = [],
-    themeColors = [DEFAULT_MIN, DEFAULT_MID, DEFAULT_MAX],
+    themeColors = CY26SU08_DEFAULTS.swatches,
+    themeDefaults,
     onapply,
     onclear,
   }: {
@@ -56,39 +91,50 @@
     target?: CfTarget | null
     tables?: TableDto[]
     themeColors?: string[]
+    themeDefaults?: Partial<Omit<CfThemeDefaults, 'swatches'>>
     onapply?: (target: CfTarget, payload: CfApplyPayload) => void
     onclear?: (target: CfTarget) => void
   } = $props()
 
-  const isIconTarget = $derived(target?.property === 'icon' || target?.kind === 'icon')
-  const isDataBarsTarget = $derived(target?.property === 'dataBars' || target?.kind === 'dataBars')
+  const resolvedTheme = $derived(resolveThemeDefaults(themeColors, themeDefaults))
 
+  let propType = $state<CfPropertyType>('Color')
   let mode = $state<CfMode>('gradient')
   let selectedFieldKey = $state('')
+  let applyTo = $state<CfApplyTo>('values')
   let divergent = $state(false)
-  let minColor = $state(DEFAULT_MIN)
-  let midColor = $state(DEFAULT_MID)
-  let maxColor = $state(DEFAULT_MAX)
+  let minColor = $state(CY26SU08_DEFAULTS.minimum)
+  let midColor = $state(CY26SU08_DEFAULTS.center)
+  let maxColor = $state(CY26SU08_DEFAULTS.maximum)
   let minVal = $state<string>('')
   let midVal = $state<string>('')
   let maxVal = $state<string>('')
-  let nullStrategy = $state<'asZero' | 'noColor' | 'specificColor'>('asZero')
-  let nullColor = $state(DEFAULT_MUTED)
+  let minType = $state<CfValueType>('number')
+  let midType = $state<CfValueType>('number')
+  let maxType = $state<CfValueType>('number')
+  let nullStrategy = $state<CfNullStrategy>('asZero')
+  let nullColor = $state(CY26SU08_DEFAULTS.null)
 
-  let ruleCases = $state<Array<{ operator: string; value: string; output: string }>>([
-    { operator: '>=', value: '0', output: DEFAULT_MAX },
-    { operator: '<', value: '0', output: DEFAULT_MIN },
-  ])
+  let ruleCases = $state<CfRuleRow[]>([])
   let invertRuleColors = $state(false)
   let defaultValue = $state('')
 
-  let posColor = $state(DEFAULT_MAX)
-  let negColor = $state(DEFAULT_MIN)
-  let axisColor = $state(DEFAULT_NEUTRAL)
+  let posColor = $state(CY26SU08_DEFAULTS.maximum)
+  let negColor = $state(CY26SU08_DEFAULTS.null)
+  let axisColor = $state(CY26SU08_DEFAULTS.axis)
   let reverseDir = $state(false)
   let hideText = $state(false)
   let barMin = $state<string>('')
   let barMax = $state<string>('')
+
+  let iconLayout = $state<CfIconLayout>('leftOfData')
+  let iconAlignment = $state<CfIconAlignment>('middle')
+  let iconStyle = $state<CfIconStyle>('checkCross')
+  let summarization = $state<CfSummarization>('first')
+  let scopeId = $state('')
+  let seriesSelector = $state('')
+
+  const isIconTarget = $derived(propType === 'Icon' || target?.property === 'icon' || target?.kind === 'icon')
 
   const fieldOptions = $derived.by((): SelectOption[] => {
     const out: SelectOption[] = []
@@ -103,20 +149,82 @@
     return out
   })
 
+  const MODE_LABELS: Record<CfMode, string> = {
+    gradient: 'Gradient',
+    rules: 'Rules',
+    fieldValue: 'Field value',
+    dataBars: 'Data bars',
+    icons: 'Icons',
+    webUrl: 'Web URL',
+    textExpression: 'Field value (Text)',
+  }
+
   const availableModes = $derived.by((): SelectOption[] => {
-    if (isDataBarsTarget) return [{ value: 'dataBars', label: 'Data bars' }]
-    if (isIconTarget) {
+    if (!target) return [{ value: 'gradient', label: 'Gradient' }]
+    const h = hydrateCfState(target, resolvedTheme)
+    if (h.propType === 'Icon') {
       return [
-        { value: 'rules', label: 'Rules' },
-        { value: 'fieldValue', label: 'Field value' },
+        { value: 'icons', label: MODE_LABELS.icons },
+        { value: 'fieldValue', label: MODE_LABELS.fieldValue },
       ]
     }
-    return [
-      { value: 'gradient', label: 'Gradient' },
-      { value: 'rules', label: 'Rules' },
-      { value: 'fieldValue', label: 'Field value' },
-    ]
+    if (h.propType === 'WebUrl') {
+      return [{ value: 'webUrl', label: MODE_LABELS.webUrl }]
+    }
+    if (h.propType === 'Text') {
+      return [{ value: 'textExpression', label: MODE_LABELS.textExpression }]
+    }
+    return getAvailableModes(h.propType).map((m) => ({ value: m, label: MODE_LABELS[m] }))
   })
+
+  const iconLayoutOptions: SelectOption[] = [
+    { value: 'leftOfData', label: 'Left of data' },
+    { value: 'rightOfData', label: 'Right of data' },
+    { value: 'iconOnly', label: 'Icon only' },
+  ]
+
+  const iconAlignmentOptions: SelectOption[] = [
+    { value: 'top', label: 'Top' },
+    { value: 'middle', label: 'Middle' },
+    { value: 'bottom', label: 'Bottom' },
+  ]
+
+  const iconStyleOptions: SelectOption[] = [
+    { value: 'checkCross', label: 'Check / Cross' },
+    { value: 'trafficLight', label: 'Traffic lights' },
+    { value: 'shapes', label: 'Shapes' },
+    { value: 'arrows', label: 'Arrows' },
+    { value: 'flags', label: 'Flags' },
+    { value: 'stars', label: 'Stars' },
+    { value: 'custom', label: 'Custom' },
+  ]
+
+  const summarizationOptions: SelectOption[] = [
+    { value: 'first', label: 'First' },
+    { value: 'last', label: 'Last' },
+  ]
+
+  const iconOptions = $derived.by((): SelectOption[] =>
+    CF_ICON_CATALOG.map((ic) => ({
+      value: ic.id,
+      label: `${ic.glyph} ${ic.label}`,
+    })),
+  )
+
+  function iconGlyph(iconId: string): string {
+    return CF_ICON_CATALOG.find((ic) => ic.id === iconId)?.glyph ?? '●'
+  }
+
+  function applyIconStylePreset(nextStyle: CfIconStyle) {
+    iconStyle = nextStyle
+    if (nextStyle === 'custom') return
+    const matching = CF_ICON_CATALOG.filter((ic) => ic.style === nextStyle)
+    if (matching.length === 0) return
+    ruleCases = ruleCases.map((rc, i) => ({
+      ...rc,
+      output: matching[i % matching.length].id,
+    }))
+  }
 
   const opOptions: SelectOption[] = [
     { value: '>=', label: '>=' },
@@ -126,50 +234,74 @@
     { value: '=', label: '=' },
   ]
 
+  const maxOpOptions: SelectOption[] = [
+    { value: '', label: 'None' },
+    { value: '<', label: '<' },
+    { value: '<=', label: '<=' },
+  ]
+
+  const valueTypeOptions: SelectOption[] = [
+    { value: 'number', label: 'Number' },
+    { value: 'percent', label: 'Percent' },
+  ]
+
+  const applyToOptions: SelectOption[] = [
+    { value: 'values', label: 'Values only' },
+    { value: 'totals', label: 'Totals only' },
+    { value: 'both', label: 'Values and totals' },
+  ]
+
   const nullOptions: SelectOption[] = [
     { value: 'asZero', label: 'As zero' },
-    { value: 'noColor', label: 'Specific: Do not color' },
+    { value: 'noColor', label: 'Do not color' },
     { value: 'specificColor', label: 'Specific color' },
   ]
 
-  // Auto-detect current conditional formatting mode when opening
+  // Auto-detect mode and hydrate all fields when opening
   $effect(() => {
     if (!open || !target) return
-    minColor = themeColors[0] ?? DEFAULT_MIN
-    midColor = themeColors[1] ?? DEFAULT_MID
-    maxColor = themeColors[2] ?? DEFAULT_MAX
-    if (!selectedFieldKey && fieldOptions.length > 0) {
+    const h = hydrateCfState(target, resolvedTheme)
+    propType = h.propType
+    mode = resolveWireCfMode(h.propType, h.mode)
+    applyTo = h.applyTo
+    divergent = h.divergent
+    minColor = h.minColor
+    midColor = h.midColor
+    maxColor = h.maxColor
+    minVal = h.minVal
+    midVal = h.midVal
+    maxVal = h.maxVal
+    minType = h.minType
+    midType = h.midType
+    maxType = h.maxType
+    nullStrategy = h.nullStrategy
+    nullColor = h.nullColor
+    ruleCases = h.ruleCases
+    invertRuleColors = false
+    defaultValue = h.defaultValue
+    posColor = h.posColor
+    negColor = h.negColor
+    axisColor = h.axisColor
+    reverseDir = h.reverseDir
+    hideText = h.hideText
+    barMin = h.barMin
+    barMax = h.barMax
+    iconLayout = h.iconLayout
+    iconAlignment = h.iconAlignment
+    iconStyle = h.iconStyle
+    summarization = h.summarization
+    scopeId = h.scopeId ?? ''
+    seriesSelector = h.seriesSelector ?? ''
+    const hydratedField = h.urlField ?? h.textField ?? h.fieldKey
+    if (hydratedField) {
+      selectedFieldKey = hydratedField
+    } else if (!selectedFieldKey && fieldOptions.length > 0) {
       selectedFieldKey = fieldOptions[0].value
-    }
-    const raw = target.currentRawValue as Record<string, unknown> | undefined
-    if (isDataBarsTarget || (raw && ('positiveColor' in raw || 'negativeColor' in raw))) {
-      mode = 'dataBars'
-      return
-    }
-    const expr =
-      (raw?.solid as { color?: { expr?: Record<string, unknown> } } | undefined)?.color?.expr ??
-      (raw?.value as { expr?: Record<string, unknown> } | undefined)?.expr
-    if (expr && 'FillRule' in expr) {
-      mode = 'gradient'
-      const fr = (expr.FillRule as { FillRule?: Record<string, unknown> })?.FillRule
-      divergent = Boolean(fr && 'linearGradient3' in fr)
-    } else if (expr && 'Conditional' in expr) {
-      mode = 'rules'
-    } else if (expr && ('Measure' in expr || 'Column' in expr)) {
-      mode = 'fieldValue'
-    } else {
-      mode = isIconTarget ? 'rules' : 'gradient'
     }
   })
 
   function parseField(): { table: string; field: string; isMeasure: boolean } | null {
-    const parts = selectedFieldKey.split(':')
-    if (parts.length < 3) return null
-    return {
-      isMeasure: parts[0] === 'M',
-      table: parts[1],
-      field: parts.slice(2).join(':'),
-    }
+    return parseFieldKey(selectedFieldKey)
   }
 
   function optNum(s: string): number | undefined {
@@ -179,11 +311,15 @@
     return Number.isFinite(n) ? n : undefined
   }
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault()
+  function submitForm() {
     if (!target) return
+    const wireMode = resolveWireCfMode(propType, mode)
+    const scopeExtras = {
+      ...(scopeId.trim() ? { scopeId: scopeId.trim() } : {}),
+      ...(seriesSelector.trim() ? { seriesSelector: seriesSelector.trim() } : {}),
+    }
     const f = parseField()
-    if (mode === 'dataBars') {
+    if (wireMode === 'dataBars') {
       onapply?.(target, {
         mode: 'dataBars',
         isMeasure: false,
@@ -194,12 +330,13 @@
         hideText,
         minValue: optNum(barMin),
         maxValue: optNum(barMax),
+        ...scopeExtras,
       })
       open = false
       return
     }
     if (!f) return
-    if (mode === 'gradient') {
+    if (wireMode === 'gradient') {
       onapply?.(target, {
         mode: 'gradient',
         table: f.table,
@@ -210,22 +347,51 @@
         max: { color: maxColor, value: optNum(maxVal) },
         nullStrategy,
         nullColor: nullStrategy === 'specificColor' ? nullColor : undefined,
+        ...scopeExtras,
       })
-    } else if (mode === 'rules') {
-      const ordered = invertRuleColors ? [...ruleCases].reverse() : ruleCases
+    } else if (wireMode === 'icons') {
+      onapply?.(target, {
+        mode: 'icons',
+        table: f.table,
+        field: f.field,
+        isMeasure: f.isMeasure,
+        iconLayout,
+        iconAlignment,
+        iconStyle,
+        iconRules: serializeIconRules(ruleCases, invertRuleColors),
+        cases: serializeRuleCases(ruleCases, true, invertRuleColors),
+        defaultValue: defaultValue.trim() || undefined,
+        ...scopeExtras,
+      })
+    } else if (wireMode === 'rules') {
       onapply?.(target, {
         mode: 'rules',
         table: f.table,
         field: f.field,
         isMeasure: f.isMeasure,
-        cases: ordered.map((c) => {
-          const num = Number(c.value)
-          const parsedVal = c.value.trim() !== '' && Number.isFinite(num) ? num : c.value
-          return isIconTarget
-            ? { operator: c.operator, value: parsedVal, icon: c.output }
-            : { operator: c.operator, value: parsedVal, color: c.output }
-        }),
+        cases: serializeRuleCases(ruleCases, isIconTarget, invertRuleColors),
         defaultValue: defaultValue.trim() || undefined,
+        ...scopeExtras,
+      })
+    } else if (wireMode === 'webUrl') {
+      onapply?.(target, {
+        mode: 'webUrl',
+        table: f.table,
+        field: f.field,
+        isMeasure: f.isMeasure,
+        urlField: selectedFieldKey,
+        summarization,
+        ...scopeExtras,
+      })
+    } else if (wireMode === 'textExpression') {
+      onapply?.(target, {
+        mode: 'textExpression',
+        table: f.table,
+        field: f.field,
+        isMeasure: f.isMeasure,
+        textField: selectedFieldKey,
+        summarization,
+        ...scopeExtras,
       })
     } else {
       onapply?.(target, {
@@ -233,6 +399,7 @@
         table: f.table,
         field: f.field,
         isMeasure: f.isMeasure,
+        ...scopeExtras,
       })
     }
     open = false
@@ -242,12 +409,21 @@
 {#if open}
 <Dialog
   title={target ? `Conditional formatting — ${target.cardLabel}: ${target.propertyLabel}` : 'Conditional formatting'}
+  width={660}
   onclose={() => (open = false)}
 >
-  <form class="cf-form" onsubmit={submit}>
-    <div class="row">
-      <Text role="label" shade="muted">Format style</Text>
-      <Select ariaLabel="Format style" options={availableModes} bind:value={mode} />
+  <form class="cf-form" onsubmit={(e) => { e.preventDefault(); submitForm() }}>
+    <div class="row-split">
+      <div class="row">
+        <Text role="label" shade="muted">Format style</Text>
+        <Select ariaLabel="Format style" options={availableModes} bind:value={mode} />
+      </div>
+      {#if !target?.container}
+        <div class="row">
+          <Text role="label" shade="muted">Apply to</Text>
+          <Select ariaLabel="Apply to" options={applyToOptions} bind:value={applyTo} />
+        </div>
+      {/if}
     </div>
 
     {#if mode !== 'dataBars'}
@@ -260,30 +436,68 @@
     {#if mode === 'gradient'}
       <div class="row">
         <Text role="label" shade="muted">How should we format empty values?</Text>
-        <Select ariaLabel="How should we format empty values?" options={nullOptions} bind:value={nullStrategy} />
-        {#if nullStrategy === 'specificColor'}
-          <TextField ariaLabel="Empty value color" placeholder="#CCCCCC" bind:value={nullColor} />
-        {/if}
+        <div class="null-row">
+          <Select ariaLabel="How should we format empty values?" options={nullOptions} bind:value={nullStrategy} />
+          {#if nullStrategy === 'specificColor'}
+            <div class="color-combo">
+              <!-- design: allow(primitive/bypass, seletor nativo de cor HTML5 input type=color) -->
+              <input type="color" class="color-swatch" aria-label="Empty value color picker" bind:value={nullColor} />
+              <TextField ariaLabel="Empty value color" placeholder={CY26SU08_DEFAULTS.null} bind:value={nullColor} />
+            </div>
+          {/if}
+        </div>
       </div>
+
+      <!-- design: allow-start(primitive/bypass, seletores nativos de cor HTML5 e amostras de paleta do tema) -->
       <div class="stops">
         <div class="stop-col">
           <Text role="label" shade="muted">Minimum</Text>
-          <TextField ariaLabel="Minimum color" placeholder="#F8696B" bind:value={minColor} />
-          <NumberField ariaLabel="Minimum custom value" placeholder="Custom value" bind:value={minVal} />
+          <div class="color-combo">
+            <input type="color" class="color-swatch" aria-label="Minimum color picker" bind:value={minColor} />
+            <TextField ariaLabel="Minimum color" placeholder={CY26SU08_DEFAULTS.minimum} bind:value={minColor} />
+          </div>
+          <Select ariaLabel="Minimum value type" options={valueTypeOptions} bind:value={minType} />
+          <NumberField ariaLabel="Minimum custom value" placeholder={minType === 'percent' ? 'Percent (0-100)' : 'Custom value'} bind:value={minVal} />
         </div>
         {#if divergent}
           <div class="stop-col">
             <Text role="label" shade="muted">Center</Text>
-            <TextField ariaLabel="Center color" placeholder="#FFEB84" bind:value={midColor} />
-            <NumberField ariaLabel="Center custom value" placeholder="Custom value" bind:value={midVal} />
+            <div class="color-combo">
+              <input type="color" class="color-swatch" aria-label="Center color picker" bind:value={midColor} />
+              <TextField ariaLabel="Center color" placeholder={CY26SU08_DEFAULTS.center} bind:value={midColor} />
+            </div>
+            <Select ariaLabel="Center value type" options={valueTypeOptions} bind:value={midType} />
+            <NumberField ariaLabel="Center custom value" placeholder={midType === 'percent' ? 'Percent (0-100)' : 'Custom value'} bind:value={midVal} />
           </div>
         {/if}
         <div class="stop-col">
           <Text role="label" shade="muted">Maximum</Text>
-          <TextField ariaLabel="Maximum color" placeholder="#63BE7B" bind:value={maxColor} />
-          <NumberField ariaLabel="Maximum custom value" placeholder="Custom value" bind:value={maxVal} />
+          <div class="color-combo">
+            <input type="color" class="color-swatch" aria-label="Maximum color picker" bind:value={maxColor} />
+            <TextField ariaLabel="Maximum color" placeholder={CY26SU08_DEFAULTS.maximum} bind:value={maxColor} />
+          </div>
+          <Select ariaLabel="Maximum value type" options={valueTypeOptions} bind:value={maxType} />
+          <NumberField ariaLabel="Maximum custom value" placeholder={maxType === 'percent' ? 'Percent (0-100)' : 'Custom value'} bind:value={maxVal} />
         </div>
       </div>
+
+      <div class="swatch-strip" aria-label="Theme color swatches">
+        {#each resolvedTheme.swatches.slice(0, 10) as sw (sw)}
+          <Tooltip text={sw}>
+            <button
+              type="button"
+              class="swatch-btn"
+              style={`background:${sw}`}
+              aria-label={`Select theme color ${sw}`}
+              onclick={() => {
+                maxColor = sw
+              }}
+            ></button>
+          </Tooltip>
+        {/each}
+      </div>
+      <!-- design: allow-end -->
+
       <Checkbox label="Add a middle color (divergent)" bind:checked={divergent} />
     {:else if mode === 'rules'}
       <div class="rules-list">
@@ -291,7 +505,19 @@
           <div class="rule-row">
             <Select ariaLabel="Operator" options={opOptions} bind:value={rc.operator} />
             <TextField ariaLabel="Rule value" placeholder="Value" bind:value={rc.value} />
-            <TextField ariaLabel={isIconTarget ? 'Icon' : 'Color'} placeholder={isIconTarget ? 'Icon' : '#118DFF'} bind:value={rc.output} />
+            <Select ariaLabel="Max operator" options={maxOpOptions} bind:value={rc.maxOperator} />
+            {#if rc.maxOperator}
+              <TextField ariaLabel="Max value" placeholder="Max" bind:value={rc.maxValue} />
+            {:else}
+              <Select ariaLabel="Value type" options={valueTypeOptions} bind:value={rc.valueType} />
+            {/if}
+            <div class="color-combo">
+              {#if !isIconTarget}
+                <!-- design: allow(primitive/bypass, seletor nativo de cor HTML5 input type=color) -->
+                <input type="color" class="color-swatch" aria-label="Rule color picker" bind:value={rc.output} />
+              {/if}
+              <TextField ariaLabel={isIconTarget ? 'Icon' : 'Color'} placeholder={isIconTarget ? 'Icon' : CY26SU08_DEFAULTS.maximum} bind:value={rc.output} />
+            </div>
             <Button
               variant="subtle"
               size="sm"
@@ -310,26 +536,163 @@
           variant="secondary"
           size="sm"
           onclick={() => {
-            ruleCases = [...ruleCases, { operator: '>=', value: '0', output: isIconTarget ? 'Check' : DEFAULT_ACCENT }]
+            ruleCases = [
+              ...ruleCases,
+              {
+                operator: '>=',
+                value: '0',
+                maxOperator: '',
+                maxValue: '',
+                valueType: 'number',
+                output: isIconTarget ? 'Check' : resolvedTheme.maximum,
+              },
+            ]
           }}
         >
           + New rule
+        </Button>
+        <Button
+          variant="subtle"
+          size="sm"
+          onclick={() => {
+            const outputs = ruleCases.map((r) => r.output).reverse()
+            ruleCases = ruleCases.map((r, i) => ({ ...r, output: outputs[i] }))
+          }}
+        >
+          Reverse {isIconTarget ? 'icons' : 'colors'}
         </Button>
         {#if !isIconTarget}
           <Checkbox label="Invert rule order" bind:checked={invertRuleColors} />
         {/if}
       </div>
       <TextField ariaLabel="Default (optional)" bind:value={defaultValue} placeholder={isIconTarget ? 'Default icon name' : 'Default color'} />
+    {:else if mode === 'icons'}
+      <div class="row-split">
+        <div class="row">
+          <Text role="label" shade="muted">Icon layout</Text>
+          <Select ariaLabel="Icon layout" options={iconLayoutOptions} bind:value={iconLayout} />
+        </div>
+        <div class="row">
+          <Text role="label" shade="muted">Icon alignment</Text>
+          <Select ariaLabel="Icon alignment" options={iconAlignmentOptions} bind:value={iconAlignment} />
+        </div>
+        <div class="row">
+          <Text role="label" shade="muted">Style</Text>
+          <Select
+            ariaLabel="Icon style"
+            options={iconStyleOptions}
+            value={iconStyle}
+            onchange={(val) => applyIconStylePreset(val as CfIconStyle)}
+          />
+        </div>
+      </div>
+
+      <div class="rules-list">
+        {#each ruleCases as rc, idx (idx)}
+          <div class="rule-row">
+            <Select ariaLabel="Operator" options={opOptions} bind:value={rc.operator} />
+            <TextField ariaLabel="Rule value" placeholder="Value" bind:value={rc.value} />
+            <Select ariaLabel="Max operator" options={maxOpOptions} bind:value={rc.maxOperator} />
+            {#if rc.maxOperator}
+              <TextField ariaLabel="Max value" placeholder="Max" bind:value={rc.maxValue} />
+            {:else}
+              <Select ariaLabel="Value type" options={valueTypeOptions} bind:value={rc.valueType} />
+            {/if}
+            <div class="icon-combo">
+              <span class="icon-preview" aria-hidden="true">{iconGlyph(rc.output)}</span>
+              <Select ariaLabel="Rule icon" options={iconOptions} bind:value={rc.output} />
+            </div>
+            <Button
+              variant="subtle"
+              size="sm"
+              onclick={() => {
+                ruleCases = ruleCases.filter((_, i) => i !== idx)
+              }}
+              disabled={ruleCases.length <= 1}
+            >
+              Remove
+            </Button>
+          </div>
+        {/each}
+      </div>
+      <div class="rule-tools">
+        <Button
+          variant="secondary"
+          size="sm"
+          onclick={() => {
+            ruleCases = [
+              ...ruleCases,
+              {
+                operator: '>=',
+                value: '0',
+                maxOperator: '',
+                maxValue: '',
+                valueType: 'number',
+                output: 'Check',
+              },
+            ]
+          }}
+        >
+          + New rule
+        </Button>
+        <Button
+          variant="subtle"
+          size="sm"
+          onclick={() => {
+            const outputs = ruleCases.map((r) => r.output).reverse()
+            ruleCases = ruleCases.map((r, i) => ({ ...r, output: outputs[i] }))
+          }}
+        >
+          Reverse icons
+        </Button>
+      </div>
+      <TextField ariaLabel="Default icon (optional)" bind:value={defaultValue} placeholder="Default icon name" />
+    {:else if mode === 'webUrl'}
+      <div class="row">
+        <Text role="label" shade="muted">Summarization</Text>
+        <Select ariaLabel="Summarization" options={summarizationOptions} bind:value={summarization} />
+      </div>
+      <Text role="label" shade="muted">
+        Renders cell values as clickable links using the URL from the selected field.
+      </Text>
+    {:else if mode === 'textExpression'}
+      <div class="row">
+        <Text role="label" shade="muted">Summarization</Text>
+        <Select ariaLabel="Summarization" options={summarizationOptions} bind:value={summarization} />
+      </div>
+      <Text role="label" shade="muted">
+        Binds the text property dynamically to the selected field or measure value.
+      </Text>
     {:else if mode === 'fieldValue'}
       <Text role="label" shade="muted">
-        Uses the selected field's text value directly (CSS color such as #118DFF or icon name).
+        Uses the selected field's text value directly (CSS color such as #118DFF, URL, text, number, or icon name).
       </Text>
     {:else if mode === 'dataBars'}
+      <!-- design: allow-start(primitive/bypass, seletores nativos de cor HTML5 input type=color para barras de dados) -->
       <div class="stops">
-        <TextField ariaLabel="Positive bar" placeholder="Positive" bind:value={posColor} />
-        <TextField ariaLabel="Negative bar" placeholder="Negative" bind:value={negColor} />
-        <TextField ariaLabel="Axis" placeholder="Axis" bind:value={axisColor} />
+        <div class="stop-col">
+          <Text role="label" shade="muted">Positive bar</Text>
+          <div class="color-combo">
+            <input type="color" class="color-swatch" aria-label="Positive bar color picker" bind:value={posColor} />
+            <TextField ariaLabel="Positive bar" placeholder="Positive" bind:value={posColor} />
+          </div>
+        </div>
+        <div class="stop-col">
+          <Text role="label" shade="muted">Negative bar</Text>
+          <div class="color-combo">
+            <input type="color" class="color-swatch" aria-label="Negative bar color picker" bind:value={negColor} />
+            <TextField ariaLabel="Negative bar" placeholder="Negative" bind:value={negColor} />
+          </div>
+        </div>
+        <div class="stop-col">
+          <Text role="label" shade="muted">Axis</Text>
+          <div class="color-combo">
+            <input type="color" class="color-swatch" aria-label="Axis color picker" bind:value={axisColor} />
+            <TextField ariaLabel="Axis" placeholder="Axis" bind:value={axisColor} />
+          </div>
+        </div>
       </div>
+      <!-- design: allow-end -->
       <div class="stops">
         <NumberField ariaLabel="Minimum (optional)" placeholder="Min (optional)" bind:value={barMin} />
         <NumberField ariaLabel="Maximum (optional)" placeholder="Max (optional)" bind:value={barMax} />
@@ -338,43 +701,80 @@
       <Checkbox label="Reverse direction (right to left)" bind:checked={reverseDir} />
     {/if}
 
-    <div class="actions">
-      {#if target}
-        <Button
-          variant="subtle"
-          onclick={() => {
-            if (target) onclear?.(target)
-            open = false
-          }}
-        >
-          Remove conditional formatting
-        </Button>
-      {/if}
-      <div class="actions-right">
-        <Button variant="secondary" onclick={() => (open = false)}>Cancel</Button>
-        <Button variant="primary" type="submit">OK</Button>
+    <details class="scope-section" open={Boolean(scopeId || seriesSelector || target?.availableSeries?.length)}>
+      <summary class="scope-summary">Target series / scope (optional)</summary>
+      <div class="row-split scope-fields">
+        <div class="row">
+          <Text role="label" shade="muted">Series</Text>
+          {#if target?.availableSeries && target.availableSeries.length > 0}
+            <Select
+              ariaLabel="Series selector"
+              options={[{ value: '', label: 'All series' }, ...target.availableSeries.map((s) => ({ value: s, label: s }))]}
+              bind:value={seriesSelector}
+            />
+          {:else}
+            <TextField ariaLabel="Series selector" placeholder="All series (or series ID)" bind:value={seriesSelector} />
+          {/if}
+        </div>
+        <div class="row">
+          <Text role="label" shade="muted">Scope ID</Text>
+          <TextField ariaLabel="Scope ID" placeholder="Optional data point scopeId" bind:value={scopeId} />
+        </div>
       </div>
-    </div>
+    </details>
   </form>
+
+  {#snippet footer()}
+    <DialogFooter align={target ? 'between' : 'end'}>
+      {#snippet leading()}
+        {#if target}
+          <Button
+            variant="subtle"
+            onclick={() => {
+              if (target) onclear?.(target)
+              open = false
+            }}
+          >
+            Remove conditional formatting
+          </Button>
+        {/if}
+      {/snippet}
+      <Button variant="secondary" onclick={() => (open = false)}>Cancel</Button>
+      <Button variant="primary" onclick={submitForm}>OK</Button>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 {/if}
 
 <style>
   .cf-form {
-    --dc-const-cf-min-w: 440px; /* const: largura mínima do diálogo de formatação condicional */
-    --dc-const-cf-stop-min-w: 120px; /* const: largura mínima de cada coluna de gradiente */
-    --dc-const-cf-rules-max-h: 220px; /* const: altura máxima da lista de regras */
-    --dc-const-cf-op-w: 80px; /* const: largura do seletor de operador */
+    --dc-const-cf-stop-min-w: 130px; /* const: largura mínima de cada coluna de gradiente */
+    --dc-const-cf-rules-max-h: 240px; /* const: altura máxima da lista de regras */
+    --dc-const-cf-op-w: 72px; /* const: largura do seletor de operador */
+    --dc-const-cf-swatch-sz: 24px; /* const: tamanho do seletor de cor */
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-section);
-    min-width: var(--dc-const-cf-min-w);
+    width: 100%;
   }
 
   .row {
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-item);
+    flex: 1;
+  }
+
+  .row-split {
+    display: flex;
+    gap: var(--dc-space-gap-item);
+  }
+
+  .null-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--dc-space-gap-item);
+    align-items: center;
   }
 
   .stops {
@@ -389,6 +789,39 @@
     gap: var(--dc-space-gap-tight);
   }
 
+  .color-combo {
+    display: flex;
+    align-items: center;
+    gap: var(--dc-space-gap-tight);
+  }
+
+  .color-swatch {
+    width: var(--dc-const-cf-swatch-sz);
+    height: var(--dc-const-cf-swatch-sz);
+    padding: 0;
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .swatch-strip {
+    display: flex;
+    gap: var(--dc-space-gap-tight);
+    align-items: center;
+  }
+
+  .swatch-btn {
+    --dc-const-cf-swatch-btn: 18px; /* const: tamanho das amostras de cor do tema */
+    width: var(--dc-const-cf-swatch-btn);
+    height: var(--dc-const-cf-swatch-btn);
+    border-radius: var(--dc-radius-control);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    cursor: pointer;
+    padding: 0;
+  }
+
   .rules-list {
     display: flex;
     flex-direction: column;
@@ -399,7 +832,7 @@
 
   .rule-row {
     display: grid;
-    grid-template-columns: var(--dc-const-cf-op-w) 1fr 1fr auto;
+    grid-template-columns: var(--dc-const-cf-op-w) 1fr var(--dc-const-cf-op-w) 1fr 1.2fr auto;
     align-items: end;
     gap: var(--dc-space-gap-tight);
   }
@@ -411,17 +844,38 @@
     gap: var(--dc-space-gap-item);
   }
 
-  .actions {
+  .icon-combo {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--dc-space-gap-item);
-    padding-top: var(--dc-space-pad-control);
-    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    gap: var(--dc-space-gap-tight);
+    min-width: 0;
   }
 
-  .actions-right {
-    display: flex;
-    gap: var(--dc-space-gap-item);
+  .icon-preview {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--dc-size-icon-lg);
+    height: var(--dc-size-icon-lg);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
+    border-radius: var(--dc-radius-control);
+    background-color: var(--dc-surface-chrome);
+    font-size: var(--dc-type-body-size);
+    flex-shrink: 0;
+  }
+
+  .scope-section {
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    padding-top: var(--dc-space-gap-inline);
+  }
+
+  .scope-summary {
+    cursor: pointer;
+    font-size: var(--dc-type-caption-size);
+    color: var(--dc-text-muted);
+  }
+
+  .scope-fields {
+    margin-top: var(--dc-space-gap-inline);
   }
 </style>

@@ -6,17 +6,26 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use pbi_model::command::{
-    CreateExpression, CreateTable, DeleteExpression, DeleteTable, SetExpression, SetTableDefinition,
+    CreateExpression, CreateQueryGroup, CreateTable, DeleteExpression, DeleteQueryGroup,
+    DeleteTable, RenameQueryGroup, SetExpression, SetQueryLoadEnabled, SetTableDefinition,
+    SetTableRefreshFlag,
 };
 use pbi_model::{
     Column, ColumnKind, DataType, ExpressionKind, NamedExpression, Partition, PartitionMode,
-    PartitionSource, Table, names_eq,
+    PartitionSource, QueryGroup, Table, names_eq,
 };
 use pbi_session::pq::{
-    PqColumnInfo, PqColumnProfile, PqStep, PqTransform, apply_pq_transform, format_m_ident,
-    m_string_literal, parse_let_steps, preview_m_query,
+    AppendSpec, ConditionalClause, ConditionalColumnSpec, FuzzyMergeOptions, IndexColumnSpec,
+    MergeJoinKind, MergeSpec, PivotAggregation, PivotSpec, PqColumnInfo, PqColumnProfile, PqStep,
+    PqTransform, UnpivotMode, UnpivotSpec, apply_pq_transform, compute_query_dependencies,
+    format_m_ident, generate_append_m, generate_conditional_column_m, generate_index_column_m,
+    generate_merge_m, generate_pivot_m, generate_unpivot_m, m_string_literal, parse_let_steps,
+    preview_m_query,
 };
-use pbi_session::{EvalOptions, RefreshMode, RefreshSource, compress_deflate_base64};
+use pbi_session::{
+    ColumnExample, EvalOptions, RefreshMode, RefreshSource, compress_deflate_base64,
+    infer_column_from_examples,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -50,11 +59,22 @@ impl From<PqStep> for QueryStepOut {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct QueryGroupOut {
+    pub id: u64,
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct QueryEntryOut {
     pub id: u64,
     pub name: String,
     /// `table` (M-partitioned table) or `expression` (shared query / parameter).
     pub target_kind: String,
+    pub enable_load: bool,
+    pub include_in_report_refresh: bool,
     pub is_parameter: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameter_type: Option<String>,
@@ -236,6 +256,8 @@ pub struct QueryListParams {
 #[serde(rename_all = "camelCase")]
 pub struct QueryListOut {
     pub queries: Vec<QueryEntryOut>,
+    #[serde(default)]
+    pub groups: Vec<QueryGroupOut>,
 }
 
 impl Command for QueryList {
@@ -259,8 +281,8 @@ impl Command for QueryList {
         let mut queries = Vec::new();
 
         for t in &snap.model.tables {
-            if let Some(PartitionSource::M { expression }) =
-                t.partitions.first().map(|pt| &pt.source)
+            if let Some(first_pt) = t.partitions.first()
+                && let PartitionSource::M { expression } = &first_pt.source
             {
                 let steps = parse_let_steps(expression)
                     .unwrap_or_default()
@@ -271,9 +293,11 @@ impl Command for QueryList {
                     id: t.id.get(),
                     name: t.name.clone(),
                     target_kind: "table".to_owned(),
+                    enable_load: true,
+                    include_in_report_refresh: !t.exclude_from_model_refresh,
                     is_parameter: false,
                     parameter_type: None,
-                    query_group: None,
+                    query_group: first_pt.query_group.clone(),
                     description: t.description.clone(),
                     m_expression: expression.clone(),
                     meta: None,
@@ -298,6 +322,8 @@ impl Command for QueryList {
                 id: e.id.get(),
                 name: e.name.clone(),
                 target_kind: "expression".to_owned(),
+                enable_load: false,
+                include_in_report_refresh: false,
                 is_parameter: is_param,
                 parameter_type: param_type,
                 query_group: e.query_group.clone(),
@@ -308,7 +334,18 @@ impl Command for QueryList {
             });
         }
 
-        Ok(QueryListOut { queries })
+        let groups = snap
+            .model
+            .query_groups
+            .iter()
+            .map(|g| QueryGroupOut {
+                id: g.id.get(),
+                folder: g.folder.clone(),
+                description: g.description.clone(),
+            })
+            .collect();
+
+        Ok(QueryListOut { queries, groups })
     }
 }
 
@@ -915,7 +952,7 @@ pub struct DataPreviewLocalSource;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewLocalSourceParams {
     pub doc_id: String,
-    /// `csv`, `excel`, `json`, `xml`, `parquet`, `folder`.
+    /// `csv`, `excel`, `json`, `xml`, `parquet`, `folder`, `pdf`.
     pub kind: String,
     pub path: String,
     #[serde(default)]
@@ -979,6 +1016,18 @@ fn build_source_m(kind: &str, path: &str, item: Option<&str>) -> Result<String, 
             };
             Ok(xml_step)
         }
+        "pdf" => {
+            let pdf_step = match item {
+                Some(s) => format!(
+                    "let\n    Source = Pdf.Tables(File.Contents({lit})),\n    Table = Source{{[Id={}]}}[Data]\nin\n    Table",
+                    m_string_literal(s)
+                ),
+                None => {
+                    format!("let\n    Source = Pdf.Tables(File.Contents({lit}))\nin\n    Source")
+                }
+            };
+            Ok(pdf_step)
+        }
         other => Err(OpError::invalid_params(format!(
             "unsupported local connector kind '{other}'"
         ))),
@@ -993,7 +1042,7 @@ impl Command for DataPreviewLocalSource {
         CommandMeta {
             id: "data.previewLocalSource",
             title: "Preview local data source (Navigator)",
-            summary: "Inspects a local CSV, Excel, JSON, XML, Parquet, or Folder source through PathPolicy and returns Navigator items with preview rows and M queries.",
+            summary: "Inspects a local CSV, Excel, JSON, XML, Parquet, Folder, or PDF source through PathPolicy and returns Navigator items with preview rows and M queries.",
             category: Category::Data,
             examples: &[(
                 "Preview CSV",
@@ -1074,6 +1123,49 @@ impl Command for DataPreviewLocalSource {
                         }
                         Ok(out)
                     }
+                    "pdf" => {
+                        let catalog_m = build_source_m("pdf", &path_str, None)?;
+                        let catalog =
+                            preview_m_query(&catalog_m, &shared, None, 100, false, opts.clone())?;
+                        let mut out = Vec::new();
+                        for row in catalog.rows {
+                            let id = row
+                                .first()
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_owned();
+                            let display_name = row
+                                .get(1)
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(&id)
+                                .to_owned();
+                            let item_kind = row
+                                .get(2)
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Table")
+                                .to_owned();
+                            if id.is_empty() {
+                                continue;
+                            }
+                            let item_m = build_source_m("pdf", &path_str, Some(&id))?;
+                            let prev = preview_m_query(
+                                &item_m,
+                                &shared,
+                                None,
+                                max_rows,
+                                false,
+                                opts.clone(),
+                            )?;
+                            out.push(NavigatorItemOut {
+                                name: display_name,
+                                kind: item_kind,
+                                columns: prev.columns.into_iter().map(Into::into).collect(),
+                                rows: prev.rows,
+                                m_expression: item_m,
+                            });
+                        }
+                        Ok(out)
+                    }
                     _ => {
                         let item_m = build_source_m(&kind, &path_str, None)?;
                         let prev = preview_m_query(&item_m, &shared, None, max_rows, false, opts)?;
@@ -1136,7 +1228,7 @@ impl Command for DataImportLocalSource {
         CommandMeta {
             id: "data.importLocalSource",
             title: "Import local data source",
-            summary: "Imports a local CSV, Excel, JSON, XML, Parquet, or Folder source into a new model table and loads its data.",
+            summary: "Imports a local CSV, Excel, JSON, XML, Parquet, Folder, or PDF source into a new model table and loads its data.",
             category: Category::Data,
             mutates_document: true,
             examples: &[(
@@ -1338,6 +1430,1587 @@ impl Command for DataRecentSourcesClear {
         ws.clear_recent_sources();
         Ok(RecentSourcesClearOut {
             sources: Vec::new(),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers for Phase 6 query commands
+// ---------------------------------------------------------------------------
+
+fn find_query_m(
+    model: &pbi_model::Model,
+    name: &str,
+) -> Result<(String, Option<String>, Option<String>), OpError> {
+    if let Some(expr) = model
+        .expressions
+        .iter()
+        .find(|e| e.kind == ExpressionKind::M && names_eq(&e.name, name))
+    {
+        return Ok((
+            expr.expression.clone(),
+            expr.query_group.clone(),
+            expr.description.clone(),
+        ));
+    }
+    if let Some(tbl) = model.tables.iter().find(|t| names_eq(&t.name, name))
+        && let Some(first_pt) = tbl.partitions.first()
+        && let PartitionSource::M { expression } = &first_pt.source
+    {
+        return Ok((
+            expression.clone(),
+            first_pt.query_group.clone(),
+            tbl.description.clone(),
+        ));
+    }
+    Err(OpError::not_found(format!("query '{name}' not found")))
+}
+
+async fn update_query_m(
+    entry: &crate::workspace::DocEntry,
+    name: &str,
+    new_m: String,
+) -> Result<u64, OpError> {
+    let snap = entry.session().revision_snapshot();
+    if let Some(expr) = snap
+        .model
+        .expressions
+        .iter()
+        .find(|e| e.kind == ExpressionKind::M && names_eq(&e.name, name))
+    {
+        let res = entry
+            .session()
+            .execute_document_command(SetExpression {
+                expression: expr.id,
+                text: new_m,
+                meta: None,
+                kind: None,
+                description: None,
+                query_group: None,
+            })
+            .await?;
+        return Ok(res.revision);
+    }
+    if let Some(tbl) = snap.model.tables.iter().find(|t| names_eq(&t.name, name)) {
+        let mut next_table = tbl.clone();
+        if let Some(first) = next_table.partitions.first_mut() {
+            first.source = PartitionSource::M { expression: new_m };
+        } else {
+            next_table.partitions.push(Partition {
+                name: tbl.name.clone(),
+                mode: PartitionMode::Import,
+                source: PartitionSource::M { expression: new_m },
+                ..Partition::default()
+            });
+        }
+        let res = entry
+            .session()
+            .execute_document_command(SetTableDefinition { table: next_table })
+            .await?;
+        return Ok(res.revision);
+    }
+    Err(OpError::not_found(format!("query '{name}' not found")))
+}
+
+async fn create_m_expression_query(
+    entry: &crate::workspace::DocEntry,
+    name: &str,
+    m_expression: String,
+    query_group: Option<String>,
+    description: Option<String>,
+) -> Result<u64, OpError> {
+    let mut expr = NamedExpression::m(name, &m_expression);
+    expr.query_group = query_group;
+    expr.description = description;
+    let res = entry
+        .session()
+        .execute_document_command(CreateExpression {
+            expression: expr,
+            index: None,
+        })
+        .await?;
+    Ok(res.revision)
+}
+
+fn deserialize_double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
+}
+
+fn normalize_clearable(val: Option<Option<String>>) -> Option<Option<String>> {
+    val.map(|inner| inner.and_then(|s| (!s.is_empty()).then_some(s)))
+}
+
+// ---------------------------------------------------------------------------
+// `query.merge`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryMerge;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum QueryMergeJoinKindParam {
+    LeftOuter,
+    RightOuter,
+    FullOuter,
+    Inner,
+    LeftAnti,
+    RightAnti,
+}
+
+impl From<QueryMergeJoinKindParam> for MergeJoinKind {
+    fn from(k: QueryMergeJoinKindParam) -> Self {
+        match k {
+            QueryMergeJoinKindParam::LeftOuter => Self::LeftOuter,
+            QueryMergeJoinKindParam::RightOuter => Self::RightOuter,
+            QueryMergeJoinKindParam::FullOuter => Self::FullOuter,
+            QueryMergeJoinKindParam::Inner => Self::Inner,
+            QueryMergeJoinKindParam::LeftAnti => Self::LeftAnti,
+            QueryMergeJoinKindParam::RightAnti => Self::RightAnti,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryFuzzyMergeParam {
+    #[serde(default)]
+    pub threshold: Option<f64>,
+    #[serde(default)]
+    pub ignore_case: Option<bool>,
+    #[serde(default)]
+    pub ignore_space: Option<bool>,
+    #[serde(default)]
+    pub number_of_matches: Option<usize>,
+    #[serde(default)]
+    pub similarity_column_name: Option<String>,
+    #[serde(default)]
+    pub culture: Option<String>,
+    #[serde(default)]
+    pub transformation_table: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryMergeParams {
+    pub doc_id: String,
+    pub left_query: String,
+    pub right_query: String,
+    pub left_keys: Vec<String>,
+    pub right_keys: Vec<String>,
+    pub join_kind: QueryMergeJoinKindParam,
+    #[serde(default)]
+    pub new_column_name: Option<String>,
+    #[serde(default)]
+    pub fuzzy: Option<QueryFuzzyMergeParam>,
+    #[serde(default)]
+    pub as_new_query: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryMergeOut {
+    pub revision: u64,
+    pub query_name: String,
+    pub step_name: String,
+    pub m_expression: String,
+}
+
+impl Command for QueryMerge {
+    type Params = QueryMergeParams;
+    type Output = QueryMergeOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.merge",
+            title: "Merge Power Query queries",
+            summary: "Generates Table.NestedJoin or Table.FuzzyNestedJoin across all 6 join kinds, in-place or as a new query.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Merge Orders and Customers",
+                r#"{"docId": "d1", "leftQuery": "Orders", "rightQuery": "Customers", "leftKeys": ["CustomerId"], "rightKeys": ["Id"], "joinKind": "leftOuter"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let (left_m, _, _) = find_query_m(&snap.model, &p.left_query)?;
+        let _ = find_query_m(&snap.model, &p.right_query)?;
+
+        let as_new = p
+            .as_new_query
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let spec = MergeSpec {
+            left_query: p.left_query.clone(),
+            right_query: p.right_query,
+            left_keys: p.left_keys,
+            right_keys: p.right_keys,
+            join_kind: p.join_kind.into(),
+            new_column_name: p.new_column_name,
+            fuzzy: p.fuzzy.map(|f| FuzzyMergeOptions {
+                threshold: f.threshold,
+                ignore_case: f.ignore_case,
+                ignore_space: f.ignore_space,
+                number_of_matches: f.number_of_matches,
+                similarity_column_name: f.similarity_column_name,
+                culture: f.culture,
+                transformation_table: f.transformation_table,
+            }),
+            as_new_query: as_new.is_some(),
+        };
+
+        let (step_name, m_expression) = generate_merge_m(Some(&left_m), &spec)?;
+        let (query_name, revision) = if let Some(new_name) = as_new {
+            let rev = create_m_expression_query(&entry, new_name, m_expression.clone(), None, None)
+                .await?;
+            (new_name.to_owned(), rev)
+        } else {
+            let rev = update_query_m(&entry, &p.left_query, m_expression.clone()).await?;
+            (p.left_query, rev)
+        };
+
+        Ok(QueryMergeOut {
+            revision,
+            query_name,
+            step_name,
+            m_expression,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.append`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryAppend;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryAppendParams {
+    pub doc_id: String,
+    pub queries: Vec<String>,
+    #[serde(default)]
+    pub as_new_query: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryAppendOut {
+    pub revision: u64,
+    pub query_name: String,
+    pub step_name: String,
+    pub m_expression: String,
+}
+
+impl Command for QueryAppend {
+    type Params = QueryAppendParams;
+    type Output = QueryAppendOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.append",
+            title: "Append Power Query queries",
+            summary: "Generates Table.Combine across two or more queries, in-place or as a new query.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Append two queries",
+                r#"{"docId": "d1", "queries": ["Sales2025", "Sales2026"], "asNewQuery": "AllSales"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        if p.queries.len() < 2 {
+            return Err(OpError::invalid_params(
+                "append requires at least two queries",
+            ));
+        }
+        let (first_m, _, _) = find_query_m(&snap.model, &p.queries[0])?;
+        for q in p.queries.iter().skip(1) {
+            let _ = find_query_m(&snap.model, q)?;
+        }
+
+        let as_new = p
+            .as_new_query
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let spec = AppendSpec {
+            queries: p.queries.clone(),
+            as_new_query: as_new.is_some(),
+        };
+        let (step_name, m_expression) = generate_append_m(Some(&first_m), &spec)?;
+
+        let (query_name, revision) = if let Some(new_name) = as_new {
+            let rev = create_m_expression_query(&entry, new_name, m_expression.clone(), None, None)
+                .await?;
+            (new_name.to_owned(), rev)
+        } else {
+            let primary = &p.queries[0];
+            let rev = update_query_m(&entry, primary, m_expression.clone()).await?;
+            (primary.clone(), rev)
+        };
+
+        Ok(QueryAppendOut {
+            revision,
+            query_name,
+            step_name,
+            m_expression,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.pivot`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryPivot;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum QueryPivotAggregationParam {
+    Sum,
+    Count,
+    Min,
+    Max,
+    Avg,
+    Median,
+    DontAggregate,
+}
+
+impl From<QueryPivotAggregationParam> for PivotAggregation {
+    fn from(a: QueryPivotAggregationParam) -> Self {
+        match a {
+            QueryPivotAggregationParam::Sum => Self::Sum,
+            QueryPivotAggregationParam::Count => Self::Count,
+            QueryPivotAggregationParam::Min => Self::Min,
+            QueryPivotAggregationParam::Max => Self::Max,
+            QueryPivotAggregationParam::Avg => Self::Avg,
+            QueryPivotAggregationParam::Median => Self::Median,
+            QueryPivotAggregationParam::DontAggregate => Self::DontAggregate,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryPivotParams {
+    pub doc_id: String,
+    pub query: String,
+    pub names_column: String,
+    pub values_column: String,
+    pub aggregation: QueryPivotAggregationParam,
+    #[serde(default)]
+    pub pivot_values: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryStepMutationOut {
+    pub revision: u64,
+    pub step_name: String,
+    pub m_expression: String,
+}
+
+impl Command for QueryPivot {
+    type Params = QueryPivotParams;
+    type Output = QueryStepMutationOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.pivot",
+            title: "Pivot column in Power Query",
+            summary: "Appends a Table.Pivot step using the specified names, values, and aggregation function.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Pivot Metric by Value",
+                r#"{"docId": "d1", "query": "Sales", "namesColumn": "Metric", "valuesColumn": "Amount", "aggregation": "sum"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let (m_text, _, _) = find_query_m(&snap.model, &p.query)?;
+        let spec = PivotSpec {
+            names_column: p.names_column,
+            values_column: p.values_column,
+            aggregation: p.aggregation.into(),
+            pivot_values: p.pivot_values,
+        };
+        let (step_name, m_expression) = generate_pivot_m(&m_text, &spec)?;
+        let revision = update_query_m(&entry, &p.query, m_expression.clone()).await?;
+        Ok(QueryStepMutationOut {
+            revision,
+            step_name,
+            m_expression,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.unpivot`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryUnpivot;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum QueryUnpivotModeParam {
+    Selected,
+    Other,
+    OnlySelected,
+}
+
+impl From<QueryUnpivotModeParam> for UnpivotMode {
+    fn from(m: QueryUnpivotModeParam) -> Self {
+        match m {
+            QueryUnpivotModeParam::Selected => Self::Selected,
+            QueryUnpivotModeParam::Other => Self::Other,
+            QueryUnpivotModeParam::OnlySelected => Self::OnlySelected,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryUnpivotParams {
+    pub doc_id: String,
+    pub query: String,
+    pub mode: QueryUnpivotModeParam,
+    pub columns: Vec<String>,
+    #[serde(default)]
+    pub attribute_name: Option<String>,
+    #[serde(default)]
+    pub value_name: Option<String>,
+}
+
+impl Command for QueryUnpivot {
+    type Params = QueryUnpivotParams;
+    type Output = QueryStepMutationOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.unpivot",
+            title: "Unpivot columns in Power Query",
+            summary: "Appends a Table.Unpivot or Table.UnpivotOtherColumns step.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Unpivot other columns",
+                r#"{"docId": "d1", "query": "Sales", "mode": "other", "columns": ["Region"], "attributeName": "Year", "valueName": "Revenue"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let (m_text, _, _) = find_query_m(&snap.model, &p.query)?;
+        let spec = UnpivotSpec {
+            mode: p.mode.into(),
+            columns: p.columns,
+            attribute_name: p.attribute_name,
+            value_name: p.value_name,
+        };
+        let (step_name, m_expression) = generate_unpivot_m(&m_text, &spec)?;
+        let revision = update_query_m(&entry, &p.query, m_expression.clone()).await?;
+        Ok(QueryStepMutationOut {
+            revision,
+            step_name,
+            m_expression,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.addConditionalColumn`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryAddConditionalColumn;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConditionalClauseParam {
+    pub column: String,
+    pub operator: String,
+    pub value: String,
+    #[serde(default)]
+    pub value_is_column: bool,
+    pub output: String,
+    #[serde(default)]
+    pub output_is_column: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryAddConditionalColumnParams {
+    pub doc_id: String,
+    pub query: String,
+    pub new_column_name: String,
+    pub clauses: Vec<ConditionalClauseParam>,
+    pub else_value: String,
+    #[serde(default)]
+    pub else_is_column: bool,
+}
+
+impl Command for QueryAddConditionalColumn {
+    type Params = QueryAddConditionalColumnParams;
+    type Output = QueryStepMutationOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.addConditionalColumn",
+            title: "Add conditional column in Power Query",
+            summary: "Appends a Table.AddColumn step with an if/else if/else conditional expression.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Add tier column",
+                r#"{"docId": "d1", "query": "Sales", "newColumnName": "Tier", "clauses": [{"column": "Amount", "operator": "greaterThan", "value": "100", "output": "High"}], "elseValue": "Standard"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let (m_text, _, _) = find_query_m(&snap.model, &p.query)?;
+        let spec = ConditionalColumnSpec {
+            new_column_name: p.new_column_name,
+            clauses: p
+                .clauses
+                .into_iter()
+                .map(|c| ConditionalClause {
+                    column: c.column,
+                    operator: c.operator,
+                    value: c.value,
+                    value_is_column: c.value_is_column,
+                    output: c.output,
+                    output_is_column: c.output_is_column,
+                })
+                .collect(),
+            else_value: p.else_value,
+            else_is_column: p.else_is_column,
+        };
+        let (step_name, m_expression) = generate_conditional_column_m(&m_text, &spec)?;
+        let revision = update_query_m(&entry, &p.query, m_expression.clone()).await?;
+        Ok(QueryStepMutationOut {
+            revision,
+            step_name,
+            m_expression,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.addIndexColumn`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryAddIndexColumn;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryAddIndexColumnParams {
+    pub doc_id: String,
+    pub query: String,
+    #[serde(default)]
+    pub new_column_name: Option<String>,
+    #[serde(default)]
+    pub start: Option<i64>,
+    #[serde(default)]
+    pub increment: Option<i64>,
+}
+
+impl Command for QueryAddIndexColumn {
+    type Params = QueryAddIndexColumnParams;
+    type Output = QueryStepMutationOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.addIndexColumn",
+            title: "Add index column in Power Query",
+            summary: "Appends a Table.AddIndexColumn step with configurable start and increment.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Add 1-based index",
+                r#"{"docId": "d1", "query": "Sales", "newColumnName": "RowId", "start": 1, "increment": 1}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let (m_text, _, _) = find_query_m(&snap.model, &p.query)?;
+        let spec = IndexColumnSpec {
+            new_column_name: p.new_column_name,
+            start: p.start.unwrap_or(0),
+            increment: p.increment.unwrap_or(1),
+        };
+        let (step_name, m_expression) = generate_index_column_m(&m_text, &spec)?;
+        let revision = update_query_m(&entry, &p.query, m_expression.clone()).await?;
+        Ok(QueryStepMutationOut {
+            revision,
+            step_name,
+            m_expression,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.columnFromExamples.infer`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryColumnFromExamplesInfer;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ColumnExampleParam {
+    pub row_index: usize,
+    pub expected: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryColumnFromExamplesInferParams {
+    pub doc_id: String,
+    pub query: String,
+    #[serde(default)]
+    pub source_columns: Option<Vec<String>>,
+    pub examples: Vec<ColumnExampleParam>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryColumnFromExamplesInferOut {
+    pub inferred_m_expression: String,
+    pub preview_values: Vec<Option<String>>,
+    pub confidence: f64,
+}
+
+impl Command for QueryColumnFromExamplesInfer {
+    type Params = QueryColumnFromExamplesInferParams;
+    type Output = QueryColumnFromExamplesInferOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.columnFromExamples.infer",
+            title: "Infer Column from Examples",
+            summary: "Synthesizes an M row expression from user-provided row examples and evaluates it on preview rows.",
+            category: Category::M,
+            examples: &[(
+                "Infer uppercase initials",
+                r#"{"docId": "d1", "query": "Customers", "examples": [{"rowIndex": 0, "expected": "ADA"}]}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let (m_text, _, _) = find_query_m(&snap.model, &p.query)?;
+        let shared = shared_queries_from_model(&snap.model);
+        let opts = eval_opts_for_entry(ws, &entry);
+        let examples: Vec<ColumnExample> = p
+            .examples
+            .into_iter()
+            .map(|e| ColumnExample {
+                row_index: e.row_index,
+                expected: e.expected,
+            })
+            .collect();
+        let src_cols = p.source_columns;
+
+        let res = tokio::task::spawn_blocking(move || {
+            infer_column_from_examples(&m_text, &shared, opts, src_cols.as_deref(), &examples)
+        })
+        .await??;
+
+        Ok(QueryColumnFromExamplesInferOut {
+            inferred_m_expression: res.inferred_m_expression,
+            preview_values: res.preview_values,
+            confidence: res.confidence,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.duplicate` and `query.reference`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryDuplicate;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryCloneParams {
+    pub doc_id: String,
+    pub source_query: String,
+    pub new_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryCloneOut {
+    pub revision: u64,
+    pub query_name: String,
+}
+
+impl Command for QueryDuplicate {
+    type Params = QueryCloneParams;
+    type Output = QueryCloneOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.duplicate",
+            title: "Duplicate Power Query query",
+            summary: "Creates a new query with an independent copy of the source query's M expression.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Duplicate query",
+                r#"{"docId": "d1", "sourceQuery": "Orders", "newName": "OrdersCopy"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let (m_text, qg, desc) = find_query_m(&snap.model, &p.source_query)?;
+        let revision = create_m_expression_query(&entry, &p.new_name, m_text, qg, desc).await?;
+        Ok(QueryCloneOut {
+            revision,
+            query_name: p.new_name,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct QueryReference;
+
+impl Command for QueryReference {
+    type Params = QueryCloneParams;
+    type Output = QueryCloneOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.reference",
+            title: "Reference Power Query query",
+            summary: "Creates a new query whose Source step references the source query.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Reference query",
+                r#"{"docId": "d1", "sourceQuery": "Orders", "newName": "OrdersSummary"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let (_, qg, _) = find_query_m(&snap.model, &p.source_query)?;
+        let ref_m = format!(
+            "let\n    Source = {}\nin\n    Source",
+            format_m_ident(&p.source_query)
+        );
+        let revision = create_m_expression_query(&entry, &p.new_name, ref_m, qg, None).await?;
+        Ok(QueryCloneOut {
+            revision,
+            query_name: p.new_name,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.setProperties`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QuerySetProperties;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QuerySetPropertiesParams {
+    pub doc_id: String,
+    pub query: String,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub query_group: Option<Option<String>>,
+    #[serde(default)]
+    pub enable_load: Option<bool>,
+    #[serde(default)]
+    pub include_in_report_refresh: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub description: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QuerySetPropertiesOut {
+    pub revision: u64,
+    pub query_name: String,
+    pub target_kind: String,
+    pub enable_load: bool,
+    pub include_in_report_refresh: bool,
+}
+
+impl Command for QuerySetProperties {
+    type Params = QuerySetPropertiesParams;
+    type Output = QuerySetPropertiesOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.setProperties",
+            title: "Set Power Query properties",
+            summary: "Updates queryGroup, description, enableLoad (Table <-> NamedExpression), and includeInReportRefresh.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Disable load and set group",
+                r#"{"docId": "d1", "query": "Staging", "enableLoad": false, "queryGroup": "Staging"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let query_group = normalize_clearable(p.query_group);
+        let description = normalize_clearable(p.description);
+
+        let snap = entry.session().revision_snapshot();
+        let is_table = snap
+            .model
+            .tables
+            .iter()
+            .any(|t| names_eq(&t.name, &p.query));
+        let is_expr = snap
+            .model
+            .expressions
+            .iter()
+            .any(|e| e.kind == ExpressionKind::M && names_eq(&e.name, &p.query));
+        if !is_table && !is_expr {
+            return Err(OpError::not_found(format!("query '{}' not found", p.query)));
+        }
+
+        let mut revision = snap.revision;
+
+        if let Some(enable) = p.enable_load {
+            if enable && !is_table {
+                let expr = snap
+                    .model
+                    .expressions
+                    .iter()
+                    .find(|e| e.kind == ExpressionKind::M && names_eq(&e.name, &p.query))
+                    .ok_or_else(|| OpError::not_found(format!("query '{}' not found", p.query)))?;
+                let shared = shared_queries_from_model(&snap.model);
+                let opts = eval_opts_for_entry(ws, &entry);
+                let full_m = NamedExpression::full_expression(expr);
+                let cols = tokio::task::spawn_blocking(move || {
+                    preview_m_query(&full_m, &shared, None, 100, false, opts)
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|prev| {
+                    prev.columns
+                        .into_iter()
+                        .map(|c| Column::data(c.name, arrow_type_name_to_model(&c.data_type)))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+                let res = entry
+                    .session()
+                    .execute_document_command(SetQueryLoadEnabled {
+                        target: expr.id,
+                        enable: true,
+                        columns: cols,
+                    })
+                    .await?;
+                revision = res.revision;
+            } else if !enable && is_table {
+                let tbl = snap
+                    .model
+                    .tables
+                    .iter()
+                    .find(|t| names_eq(&t.name, &p.query))
+                    .ok_or_else(|| OpError::not_found(format!("query '{}' not found", p.query)))?;
+                let res = entry
+                    .session()
+                    .execute_document_command(SetQueryLoadEnabled {
+                        target: tbl.id,
+                        enable: false,
+                        columns: Vec::new(),
+                    })
+                    .await?;
+                revision = res.revision;
+            }
+        }
+
+        let snap = entry.session().revision_snapshot();
+        if let Some(tbl) = snap
+            .model
+            .tables
+            .iter()
+            .find(|t| names_eq(&t.name, &p.query))
+        {
+            if let Some(inc) = p.include_in_report_refresh {
+                let res = entry
+                    .session()
+                    .execute_document_command(SetTableRefreshFlag {
+                        table: tbl.id,
+                        exclude_from_model_refresh: !inc,
+                    })
+                    .await?;
+                revision = res.revision;
+            }
+            if query_group.is_some() || description.is_some() {
+                let snap = entry.session().revision_snapshot();
+                let tbl = snap
+                    .model
+                    .tables
+                    .iter()
+                    .find(|t| names_eq(&t.name, &p.query))
+                    .ok_or_else(|| OpError::not_found(format!("query '{}' not found", p.query)))?;
+                let mut next_table = tbl.clone();
+                if let Some(qg) = query_group
+                    && let Some(first) = next_table.partitions.first_mut()
+                {
+                    first.query_group = qg;
+                }
+                if let Some(desc) = description {
+                    next_table.description = desc;
+                }
+                let res = entry
+                    .session()
+                    .execute_document_command(SetTableDefinition { table: next_table })
+                    .await?;
+                revision = res.revision;
+            }
+        } else if let Some(expr) = snap
+            .model
+            .expressions
+            .iter()
+            .find(|e| e.kind == ExpressionKind::M && names_eq(&e.name, &p.query))
+            && (query_group.is_some() || description.is_some())
+        {
+            let res = entry
+                .session()
+                .execute_document_command(SetExpression {
+                    expression: expr.id,
+                    text: expr.expression.clone(),
+                    meta: None,
+                    kind: None,
+                    description,
+                    query_group,
+                })
+                .await?;
+            revision = res.revision;
+        }
+
+        let final_snap = entry.session().revision_snapshot();
+        if let Some(tbl) = final_snap
+            .model
+            .tables
+            .iter()
+            .find(|t| names_eq(&t.name, &p.query))
+        {
+            Ok(QuerySetPropertiesOut {
+                revision,
+                query_name: tbl.name.clone(),
+                target_kind: "table".to_owned(),
+                enable_load: true,
+                include_in_report_refresh: !tbl.exclude_from_model_refresh,
+            })
+        } else {
+            Ok(QuerySetPropertiesOut {
+                revision,
+                query_name: p.query,
+                target_kind: "expression".to_owned(),
+                enable_load: false,
+                include_in_report_refresh: false,
+            })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.group.manage`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryGroupManage;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum QueryGroupAction {
+    Create,
+    Rename,
+    Delete,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryGroupManageParams {
+    pub doc_id: String,
+    pub action: QueryGroupAction,
+    pub folder: String,
+    #[serde(default)]
+    pub new_folder: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryGroupManageOut {
+    pub revision: u64,
+    pub groups: Vec<QueryGroupOut>,
+}
+
+impl Command for QueryGroupManage {
+    type Params = QueryGroupManageParams;
+    type Output = QueryGroupManageOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.group.manage",
+            title: "Manage Power Query groups",
+            summary: "Creates, renames, or deletes a Power Query group folder.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Create query group",
+                r#"{"docId": "d1", "action": "create", "folder": "Staging"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+
+        let revision = match p.action {
+            QueryGroupAction::Create => {
+                let g = QueryGroup {
+                    folder: p.folder,
+                    description: p.description,
+                    ..QueryGroup::default()
+                };
+                entry
+                    .session()
+                    .execute_document_command(CreateQueryGroup {
+                        group: g,
+                        index: None,
+                    })
+                    .await?
+                    .revision
+            }
+            QueryGroupAction::Rename => {
+                let new_folder = p
+                    .new_folder
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| OpError::invalid_params("rename requires 'newFolder'"))?;
+                let g = snap.model.query_group(&p.folder).ok_or_else(|| {
+                    OpError::not_found(format!("query group '{}' not found", p.folder))
+                })?;
+                entry
+                    .session()
+                    .execute_document_command(RenameQueryGroup {
+                        group: g.id,
+                        new_folder,
+                    })
+                    .await?
+                    .revision
+            }
+            QueryGroupAction::Delete => {
+                let g = snap.model.query_group(&p.folder).ok_or_else(|| {
+                    OpError::not_found(format!("query group '{}' not found", p.folder))
+                })?;
+                entry
+                    .session()
+                    .execute_document_command(DeleteQueryGroup { group: g.id })
+                    .await?
+                    .revision
+            }
+        };
+
+        let after = entry.session().revision_snapshot();
+        let groups = after
+            .model
+            .query_groups
+            .iter()
+            .map(|g| QueryGroupOut {
+                id: g.id.get(),
+                folder: g.folder.clone(),
+                description: g.description.clone(),
+            })
+            .collect();
+
+        Ok(QueryGroupManageOut { revision, groups })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.dependencies`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryDependenciesCmd;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryDependenciesParams {
+    pub doc_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryDepNodeOut {
+    pub id: String,
+    pub kind: String,
+    pub load_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryDepEdgeOut {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryDependenciesOut {
+    pub nodes: Vec<QueryDepNodeOut>,
+    pub edges: Vec<QueryDepEdgeOut>,
+}
+
+impl Command for QueryDependenciesCmd {
+    type Params = QueryDependenciesParams;
+    type Output = QueryDependenciesOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.dependencies",
+            title: "Compute Power Query dependency graph",
+            summary: "Returns the dependency graph across M tables, shared expressions, parameters, functions, and external data sources.",
+            category: Category::M,
+            examples: &[("Get query dependencies", r#"{"docId": "d1"}"#)],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        let deps = compute_query_dependencies(&snap.model);
+        Ok(QueryDependenciesOut {
+            nodes: deps
+                .nodes
+                .into_iter()
+                .map(|n| QueryDepNodeOut {
+                    id: n.id,
+                    kind: n.kind,
+                    load_enabled: n.load_enabled,
+                    query_group: n.query_group,
+                    source_kind: n.source_kind,
+                    source_path: n.source_path,
+                })
+                .collect(),
+            edges: deps
+                .edges
+                .into_iter()
+                .map(|e| QueryDepEdgeOut {
+                    from: e.from,
+                    to: e.to,
+                })
+                .collect(),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.privacy.list` and `query.privacy.set`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryPrivacyList;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryPrivacyListParams {
+    pub doc_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacySourceOut {
+    pub source_key: String,
+    pub kind: String,
+    pub display_name: String,
+    pub level: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryPrivacyOut {
+    pub revision: u64,
+    pub global_mode: String,
+    pub sources: Vec<PrivacySourceOut>,
+}
+
+fn build_privacy_out(
+    entry: &crate::workspace::DocEntry,
+    model: &pbi_model::Model,
+    revision: u64,
+) -> QueryPrivacyOut {
+    let state = entry.privacy_state();
+    let deps = compute_query_dependencies(model);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut sources = Vec::new();
+
+    for n in deps.nodes {
+        if n.kind == "dataSource" && seen.insert(n.id.clone()) {
+            let level = state
+                .levels
+                .get(&n.id)
+                .cloned()
+                .unwrap_or_else(|| "none".to_owned());
+            sources.push(PrivacySourceOut {
+                source_key: n.id.clone(),
+                kind: n.source_kind.unwrap_or_else(|| "unknown".to_owned()),
+                display_name: n.source_path.unwrap_or(n.id),
+                level,
+            });
+        }
+    }
+
+    for (k, lvl) in state.levels {
+        if seen.insert(k.clone()) {
+            let kind = k.split(':').next().unwrap_or("custom").to_owned();
+            sources.push(PrivacySourceOut {
+                source_key: k.clone(),
+                kind,
+                display_name: k,
+                level: lvl,
+            });
+        }
+    }
+
+    QueryPrivacyOut {
+        revision,
+        global_mode: state.global_mode,
+        sources,
+    }
+}
+
+impl Command for QueryPrivacyList {
+    type Params = QueryPrivacyListParams;
+    type Output = QueryPrivacyOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.privacy.list",
+            title: "List data source privacy levels",
+            summary: "Lists detected data sources, their configured privacy levels, and the global Formula Firewall mode.",
+            category: Category::M,
+            examples: &[("List privacy settings", r#"{"docId": "d1"}"#)],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let snap = entry.session().revision_snapshot();
+        Ok(build_privacy_out(&entry, &snap.model, snap.revision))
+    }
+}
+
+#[derive(Debug)]
+pub struct QueryPrivacySet;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryPrivacySetParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub source_key: Option<String>,
+    #[serde(default)]
+    pub level: Option<String>,
+    #[serde(default)]
+    pub global_mode: Option<String>,
+}
+
+impl Command for QueryPrivacySet {
+    type Params = QueryPrivacySetParams;
+    type Output = QueryPrivacyOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.privacy.set",
+            title: "Set data source privacy level",
+            summary: "Updates a data source's privacy level (none/public/organizational/private) or the global Formula Firewall mode.",
+            category: Category::M,
+            examples: &[(
+                "Set privacy level",
+                r#"{"docId": "d1", "sourceKey": "file:data/sales.csv", "level": "organizational"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        if let Some(gm) = p.global_mode {
+            match gm.as_str() {
+                "disabled" | "usePackage" | "enabled" => entry.set_privacy_global_mode(gm),
+                other => {
+                    return Err(OpError::invalid_params(format!(
+                        "invalid globalMode '{other}' (expected disabled, usePackage, or enabled)"
+                    )));
+                }
+            }
+        }
+        if let Some(key) = p.source_key {
+            let lvl = p
+                .level
+                .ok_or_else(|| OpError::invalid_params("setting 'sourceKey' requires 'level'"))?;
+            match lvl.as_str() {
+                "none" | "public" | "organizational" | "private" => {
+                    entry.set_privacy_level(key, lvl);
+                }
+                other => {
+                    return Err(OpError::invalid_params(format!(
+                        "invalid privacy level '{other}' (expected none, public, organizational, or private)"
+                    )));
+                }
+            }
+        }
+        let snap = entry.session().revision_snapshot();
+        Ok(build_privacy_out(&entry, &snap.model, snap.revision))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.errors.list`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryErrorsList;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryErrorsListParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CellLoadErrorOut {
+    pub row_index: usize,
+    pub column: String,
+    pub reason: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TableLoadErrorsOut {
+    pub table: String,
+    pub error_row_count: usize,
+    pub sample_errors: Vec<CellLoadErrorOut>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryErrorsListOut {
+    pub tables: Vec<TableLoadErrorsOut>,
+}
+
+impl Command for QueryErrorsList {
+    type Params = QueryErrorsListParams;
+    type Output = QueryErrorsListOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.errors.list",
+            title: "List Power Query cell load errors",
+            summary: "Returns cell-level errors recorded as NULL during the last refresh.",
+            category: Category::M,
+            examples: &[("List all load errors", r#"{"docId": "d1"}"#)],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, _ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let report = entry.session().load_errors(p.query.as_deref());
+        Ok(QueryErrorsListOut {
+            tables: report
+                .tables
+                .into_iter()
+                .map(|t| TableLoadErrorsOut {
+                    table: t.table,
+                    error_row_count: t.error_row_count,
+                    sample_errors: t
+                        .sample_errors
+                        .into_iter()
+                        .map(|e| CellLoadErrorOut {
+                            row_index: e.row_index,
+                            column: e.column,
+                            reason: e.reason,
+                            message: e.message,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `query.closeAndApply`
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct QueryCloseAndApply;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryCloseAndApplyParams {
+    pub doc_id: String,
+    pub apply_changes: bool,
+    #[serde(default)]
+    pub snapshot_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CloseAndApplyTableErrorOut {
+    pub table: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryCloseAndApplyOut {
+    pub revision: u64,
+    pub refreshed_tables: Vec<String>,
+    pub total_error_rows: usize,
+    pub errors: Vec<CloseAndApplyTableErrorOut>,
+}
+
+impl Command for QueryCloseAndApply {
+    type Params = QueryCloseAndApplyParams;
+    type Output = QueryCloseAndApplyOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "query.closeAndApply",
+            title: "Close and apply Power Query changes",
+            summary: "Applies Power Query edits by refreshing loaded tables, or rolls back to snapshotRevision when applyChanges is false.",
+            category: Category::M,
+            mutates_document: true,
+            examples: &[(
+                "Apply and refresh",
+                r#"{"docId": "d1", "applyChanges": true}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        if !p.apply_changes {
+            if let Some(target_rev) = p.snapshot_revision {
+                let steps = entry
+                    .session()
+                    .revision_snapshot()
+                    .revision
+                    .saturating_sub(target_rev);
+                for _ in 0..steps {
+                    if !entry.session().can_undo_document_command() {
+                        break;
+                    }
+                    entry.session().undo_document_command().await?;
+                }
+            }
+            return Ok(QueryCloseAndApplyOut {
+                revision: entry.session().revision_snapshot().revision,
+                refreshed_tables: Vec::new(),
+                total_error_rows: 0,
+                errors: Vec::new(),
+            });
+        }
+
+        let source = entry.options().source;
+        let report = entry.refresh(None, source, ctx).await?;
+        let mut refreshed_tables = Vec::new();
+        let mut total_error_rows = 0usize;
+        let mut errors = Vec::new();
+
+        for t in report.tables {
+            total_error_rows += t.error_rows;
+            match t.status {
+                pbi_session::TableStatus::Ok => {
+                    refreshed_tables.push(t.name);
+                }
+                pbi_session::TableStatus::Error { message, .. } => {
+                    errors.push(CloseAndApplyTableErrorOut {
+                        table: t.name,
+                        message,
+                    });
+                }
+                pbi_session::TableStatus::Skipped { .. } => {}
+            }
+        }
+
+        Ok(QueryCloseAndApplyOut {
+            revision: entry.session().revision_snapshot().revision,
+            refreshed_tables,
+            total_error_rows,
+            errors,
         })
     }
 }

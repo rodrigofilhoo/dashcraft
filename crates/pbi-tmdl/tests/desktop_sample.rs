@@ -283,3 +283,40 @@ fn spans_point_at_source_positions() {
     assert_eq!(ytd.leading.len(), 3);
     assert_eq!(name_key(ytd.keyword()), "measure");
 }
+
+#[test]
+fn table_exclude_from_model_refresh_round_trips() {
+    let files = [
+        (
+            "model.tmdl".to_owned(),
+            "model Model\n\tculture: en-US\n\nref table Static\n".to_owned(),
+        ),
+        (
+            "tables/Static.tmdl".to_owned(),
+            "table Static\n\texcludeFromModelRefresh\n\n\tcolumn Id\n\t\tdataType: int64\n"
+                .to_owned(),
+        ),
+    ];
+    let loaded = load_model(&files).unwrap();
+    let table = loaded.model.table("Static").unwrap();
+    assert!(table.exclude_from_model_refresh);
+    assert!(!table.extra.contains_key("excludeFromModelRefresh"));
+
+    let written = write_model(&loaded.model, loaded.database.as_ref());
+    let static_tmdl = &written
+        .iter()
+        .find(|(p, _)| p == "tables/Static.tmdl")
+        .unwrap()
+        .1;
+    assert!(static_tmdl.contains("\texcludeFromModelRefresh\n"));
+
+    let mut model2 = loaded.model.clone();
+    model2.tables[0].exclude_from_model_refresh = false;
+    let written2 = write_model(&model2, None);
+    let static_tmdl2 = &written2
+        .iter()
+        .find(|(p, _)| p == "tables/Static.tmdl")
+        .unwrap()
+        .1;
+    assert!(!static_tmdl2.contains("excludeFromModelRefresh"));
+}

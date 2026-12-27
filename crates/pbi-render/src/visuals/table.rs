@@ -47,10 +47,13 @@ pub(crate) mod grid;
 
 use serde::{Deserialize, Serialize};
 
-use crate::conditional::{CellSource, CellStyle, CfSpec, Input, evaluate_cells, find_input};
+use crate::conditional::{
+    CellSource, CellStyle, CfSpec, ExtendedCfSpec, Icon, IconShape, Input, evaluate_cells,
+    evaluate_dataview_paint, find_input,
+};
 use crate::dataview::{DataView, TableData};
 use crate::layout::TextAlign;
-use crate::scene::Group;
+use crate::scene::{Color, Group, HitKind, Node};
 use crate::theme::{as_number, as_text};
 
 use super::VisualCtx;
@@ -83,7 +86,23 @@ pub fn render_with(ctx: &VisualCtx<'_>, opts: &TableOptions) -> Option<Group> {
         return super::placeholder::render(ctx);
     };
     let mut grid = Grid::new(env(ctx), &model, &style, opts.scroll);
-    Some(grid.render())
+    let mut g = grid.render();
+    apply_cell_overlays(&mut g, &model);
+    Some(g)
+}
+
+/// Conditional web URL of the body cell at `(column, row)`, if any.
+pub fn cell_web_url(ctx: &VisualCtx<'_>, column: usize, row: usize) -> Option<String> {
+    let (model, _) = build(ctx)?;
+    model
+        .rows
+        .get(row)?
+        .cells
+        .get(column)?
+        .cf
+        .as_deref()?
+        .web_url
+        .clone()
 }
 
 /// Scroll geometry of the table at `opts.scroll` (`None` without table
@@ -132,8 +151,47 @@ fn build(ctx: &VisualCtx<'_>) -> Option<(GridModel, GridStyle)> {
     let dv = dataview(ctx)?;
     let table = dv.table.as_ref()?;
     let props = ctx.theme.visual(ctx.visual);
-    let style = GridStyle::resolve(&props, "total");
+    let mut style = GridStyle::resolve(&props, "total");
+    apply_grid_extended_cf(ctx, dv, &mut style);
     Some((model(ctx, dv, table), style))
+}
+
+/// Applies [`ExtendedCfSpec`] overrides (`columnHeaders`, `rowHeaders`,
+/// `total`, `subTotals`) to `style`.
+pub(crate) fn apply_grid_extended_cf(ctx: &VisualCtx<'_>, dv: &DataView, style: &mut GridStyle) {
+    let ext = ExtendedCfSpec::parse(ctx.visual);
+    if ext.is_empty() {
+        return;
+    }
+    let eval = |object: &str, prop: &str| {
+        ext.visual_rule(object, prop, None)
+            .and_then(|r| evaluate_dataview_paint(r, dv, ctx.theme))
+            .map(|p| p.color)
+    };
+    if let Some(c) = eval("columnHeaders", "fontColor") {
+        style.header.color = c;
+    }
+    if let Some(c) = eval("columnHeaders", "backColor") {
+        style.header_bg = Some(c);
+    }
+    if let Some(c) = eval("rowHeaders", "fontColor") {
+        style.row_header.color = c;
+    }
+    if let Some(c) = eval("rowHeaders", "backColor") {
+        style.row_header_bg = Some(c);
+    }
+    if let Some(c) = eval("subTotals", "fontColor") {
+        style.subtotal.color = c;
+    }
+    if let Some(c) = eval("subTotals", "backColor") {
+        style.subtotal_bg = Some(c);
+    }
+    if let Some(c) = eval("total", "fontColor") {
+        style.total.color = c;
+    }
+    if let Some(c) = eval("total", "backColor") {
+        style.total_bg = Some(c);
+    }
 }
 
 fn model(ctx: &VisualCtx<'_>, dv: &DataView, table: &TableData) -> GridModel {
@@ -306,15 +364,81 @@ fn apply_conditional(ctx: &VisualCtx<'_>, dv: &DataView, table: &TableData, mode
 
 /// Stores a cell's conditional style (data bars that hide the value clear
 /// its text, icon-only cells too).
-pub(crate) fn set_style(cell: &mut GridCell, style: CellStyle) {
+pub(crate) fn set_style(cell: &mut GridCell, mut style: CellStyle) {
     if style.is_empty() {
         return;
     }
     let icon_only = style
         .icon
-        .is_some_and(|i| i.1 == crate::conditional::IconLayout::IconOnly);
+        .is_some_and(|i| i.1 == crate::conditional::IconLayout::IconOnly)
+        || style
+            .custom_icon
+            .as_ref()
+            .is_some_and(|i| i.1 == crate::conditional::IconLayout::IconOnly);
     if (style.hide_text && style.bar.is_some()) || icon_only {
         cell.text.clear();
     }
+    if style.icon.is_none()
+        && let Some((_, layout, align)) = &style.custom_icon
+    {
+        style.icon = Some((
+            Icon {
+                shape: IconShape::Square,
+                color: Color::BLACK,
+            },
+            *layout,
+            *align,
+        ));
+    }
     cell.cf = Some(Box::new(style));
+}
+
+/// Post-processes a rendered grid group to replace placeholder icon groups with
+/// custom SVG icons (`CellStyle::custom_icon`) and apply `webUrl` underline
+/// styling + `pbi-web-url` class.
+pub(crate) fn apply_cell_overlays(group: &mut Group, model: &GridModel) {
+    for node in &mut group.children {
+        let Node::Group(cg) = node else {
+            continue;
+        };
+        if let Some(hit) = &cg.id
+            && let HitKind::DataPoint { series, index } = hit.kind
+        {
+            let Some(cf) = model
+                .rows
+                .get(index)
+                .and_then(|r| r.cells.get(series))
+                .and_then(|c| c.cf.as_deref())
+            else {
+                continue;
+            };
+            if let Some((custom_icon, _, _)) = &cf.custom_icon {
+                for child in &mut cg.children {
+                    if let Node::Group(icon_g) = child
+                        && icon_g.class.as_deref() == Some("pbi-cf-icon")
+                        && let Some(Node::Path(p)) = icon_g.children.first()
+                        && let Some(b) = p.d.bounds()
+                    {
+                        let size = (b.width / 0.76).max(1.0);
+                        let ix = b.x - 0.12 * size;
+                        let iy = b.y - 0.12 * size;
+                        *icon_g = custom_icon.draw(ix, iy, size);
+                    }
+                }
+            }
+            if cf.web_url.is_some() {
+                for child in &mut cg.children {
+                    if let Node::Text(t) = child {
+                        t.style.underline = true;
+                    }
+                }
+                cg.class = Some(match cg.class.take() {
+                    Some(existing) if !existing.is_empty() => format!("{existing} pbi-web-url"),
+                    _ => "pbi-web-url".to_owned(),
+                });
+            }
+        } else {
+            apply_cell_overlays(cg, model);
+        }
+    }
 }

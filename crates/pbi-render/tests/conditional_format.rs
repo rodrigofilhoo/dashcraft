@@ -580,7 +580,7 @@ fn unsupported_and_broken_rules_render_without_formatting() {
                 values_entry("Sales.Region", 1, json!({"fontColor": cf(measure_expr("Broken"))})),
                 values_entry("Sales.Region", 1, json!({"backColor": cf(measure_expr("Missing"))}))
             ],
-            "columnHeaders": [{"properties": {"fontColor": cf(measure_expr("Status Color"))}}]
+            "grid": [{"properties": {"outlineColor": cf(measure_expr("Status Color"))}}]
         }),
     );
     let dv = query(&env, &t);
@@ -593,11 +593,7 @@ fn unsupported_and_broken_rules_render_without_formatting() {
     );
     assert!(dv.warnings.iter().all(|w| w.not_applied));
     assert!(warnings.iter().any(|w| w.contains("stepped")));
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.contains("columnHeaders.fontColor"))
-    );
+    assert!(warnings.iter().any(|w| w.contains("grid.outlineColor")));
     assert!(warnings.iter().any(|w| w.contains("Missing")));
     assert!(warnings.iter().any(|w| w.contains("Broken")));
     // No hidden input survived; the table renders plainly.
@@ -652,4 +648,181 @@ fn hidden_inputs_keep_rows_power_bi_would_show() {
     assert_eq!(table.hidden[0].values[3].formatted, "Red");
     assert_eq!(table.hidden[0].total.as_ref().unwrap().formatted, "#00AA00");
     assert_eq!(Color::parse("#00AA00"), Some(Color::rgb(0, 0xAA, 0)));
+}
+
+#[test]
+fn extended_cf_renders_container_card_gauge_kpi_and_grid_headers() {
+    let env = env();
+    let rule_color = |hex: &str| {
+        json!({
+            "Conditional": {
+                "Cases": [{
+                    "Condition": {
+                        "Comparison": {
+                            "ComparisonKind": 2,
+                            "Left": measure_expr("Total Sales"),
+                            "Right": {"Literal": {"Value": "0D"}}
+                        }
+                    },
+                    "Value": {"Literal": {"Value": format!("'{hex}'")}}
+                }]
+            }
+        })
+    };
+
+    // 1. Container title.fontColor + background.color on a legacy card
+    let mut card = visual(
+        "c",
+        "card",
+        (0.0, 0.0, 220.0, 120.0),
+        vec![("Values", measure("Total Sales"))],
+        json!({
+            "labels": [{"properties": {"color": cf(measure_expr("Status Color"))}}]
+        }),
+    );
+    card.container_objects = json!({
+        "title": [{"properties": {
+            "show": {"expr": {"Literal": {"Value": "true"}}},
+            "text": {"expr": {"Literal": {"Value": "'Sales Card'"}}},
+            "fontColor": cf(measure_expr("Status Color"))
+        }}],
+        "background": [{"properties": {
+            "show": {"expr": {"Literal": {"Value": "true"}}},
+            "color": cf(rule_color("#123456"))
+        }}]
+    });
+
+    // 2. New cardVisual (value.fontColor + fillCustom.fillColor)
+    let card_visual = visual(
+        "cv",
+        "cardVisual",
+        (240.0, 0.0, 220.0, 120.0),
+        vec![("Data", measure("Total Sales"))],
+        json!({
+            "value": [{"properties": {"fontColor": cf(measure_expr("Status Color"))}}],
+            "fillCustom": [{"properties": {
+                "show": {"expr": {"Literal": {"Value": "true"}}},
+                "fillColor": cf(rule_color("#ABCDEF"))
+            }}]
+        }),
+    );
+
+    // 3. Gauge (dataPoint.fill + callouts.color)
+    let gauge = visual(
+        "g",
+        "gauge",
+        (0.0, 140.0, 220.0, 140.0),
+        vec![("Y", measure("Total Sales"))],
+        json!({
+            "dataPoint": [{"properties": {"fill": cf(measure_expr("Status Color"))}}],
+            "callouts": [{"properties": {"color": cf(rule_color("#224466"))}}]
+        }),
+    );
+
+    // 4. KPI (indicator.color + goals.color)
+    let kpi = visual(
+        "k",
+        "kpi",
+        (240.0, 140.0, 220.0, 140.0),
+        vec![
+            ("Indicator", measure("Total Sales")),
+            ("TrendAxis", col("Region")),
+            ("Goal", measure("Sales 2026")),
+        ],
+        json!({
+            "indicator": [{"properties": {"color": cf(rule_color("#336699"))}}],
+            "goals": [{"properties": {"color": cf(rule_color("#993366"))}}]
+        }),
+    );
+
+    // 5. Table (columnHeaders.fontColor + columnHeaders.backColor + total.backColor)
+    let table = visual(
+        "tbl",
+        "tableEx",
+        (480.0, 0.0, 300.0, 200.0),
+        vec![
+            ("Values", col("Region")),
+            ("Values", measure("Total Sales")),
+        ],
+        json!({
+            "columnHeaders": [{"properties": {
+                "fontColor": cf(rule_color("#112233")),
+                "backColor": cf(rule_color("#DDEEFF"))
+            }}],
+            "total": [{"properties": {
+                "backColor": cf(rule_color("#FFEEDD"))
+            }}]
+        }),
+    );
+
+    let r = render(&env, &page("p", vec![card, card_visual, gauge, kpi, table]));
+
+    // Container title + background on card
+    let card_g = find_group(&r.scene.root, &HitId::visual("c")).expect("card group");
+    assert!(
+        fills(card_g).iter().any(|c| c == "#123456"),
+        "card bg: {:?}",
+        fills(card_g)
+    );
+    assert!(
+        text_colors(card_g).iter().any(|(_, c)| c == "#00AA00"),
+        "card title/label color: {:?}",
+        text_colors(card_g)
+    );
+
+    // cardVisual fill + value font color
+    let cv_g = find_group(&r.scene.root, &HitId::visual("cv")).expect("cardVisual group");
+    assert!(
+        fills(cv_g).iter().any(|c| c == "#ABCDEF"),
+        "cv fill: {:?}",
+        fills(cv_g)
+    );
+    assert!(
+        text_colors(cv_g).iter().any(|(_, c)| c == "#00AA00"),
+        "cv text color: {:?}",
+        text_colors(cv_g)
+    );
+
+    // Gauge fill + callout color
+    let gauge_g = find_group(&r.scene.root, &HitId::visual("g")).expect("gauge group");
+    assert!(
+        fills(gauge_g).iter().any(|c| c == "#00AA00"),
+        "gauge fill: {:?}",
+        fills(gauge_g)
+    );
+    assert!(
+        text_colors(gauge_g).iter().any(|(_, c)| c == "#224466"),
+        "gauge callout color: {:?}",
+        text_colors(gauge_g)
+    );
+
+    // KPI indicator + goals color
+    let kpi_g = find_group(&r.scene.root, &HitId::visual("k")).expect("kpi group");
+    let kpi_colors = text_colors(kpi_g);
+    assert!(
+        kpi_colors.iter().any(|(_, c)| c == "#336699"),
+        "kpi indicator: {kpi_colors:?}"
+    );
+    assert!(
+        kpi_colors.iter().any(|(_, c)| c == "#993366"),
+        "kpi goals: {kpi_colors:?}"
+    );
+
+    // Table header + total colors
+    let tbl_g = find_group(&r.scene.root, &HitId::visual("tbl")).expect("table group");
+    assert!(
+        fills(tbl_g).iter().any(|c| c == "#DDEEFF"),
+        "table header bg: {:?}",
+        fills(tbl_g)
+    );
+    assert!(
+        fills(tbl_g).iter().any(|c| c == "#FFEEDD"),
+        "table total bg: {:?}",
+        fills(tbl_g)
+    );
+    assert!(
+        text_colors(tbl_g).iter().any(|(_, c)| c == "#112233"),
+        "table header font: {:?}",
+        text_colors(tbl_g)
+    );
 }

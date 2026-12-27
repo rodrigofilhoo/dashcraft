@@ -107,6 +107,8 @@ pub struct DocumentSummary {
     pub cache: Option<CacheInfoDto>,
     /// What the UI loads right after opening, as Power BI Desktop does.
     pub on_open: OpenLoad,
+    /// `true` when the document has a backing file/folder on disk (`false` for `doc.new`).
+    pub has_disk_path: bool,
 }
 
 /// What the UI loads when it opens a document, as Power BI Desktop does.
@@ -389,6 +391,8 @@ pub struct ReportDto {
     pub origin: Option<String>,
     /// The report theme (Design ribbon → Themes gallery, read-only).
     pub theme: ReportThemeDto,
+    /// Filter pane sort order (`Ascending`, `Descending`, `Custom`).
+    pub filter_sort_order: String,
 }
 
 /// Base and custom theme of a report, with the colors of the effective theme file.
@@ -411,6 +415,24 @@ pub struct ReportThemeDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct PageBindingFieldDto {
+    pub table: String,
+    pub field: String,
+    pub field_kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PageBindingDto {
+    /// `"normal"`, `"tooltip"`, or `"drillthrough"`.
+    pub binding_type: String,
+    pub cross_report: bool,
+    pub keep_all_filters: bool,
+    pub fields: Vec<PageBindingFieldDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct PageDto {
     pub id: ObjectIdDto,
     /// Internal name (PBIR folder name).
@@ -423,10 +445,14 @@ pub struct PageDto {
     pub hidden: bool,
     /// `FitToPage`, `FitToWidth`, `ActualSize`.
     pub display_option: String,
+    /// Page binding metadata (Normal / Tooltip / Drillthrough).
+    pub binding: PageBindingDto,
     /// Page-level filters.
     pub filters: Vec<FilterDto>,
     /// Visuals in source order.
     pub visuals: Vec<VisualDto>,
+    /// Filter pane sort order (`Ascending`, `Descending`, `Custom`).
+    pub filter_sort_order: String,
 }
 
 /// Visual container position in page units.
@@ -447,6 +473,57 @@ pub struct PositionDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct VisualActionDto {
+    pub enabled: bool,
+    pub action_type: String,
+    pub target_page: Option<String>,
+    pub bookmark_id: Option<String>,
+    pub web_url: Option<String>,
+    pub tooltip: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualTooltipDto {
+    /// `"default"`, `"reportPage"`, or `"off"`.
+    pub mode: String,
+    pub tooltip_page: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TextRunDto {
+    pub value: String,
+    pub url: Option<String>,
+    pub font_family: Option<String>,
+    pub font_size: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    pub text_decoration: Option<String>,
+    pub color: Option<String>,
+    pub dax_expression: Option<String>,
+    pub format_string: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TextParagraphDto {
+    pub text_runs: Vec<TextRunDto>,
+    pub horizontal_text_alignment: Option<String>,
+    pub list_type: Option<String>,
+    pub indent_level: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncGroupDto {
+    pub group_name: String,
+    pub field_changes: bool,
+    pub filter_changes: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct VisualDto {
     pub id: ObjectIdDto,
     /// Internal name (PBIR folder name).
@@ -458,11 +535,25 @@ pub struct VisualDto {
     pub title: Option<String>,
     pub position: PositionDto,
     pub hidden: bool,
+    pub effectively_hidden: bool,
+    #[specta(type = Option<i32>)]
+    pub tab_order: Option<i64>,
     pub parent_group: Option<String>,
+    /// Whether drilling in this visual filters other visuals on the page.
+    pub drill_filter_other_visuals: bool,
     /// Projections (data roles → fields).
     pub fields: Vec<FieldDto>,
     /// Visual-level filters.
     pub filters: Vec<FilterDto>,
+    /// Filter pane sort order (`Ascending`, `Descending`, `Custom`).
+    pub filter_sort_order: String,
+    pub sync_group: Option<SyncGroupDto>,
+    /// Configured `visualLink` action, if any.
+    pub action: Option<VisualActionDto>,
+    /// Configured `visualTooltip`, if any.
+    pub tooltip_config: Option<VisualTooltipDto>,
+    /// Rich text paragraphs for `textbox` visuals.
+    pub paragraphs: Vec<TextParagraphDto>,
 }
 
 /// What a projected field refers to.
@@ -510,6 +601,36 @@ pub enum FilterScope {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct FilterAdvancedClauseDto {
+    pub operator: String,
+    #[specta(type = Option<crate::ops::JsonValue>)]
+    pub value: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FilterConfigDto {
+    #[specta(type = Vec<crate::ops::JsonValue>)]
+    pub values: Vec<serde_json::Value>,
+    pub inverted: bool,
+    pub logical: Option<String>,
+    pub clauses: Vec<FilterAdvancedClauseDto>,
+    pub is_top: Option<bool>,
+    #[specta(type = Option<i32>)]
+    pub item_count: Option<i64>,
+    pub order_by_table: Option<String>,
+    pub order_by_field: Option<String>,
+    pub order_by_kind: Option<String>,
+    pub qualifier: Option<String>,
+    #[specta(type = Option<i32>)]
+    pub count: Option<i64>,
+    pub unit: Option<String>,
+    pub include_today: Option<bool>,
+    pub anchor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct FilterDto {
     pub id: ObjectIdDto,
     pub name: String,
@@ -518,12 +639,20 @@ pub struct FilterDto {
     pub display_name: Option<String>,
     /// Filtered field, e.g. `Stores[Channel]`.
     pub field: Option<String>,
+    pub table: Option<String>,
+    pub field_name: Option<String>,
+    pub field_kind: Option<String>,
     /// `Categorical`, `Advanced`, `TopN`, `RelativeDate`, ...
     pub filter_type: String,
     /// DAX-like condition, e.g. `Stores[Channel] IN {"Retail"}`.
     pub summary: String,
     pub hidden: bool,
     pub locked: bool,
+    #[specta(type = Option<i32>)]
+    pub ordinal: Option<i64>,
+    pub require_single_select: bool,
+    pub is_inverted_selection_mode: bool,
+    pub config: Option<FilterConfigDto>,
 }
 
 // ---------------------------------------------------------------------------

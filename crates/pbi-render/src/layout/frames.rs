@@ -16,7 +16,11 @@
 
 use pbi_model::{Page, Report, Visual};
 
-use super::{LayoutOptions, PageLayout, TextAlign, VisualFrame};
+use super::{LayoutOptions, PageLayout, RenderMode, TextAlign, TitleBox, VisualFrame};
+use crate::conditional::{
+    ExtendedCfSpec, evaluate_dataview_paint, evaluate_dataview_text, evaluate_text_expr,
+};
+use crate::dataview::DataView;
 use crate::images::{ImageScaling, place};
 use crate::scene::{
     Clip, Color, Group, HitId, Paint, PathBuilder, PathData, PathNode, Rect, RectNode, Scene,
@@ -39,6 +43,8 @@ pub struct FrameOptions {
     pub viewport: Option<(f64, f64)>,
     /// Draw a light label with the visual type in each content area.
     pub placeholders: bool,
+    /// Desktop or 9:16 mobile layout.
+    pub mode: RenderMode,
 }
 
 impl Default for FrameOptions {
@@ -46,6 +52,7 @@ impl Default for FrameOptions {
         Self {
             viewport: None,
             placeholders: true,
+            mode: RenderMode::Desktop,
         }
     }
 }
@@ -78,55 +85,85 @@ pub fn render_page_with<F>(
 where
     F: FnMut(&VisualFrame, &Visual) -> Option<Group>,
 {
-    let layout = PageLayout::compute_with(
-        page,
-        theme,
-        &LayoutOptions::for_report(report, opts.viewport),
-    );
+    render_page_with_frames(report, page, theme, opts, |frame, visual| {
+        (None, content(frame, visual))
+    })
+}
+
+/// Renders a page, allowing `content` to return an updated [`VisualFrame`]
+/// (e.g. with container conditional formatting applied) alongside the
+/// visual's content group.
+pub fn render_page_with_frames<F>(
+    report: &Report,
+    page: &Page,
+    theme: &ThemeResolver,
+    opts: &FrameOptions,
+    mut content: F,
+) -> Scene
+where
+    F: FnMut(&VisualFrame, &Visual) -> (Option<VisualFrame>, Option<Group>),
+{
+    let mut layout_opts = LayoutOptions::for_report(report, opts.viewport);
+    layout_opts.mode = opts.mode;
+    let layout = PageLayout::compute_with(page, theme, &layout_opts);
     let mut scene = Scene::new(layout.canvas_size.0, layout.canvas_size.1);
     let page_props = theme.page(page);
     let objects = page_props.objects();
 
-    let outspace = objects.color("outspace", "color").unwrap_or(Color::WHITE);
-    let outspace_t = objects
-        .number("outspace", "transparency")
-        .unwrap_or(0.0)
-        .clamp(0.0, 100.0);
-    let canvas = Rect::new(0.0, 0.0, scene.width, scene.height);
-    scene
-        .root
-        .push(RectNode::new(canvas).fill(Paint::with_transparency(outspace, outspace_t)));
-    if let Some(wallpaper) = image_group(&objects, "outspace", canvas, outspace_t) {
-        scene.root.push(wallpaper);
+    let outspace_obj = if objects.color("outspace", "color").is_some()
+        || objects.number("outspace", "transparency").is_some()
+        || objects.image("outspace", "image").is_some()
+        || objects.bool("outspace", "show").is_some()
+    {
+        "outspace"
+    } else {
+        "wallpaper"
+    };
+    if objects.bool(outspace_obj, "show").unwrap_or(true) {
+        let outspace = objects.color(outspace_obj, "color").unwrap_or(Color::WHITE);
+        let outspace_t = objects
+            .number(outspace_obj, "transparency")
+            .unwrap_or(0.0)
+            .clamp(0.0, 100.0);
+        let canvas = Rect::new(0.0, 0.0, scene.width, scene.height);
+        scene
+            .root
+            .push(RectNode::new(canvas).fill(Paint::with_transparency(outspace, outspace_t)));
+        if let Some(wallpaper) = image_group(&objects, outspace_obj, canvas, outspace_t) {
+            scene.root.push(wallpaper);
+        }
     }
 
     let mut page_group = Group::new()
         .with_transform(layout.page_transform())
         .with_clip(Clip::rect(layout.page_rect()))
         .with_class(PAGE_CLASS);
-    let bg = objects.color("background", "color").unwrap_or(Color::WHITE);
-    let bg_t = objects
-        .number("background", "transparency")
-        .unwrap_or(100.0)
-        .clamp(0.0, 100.0);
-    let bg_paint = Paint::with_transparency(bg, bg_t);
-    if bg_paint.is_visible() {
-        page_group.push(RectNode::new(layout.page_rect()).fill(bg_paint));
-    }
-    if let Some(image) = image_group(&objects, "background", layout.page_rect(), bg_t) {
-        page_group.push(image);
+    if objects.bool("background", "show").unwrap_or(true) {
+        let bg = objects.color("background", "color").unwrap_or(Color::WHITE);
+        let bg_t = objects
+            .number("background", "transparency")
+            .unwrap_or(100.0)
+            .clamp(0.0, 100.0);
+        let bg_paint = Paint::with_transparency(bg, bg_t);
+        if bg_paint.is_visible() {
+            page_group.push(RectNode::new(layout.page_rect()).fill(bg_paint));
+        }
+        if let Some(image) = image_group(&objects, "background", layout.page_rect(), bg_t) {
+            page_group.push(image);
+        }
     }
 
     for frame in layout.visible() {
         let Some(visual) = page.visual(&frame.name) else {
             continue;
         };
-        let inner = if frame.is_group {
-            None
+        let (override_frame, inner) = if frame.is_group {
+            (None, None)
         } else {
             content(frame, visual)
         };
-        page_group.push(frame_group(frame, inner));
+        let resolved_frame = override_frame.as_ref().unwrap_or(frame);
+        page_group.push(frame_group(resolved_frame, inner));
     }
     scene.root.push(page_group);
     scene
@@ -180,21 +217,7 @@ pub fn frame_group(frame: &VisualFrame, content: Option<Group>) -> Group {
         None => {}
     }
     if let Some(title) = &frame.title {
-        if let Some(bg) = title.background {
-            g.push(RectNode::new(title.rect).fill(bg));
-        }
-        let (x, anchor) = match title.alignment {
-            TextAlign::Left => (title.rect.x, TextAnchor::Start),
-            TextAlign::Center => (title.rect.x + title.rect.width / 2.0, TextAnchor::Middle),
-            TextAlign::Right => (title.rect.right(), TextAnchor::End),
-        };
-        let lines = TextLayout {
-            lines: title.lines.clone(),
-            ..TextLayout::default()
-        };
-        for node in lines.to_nodes(x, title.rect.y, anchor, &title.style) {
-            g.push(node);
-        }
+        draw_title_box(&mut g, title);
     }
     if let Some(mut content) = content
         && !content.is_empty()
@@ -216,6 +239,216 @@ pub fn frame_group(frame: &VisualFrame, content: Option<Group>) -> Group {
         g.push(RectNode::new(rect).radius(radius).stroke(stroke));
     }
     g
+}
+
+/// Draws a laid-out [`TitleBox`] (title or subtitle) into `g`.
+fn draw_title_box(g: &mut Group, title: &TitleBox) {
+    if let Some(bg) = title.background {
+        g.push(RectNode::new(title.rect).fill(bg));
+    }
+    let (x, anchor) = match title.alignment {
+        TextAlign::Left => (title.rect.x, TextAnchor::Start),
+        TextAlign::Center => (title.rect.x + title.rect.width / 2.0, TextAnchor::Middle),
+        TextAlign::Right => (title.rect.right(), TextAnchor::End),
+    };
+    let lines = TextLayout {
+        lines: title.lines.clone(),
+        ..TextLayout::default()
+    };
+    for node in lines.to_nodes(x, title.rect.y, anchor, &title.style) {
+        g.push(node);
+    }
+}
+
+/// Resolves a container `subTitle` box (with optional conditional formatting).
+pub fn subtitle_box(
+    frame: &VisualFrame,
+    visual: &Visual,
+    data: Option<&DataView>,
+    theme: &ThemeResolver,
+) -> Option<TitleBox> {
+    let props = theme.visual(visual);
+    let c = props.container();
+    if !c.bool("subTitle", "show").unwrap_or(false) {
+        return None;
+    }
+    let ext = ExtendedCfSpec::parse(visual);
+    let text = ext
+        .container_text_rule("subTitle", "text")
+        .and_then(|r| data.and_then(|dv| evaluate_dataview_text(r, dv)))
+        .or_else(|| {
+            c.get("subTitle", "text")
+                .and_then(|p| data.and_then(|dv| evaluate_text_expr(&p.value, dv)))
+        })
+        .or_else(|| c.text("subTitle", "text"))?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    let mut style = c.text_style("subTitle", "label");
+    if let Some(dv) = data
+        && let Some(rule) = ext.container_rule("subTitle", "fontColor")
+        && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+    {
+        style.color = paint.color;
+    }
+    let mut background = c
+        .color("subTitle", "background")
+        .map(|color| {
+            let t = c
+                .number("subTitle", "transparency")
+                .unwrap_or(0.0)
+                .clamp(0.0, 100.0);
+            Paint::with_transparency(color, t)
+        })
+        .filter(Paint::is_visible);
+    if let Some(dv) = data
+        && let Some(rule) = ext.container_rule("subTitle", "background")
+        && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+    {
+        background = Some(paint);
+    }
+    let alignment = c
+        .text("subTitle", "alignment")
+        .map_or(TextAlign::Left, |a| TextAlign::parse(&a));
+    let wrap = c.bool("subTitle", "titleWrap").unwrap_or(false);
+    let width = (frame.inner.width - frame.padding.left - frame.padding.right).max(0.0);
+    let top = frame
+        .title
+        .as_ref()
+        .map_or(frame.inner.y, |t| t.rect.bottom());
+    let avail_h = (frame.inner.bottom() - top).max(0.0);
+    let line_height = style.line_height();
+    let max_lines = if wrap && line_height > 0.0 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let n = ((avail_h / 2.0) / line_height).floor().max(1.0) as usize;
+        Some(n)
+    } else {
+        Some(1)
+    };
+    let layout = FontBook::shared().measure_with(
+        &text,
+        &style,
+        &MeasureOptions {
+            max_width: Some(width),
+            wrap,
+            max_lines,
+            ellipsis: true,
+        },
+    );
+    let height = layout.height.max(line_height).min(avail_h);
+    Some(TitleBox {
+        rect: Rect::new(frame.inner.x + frame.padding.left, top, width, height),
+        text,
+        style,
+        alignment,
+        wrap,
+        background,
+        lines: layout.lines,
+    })
+}
+
+/// Renders a laid-out `subTitle` into a `pbi-subtitle` group.
+pub fn render_subtitle(title: &TitleBox) -> Group {
+    let mut g = Group::new().with_class("pbi-subtitle");
+    draw_title_box(&mut g, title);
+    g
+}
+
+/// Applies container-level [`ExtendedCfSpec`] rules (`title`, `subTitle`,
+/// `background`, `border`, `dropShadow`, `visualHeader`) to `frame` using `data`.
+pub fn apply_container_cf(
+    frame: &mut VisualFrame,
+    visual: &Visual,
+    data: Option<&DataView>,
+    theme: &ThemeResolver,
+) {
+    let ext = ExtendedCfSpec::parse(visual);
+    let container_props = theme.visual(visual);
+    let c = container_props.container();
+    if let Some(dv) = data {
+        if let Some(title) = &mut frame.title {
+            if let Some(rule) = ext.container_rule("title", "fontColor")
+                && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+            {
+                title.style.color = paint.color;
+            }
+            if let Some(rule) = ext.container_rule("title", "background")
+                && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+            {
+                title.background = Some(paint);
+            }
+            let dyn_text = ext
+                .container_text_rule("title", "text")
+                .and_then(|r| evaluate_dataview_text(r, dv))
+                .or_else(|| {
+                    c.get("title", "text")
+                        .and_then(|p| evaluate_text_expr(&p.value, dv))
+                });
+            if let Some(new_text) = dyn_text {
+                title.text = new_text.clone();
+                let line_height = title.style.line_height();
+                let max_lines = if title.wrap && line_height > 0.0 {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let n = ((frame.inner.height / 2.0) / line_height).floor().max(1.0) as usize;
+                    Some(n)
+                } else {
+                    Some(1)
+                };
+                title.lines = FontBook::shared()
+                    .measure_with(
+                        &new_text,
+                        &title.style,
+                        &MeasureOptions {
+                            max_width: Some(title.rect.width),
+                            wrap: title.wrap,
+                            max_lines,
+                            ellipsis: true,
+                        },
+                    )
+                    .lines;
+            }
+        }
+        if let Some(rule) = ext.container_rule("background", "color")
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+        {
+            let opacity = frame.background.map_or(paint.opacity, |bg| bg.opacity);
+            frame.background = Some(Paint::new(paint.color, opacity));
+        }
+        if let Some(border) = &mut frame.border
+            && let Some(rule) = ext.container_rule("border", "color")
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+        {
+            border.color = paint.color;
+        }
+        if let Some(shadow) = &mut frame.drop_shadow
+            && let Some(rule) = ext.container_rule("dropShadow", "color")
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+        {
+            shadow.color = paint.color;
+        }
+        if let Some(rule) = ext.container_rule("visualHeader", "background")
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+        {
+            frame.header.background = Some(paint.color);
+        }
+        if let Some(rule) = ext.container_rule("visualHeader", "foreground")
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+        {
+            frame.header.foreground = Some(paint.color);
+        }
+        if let Some(rule) = ext.container_rule("visualHeader", "border")
+            && let Some(paint) = evaluate_dataview_paint(rule, dv, theme)
+        {
+            frame.header.border = Some(paint.color);
+        }
+    }
+    if let Some(sub) = subtitle_box(frame, visual, data, theme)
+        && frame.content.y < sub.rect.bottom()
+    {
+        let shift = (sub.rect.bottom() - frame.content.y).max(0.0);
+        frame.content.y += shift;
+        frame.content.height = (frame.content.height - shift).max(0.0);
+    }
 }
 
 /// Approximates a blurred box shadow with four stacked rings that exclude

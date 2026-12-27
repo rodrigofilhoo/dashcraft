@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use arrow::record_batch::RecordBatch;
@@ -25,7 +26,7 @@ use crate::identifiers::{IdentifierGenerator, RandomIdentifiers, lineage_tags};
 use crate::options::{SessionLimits, SessionOptions};
 use crate::recalc::{Changes, recalculate, recompute_derived};
 use crate::removed::{DataPlan, RemovedData};
-use crate::report::{Recalculated, TableRefresh};
+use crate::report::{LoadErrorReport, Recalculated, TableLoadErrors, TableRefresh};
 use crate::security::{ActiveView, ViewAs};
 
 /// An edit ready to publish (see [`Session::execute_document_command`]).
@@ -68,6 +69,8 @@ struct State {
     derived: Vec<DerivedEntry>,
     /// Last refresh / load result per table (by case-folded name).
     tables: HashMap<String, TableRefresh>,
+    /// Cell-level load errors per table from the last refresh (by case-folded name).
+    load_errors: HashMap<String, TableLoadErrors>,
     /// Data of deleted tables and columns, to undo the deletes.
     removed: RemovedData,
     /// "View as": the restricted engine queries read instead of `engine`.
@@ -85,6 +88,7 @@ impl State {
             model,
             derived: Vec::new(),
             tables: HashMap::new(),
+            load_errors: HashMap::new(),
             removed: RemovedData::default(),
             view: None,
             recalculated: (revision, Vec::new()),
@@ -102,6 +106,7 @@ struct Inner {
     history: Mutex<History>,
     resolver: Arc<dyn BlobResolver>,
     local_files: Option<Arc<dyn pbi_m::LocalFileResolver>>,
+    data_source_host: Option<Arc<dyn pbi_m::DataSourceHost>>,
     blob_map: bool,
     clock: Arc<dyn Clock>,
     identifiers: Arc<dyn IdentifierGenerator>,
@@ -111,6 +116,8 @@ struct Inner {
     saved: Mutex<SavedState>,
     /// Reader options of the open, reused to read back a Save As.
     open_options: pbi_core::OpenOptions,
+    /// `true` for a newly created blank report (`doc.new`) until its first `save_as`.
+    unsaved_new: AtomicBool,
 }
 
 /// The project as last opened or saved: the baseline of the next in-place
@@ -291,6 +298,25 @@ impl Session {
         opened: OpenedDocument,
         options: SessionOptions,
     ) -> Result<Session, SessionError> {
+        Self::from_opened_inner(opened, options, false)
+    }
+
+    /// Wraps a newly created blank document (`doc.new`, no disk path, initially dirty).
+    ///
+    /// # Errors
+    /// [`SessionError::BlobMap`] if `options.blob_map` cannot be read.
+    pub fn new_blank(
+        opened: OpenedDocument,
+        options: SessionOptions,
+    ) -> Result<Session, SessionError> {
+        Self::from_opened_inner(opened, options, true)
+    }
+
+    fn from_opened_inner(
+        opened: OpenedDocument,
+        options: SessionOptions,
+        unsaved_new: bool,
+    ) -> Result<Session, SessionError> {
         let (resolver, blob_map): (Arc<dyn BlobResolver>, bool) =
             match (options.resolver, &options.blob_map) {
                 (Some(r), _) => (r, true),
@@ -319,6 +345,7 @@ impl Session {
                 history: Mutex::new(History::new()),
                 resolver,
                 local_files: options.local_files,
+                data_source_host: options.data_source_host,
                 blob_map,
                 clock: options.clock.unwrap_or_else(|| Arc::new(SystemClock)),
                 identifiers: options
@@ -328,8 +355,15 @@ impl Session {
                 state: RwLock::new(State::fresh(model, 0)),
                 refresh_lock: tokio::sync::Mutex::new(()),
                 open_options: options.open,
+                unsaved_new: AtomicBool::new(unsaved_new),
             }),
         })
+    }
+
+    /// Whether the opened document is backed by a folder on disk (false for in-memory `doc.new`).
+    #[must_use]
+    pub fn has_disk_path(&self) -> bool {
+        self.opened().container.root_dir().is_some()
     }
 
     /// The opened document (model, reports, diagnostics, source info).
@@ -816,7 +850,7 @@ impl Session {
             .unwrap_or_else(PoisonError::into_inner);
         DocumentHistory {
             revision: history.revision(),
-            dirty: history.is_dirty(),
+            dirty: history.is_dirty() || self.inner.unsaved_new.load(Ordering::Relaxed),
             can_undo: history.can_undo(),
             can_redo: history.can_redo(),
             undo_label: history.undo_label().map(str::to_owned),
@@ -869,15 +903,18 @@ impl Session {
     /// Whether the current semantic document differs from its last save.
     #[must_use]
     pub fn is_document_dirty(&self) -> bool {
-        self.inner
-            .history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_dirty()
+        self.inner.unsaved_new.load(Ordering::Relaxed)
+            || self
+                .inner
+                .history
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_dirty()
     }
 
     /// Marks the current semantic revision as saved.
     pub fn mark_document_saved(&self) {
+        self.inner.unsaved_new.store(false, Ordering::Relaxed);
         self.inner
             .history
             .lock()
@@ -1023,6 +1060,7 @@ impl Session {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         history.mark_saved();
+        self.inner.unsaved_new.store(false, Ordering::Relaxed);
         let saved_doc = Arc::new(outcome.saved);
         saved.opened = Arc::clone(&saved_doc);
         saved.fingerprint = Some(outcome.fingerprint);
@@ -1155,21 +1193,99 @@ impl Session {
         self.inner.local_files.as_ref().map(Arc::clone)
     }
 
+    pub fn data_source_host(&self) -> Option<Arc<dyn pbi_m::DataSourceHost>> {
+        self.inner.data_source_host.as_ref().map(Arc::clone)
+    }
+
+    /// Evaluates a Power Query expression (or named model query) with `host` and inspects
+    /// query folding on the resulting table (or up to `step_name` when provided).
+    pub fn inspect_query_folding(
+        &self,
+        query_name: &str,
+        step_name: Option<&str>,
+        host: Option<Arc<dyn pbi_m::DataSourceHost>>,
+    ) -> Result<pbi_m::FoldInspection, SessionError> {
+        let model = self.base_model();
+        let m_expr = model
+            .tables
+            .iter()
+            .find(|t| pbi_model::names_eq(&t.name, query_name))
+            .and_then(|t| {
+                t.partitions.iter().find_map(|p| match &p.source {
+                    pbi_model::PartitionSource::M { expression } => Some(expression.clone()),
+                    _ => None,
+                })
+            })
+            .or_else(|| {
+                model
+                    .expressions
+                    .iter()
+                    .find(|e| pbi_model::names_eq(&e.name, query_name))
+                    .map(|e| e.expression.clone())
+            })
+            .ok_or_else(|| {
+                SessionError::Internal(format!("query '{query_name}' not found in model"))
+            })?;
+
+        let source = if let Some(step) = step_name.filter(|s| !s.trim().is_empty()) {
+            // Rewrite the `in <final>` of a `let ... in ...` expression to return `step`.
+            if let Some(pos) = m_expr.rfind("\nin") {
+                format!("{}\nin\n    {}", &m_expr[..pos], step)
+            } else {
+                m_expr
+            }
+        } else {
+            m_expr
+        };
+
+        let active_host = host.or_else(|| self.data_source_host());
+        let engine = pbi_m::Engine::new(pbi_m::EvalOptions {
+            resolver: self.resolver(),
+            local_files: self.local_files(),
+            data_source_host: active_host.clone(),
+            clock: self.clock(),
+            limits: self.limits().m,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        let shared = crate::refresh::mquery::shared_queries(&model);
+        let value = engine
+            .evaluate_query(&source, &shared)
+            .map_err(|e| SessionError::Internal(e.to_string()))?;
+        if let pbi_m::Value::Table(tbl) = value.plain()
+            && let Some(handle) = tbl.fold_handle()
+        {
+            if let Some(h) = active_host {
+                return h
+                    .inspect_folding(handle)
+                    .map_err(|e| SessionError::Internal(e.to_string()));
+            }
+            return Ok(pbi_m::FoldInspection {
+                status: if handle.broken_reason.is_some() {
+                    pbi_m::FoldStatus::NotFolded
+                } else {
+                    pbi_m::FoldStatus::Unknown
+                },
+                folded_steps: 0,
+                total_steps: handle.plan.steps.len(),
+                native_query: None,
+                break_reason: handle.broken_reason.clone(),
+            });
+        }
+        Ok(pbi_m::FoldInspection {
+            status: pbi_m::FoldStatus::NotFolded,
+            folded_steps: 0,
+            total_steps: 0,
+            native_query: None,
+            break_reason: Some("Query does not originate from a foldable data source.".to_owned()),
+        })
+    }
+
     pub(crate) fn clock(&self) -> Arc<dyn Clock> {
         Arc::clone(&self.inner.clock)
     }
 
     pub(crate) fn limits(&self) -> SessionLimits {
         self.inner.limits
-    }
-
-    pub(crate) fn snapshot_model_and_revision(&self) -> (Arc<EngineSnapshot>, Arc<Model>, u64) {
-        let state = self.read();
-        (
-            state.query_engine().snapshot(),
-            Arc::clone(&state.model),
-            state.document_revision,
-        )
     }
 
     /// The unrestricted snapshot and the session model (refresh, derived
@@ -1252,9 +1368,32 @@ impl Session {
         result
     }
 
+    /// Returns cell-level load errors recorded during the last refresh.
+    #[must_use]
+    pub fn load_errors(&self, table: Option<&str>) -> LoadErrorReport {
+        let state = self.read();
+        let mut tables: Vec<TableLoadErrors> = match table {
+            Some(name) => state
+                .load_errors
+                .get(&name_key(name))
+                .cloned()
+                .into_iter()
+                .collect(),
+            None => state.load_errors.values().cloned().collect(),
+        };
+        tables.sort_by(|a, b| a.table.cmp(&b.table));
+        LoadErrorReport { tables }
+    }
+
     /// Publishes a refreshed engine, the step results and the re-applied
     /// derived columns.
-    pub(crate) fn commit(&self, engine: Engine, results: &[TableRefresh], derived: Applied) {
+    pub(crate) fn commit(
+        &self,
+        engine: Engine,
+        results: &[TableRefresh],
+        load_errors: &[TableLoadErrors],
+        derived: Applied,
+    ) {
         let view = self.active_view_settings();
         let rebuilt = view.map(|v| ActiveView::build_or_deny(&engine, &derived.model, v));
         let mut state = self.write();
@@ -1262,7 +1401,12 @@ impl Session {
         state.model = derived.model;
         state.derived = derived.entries;
         for r in results {
-            state.tables.insert(name_key(&r.name), r.clone());
+            let key = name_key(&r.name);
+            state.tables.insert(key.clone(), r.clone());
+            state.load_errors.remove(&key);
+        }
+        for err in load_errors {
+            state.load_errors.insert(name_key(&err.table), err.clone());
         }
         if let (Some(rebuilt), Some(current)) = (rebuilt, &state.view)
             && current.view == rebuilt.view

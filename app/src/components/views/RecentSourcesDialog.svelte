@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Dialog, EmptyState, SearchField, Text, Tooltip } from '../../lib/craft'
+  import { Button, Dialog, DialogFooter, EmptyState, SearchField, Text, Tooltip } from '../../lib/craft'
   import { runOp } from '../../lib/pqHelpers'
   import type { RecentSourceEntry } from '../../lib/ops.gen'
 
@@ -39,7 +39,7 @@
 </script>
 
 {#if open}
-<Dialog title="Recent sources" onclose={() => (open = false)}>
+<Dialog title="Recent sources" width={620} onclose={() => (open = false)}>
   <div class="recent-dlg">
     <div class="top-bar">
       <SearchField size="sm" placeholder="Filter recent sources" bind:value={filter} ariaLabel="Filter recent sources" />
@@ -77,21 +77,22 @@
         {/each}
       </ul>
     {/if}
-
-    <div class="footer">
-      <Button variant="secondary" onclick={() => (open = false)}>Close</Button>
-    </div>
   </div>
+
+  {#snippet footer()}
+    <DialogFooter>
+      <Button variant="secondary" onclick={() => (open = false)}>Close</Button>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 {/if}
 
 <style>
   .recent-dlg {
-    --dc-const-recent-w: 580px;
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-section);
-    width: min(var(--dc-const-recent-w), 85vw);
+    width: 100%;
   }
 
   .top-bar {
@@ -102,10 +103,11 @@
   }
 
   .src-list {
+    --dc-const-recent-list-h: 320px; /* const: altura máxima da lista de fontes recentes */
     list-style: none;
     margin: 0;
     padding: 0;
-    max-height: 320px;
+    max-height: var(--dc-const-recent-list-h);
     overflow: auto;
     display: flex;
     flex-direction: column;
@@ -134,10 +136,5 @@
     display: flex;
     gap: var(--dc-space-gap-tight);
     flex-shrink: 0;
-  }
-
-  .footer {
-    display: flex;
-    justify-content: flex-end;
   }
 </style>

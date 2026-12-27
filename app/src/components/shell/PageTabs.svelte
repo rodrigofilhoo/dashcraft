@@ -18,6 +18,8 @@
     pages,
     activeId,
     canEdit = false,
+    mobileLayoutMode = false,
+    ontogglelayout,
     onselect,
     oncreate,
     onduplicate,
@@ -29,6 +31,8 @@
     pages: PageDto[]
     activeId: number | null
     canEdit?: boolean
+    mobileLayoutMode?: boolean
+    ontogglelayout?: (mobile: boolean) => void
     onselect: (id: number) => void
     oncreate?: () => void
     onduplicate?: (pageId: number) => void
@@ -130,10 +134,24 @@
 >
   {#snippet leading()}
     <Tooltip text="Desktop layout" placement="top">
-      <IconButton icon="desktop" label="Desktop layout" size="sm" iconSize="md" pressed={true} />
+      <IconButton
+        icon="desktop"
+        label="Desktop layout"
+        size="sm"
+        iconSize="md"
+        pressed={!mobileLayoutMode}
+        onclick={() => ontogglelayout?.(false)}
+      />
     </Tooltip>
-    <Tooltip text={`Mobile layout — ${NOT_AVAILABLE}`} placement="top">
-      <IconButton icon="mobileLayout" label="Mobile layout" size="sm" iconSize="md" disabled />
+    <Tooltip text="Mobile layout (9:16)" placement="top">
+      <IconButton
+        icon="mobileLayout"
+        label="Mobile layout"
+        size="sm"
+        iconSize="md"
+        pressed={mobileLayoutMode}
+        onclick={() => ontogglelayout?.(true)}
+      />
     </Tooltip>
     <Divider orientation="vertical" inset />
     <Tooltip text="Previous page (Ctrl+Page Up)" placement="top">

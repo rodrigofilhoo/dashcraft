@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Dialog, Text, TextField } from '../../lib/craft'
+  import { Button, Dialog, DialogFooter, Text, TextField } from '../../lib/craft'
   import { netOps, type NetPublishPreviewOut } from '../../lib/net'
 
   let {
@@ -76,7 +76,7 @@
 </script>
 
 {#if open}
-<Dialog title="Publish to Power BI / Fabric (Opt-in)" onclose={() => { open = false }}>
+<Dialog title="Publish to Power BI / Fabric (Opt-in)" width={580} onclose={() => { open = false }}>
   <div class="pub-body">
     <Text role="caption" shade="muted">
       Review the package summary and grant explicit consent before any data leaves this machine.
@@ -121,8 +121,10 @@
     {#if error}
       <Text role="label" tone="bad">{error}</Text>
     {/if}
+  </div>
 
-    <div class="pub-actions">
+  {#snippet footer()}
+    <DialogFooter>
       <Button variant="secondary" onclick={() => { open = false }}>Close</Button>
       <Button variant="secondary" disabled={loading} onclick={refreshPreview}>Refresh Preview</Button>
       <Button
@@ -132,18 +134,17 @@
       >
         Publish
       </Button>
-    </div>
-  </div>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 {/if}
 
 <style>
   .pub-body {
-    --dc-const-pub-w: 520px;
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-section);
-    width: min(var(--dc-const-pub-w), 88vw);
+    width: 100%;
   }
   .pub-fields {
     display: grid;
@@ -174,10 +175,5 @@
     flex-direction: column;
     gap: var(--dc-space-gap-tight);
     align-items: flex-start;
-  }
-  .pub-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--dc-space-gap-inline);
   }
 </style>

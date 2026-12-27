@@ -41,3 +41,34 @@ pub struct OpenFileRequested {
 impl tauri_specta::Event for OpenFileRequested {
     const NAME: &'static str = "open-file-requested";
 }
+
+/// Sent to the `power-query` window when it is already open and the user clicks *Transform data*
+/// again in the main window, so it updates its active document/query and comes to the front.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerQueryFocus {
+    /// Open document id in the shared `Workspace`.
+    pub doc_id: String,
+    /// Document title shown in the window titlebar.
+    pub title: String,
+    /// Optional query name to select when focusing.
+    pub initial_query: Option<String>,
+}
+
+impl tauri_specta::Event for PowerQueryFocus {
+    const NAME: &'static str = "power-query://focus";
+}
+
+/// Sent to the `main` window when the Power Query Editor applies or discards changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerQueryApplied {
+    /// Open document id in the shared `Workspace`.
+    pub doc_id: String,
+    /// `true` when changes were applied (*Close & Apply* or *Apply*), `false` when discarded.
+    pub applied: bool,
+}
+
+impl tauri_specta::Event for PowerQueryApplied {
+    const NAME: &'static str = "power-query://applied";
+}

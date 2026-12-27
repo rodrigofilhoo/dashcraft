@@ -271,7 +271,21 @@ pub(crate) fn pbip_output(doc: &OpenedDocument) -> Result<PbipOutput, CoreError>
 /// [`CoreError::Save`] if the document has no local model or no report, and
 /// [`CoreError::Io`] on write failures.
 pub fn export_pbit(doc: &OpenedDocument, out_path: &Path) -> Result<(), CoreError> {
-    let bytes = pbit_bytes(doc)?;
+    export_pbit_with_description(doc, out_path, None)
+}
+
+/// Writes `doc` as a PBIT template to `out_path`, optionally setting
+/// `Metadata.FileDescription`.
+///
+/// # Errors
+/// [`CoreError::Save`] if the document has no local model or no report, and
+/// [`CoreError::Io`] on write failures.
+pub fn export_pbit_with_description(
+    doc: &OpenedDocument,
+    out_path: &Path,
+    file_description: Option<&str>,
+) -> Result<(), CoreError> {
+    let bytes = pbit_bytes_with_description(doc, file_description)?;
     fs::write(out_path, bytes).map_err(|e| CoreError::io(out_path, e))
 }
 
@@ -280,6 +294,18 @@ pub fn export_pbit(doc: &OpenedDocument, out_path: &Path) -> Result<(), CoreErro
 /// # Errors
 /// As [`export_pbit`], without the I/O errors.
 pub fn pbit_bytes(doc: &OpenedDocument) -> Result<Vec<u8>, CoreError> {
+    pbit_bytes_with_description(doc, None)
+}
+
+/// The PBIT archive [`export_pbit_with_description`] writes, optionally setting
+/// `Metadata.FileDescription`.
+///
+/// # Errors
+/// As [`export_pbit_with_description`], without the I/O errors.
+pub fn pbit_bytes_with_description(
+    doc: &OpenedDocument,
+    file_description: Option<&str>,
+) -> Result<Vec<u8>, CoreError> {
     let model = doc
         .document
         .model
@@ -362,13 +388,40 @@ pub fn pbit_bytes(doc: &OpenedDocument) -> Result<Vec<u8>, CoreError> {
             utf16le(r#"{"Version":4,"ReportSettings":{}}"#)
         }),
     ));
-    parts.push((
-        "Metadata".into(),
-        original("Metadata").unwrap_or_else(|| {
+    let metadata_bytes = match file_description {
+        Some(desc) => {
+            let mut meta = original("Metadata")
+                .and_then(|b| {
+                    let text = crate::container::decode_text(&b).text;
+                    serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok()
+                })
+                .unwrap_or_else(|| {
+                    json!({
+                        "Version": 5,
+                        "AutoCreatedRelationships": [],
+                        "FileDescription": ""
+                    })
+                });
+            if let Some(obj) = meta.as_object_mut() {
+                obj.insert("FileDescription".into(), json!(desc));
+            }
+            utf16le(&meta.to_string())
+        }
+        None => original("Metadata").unwrap_or_else(|| {
             utf16le(r#"{"Version":5,"AutoCreatedRelationships":[],"FileDescription":""}"#)
         }),
-    ));
-    parts.insert(1, ("[Content_Types].xml".into(), content_types(&parts)));
+    };
+    parts.push(("Metadata".into(), metadata_bytes));
+
+    // Remove unused legacy / forbidden parts (PowerBIPackager.RemoveUnusedParts).
+    parts.retain(|(name, _)| !is_excluded_pbit_part(name));
+
+    // Sort in canonical PowerBIPackager.Save order (22 parts).
+    parts.sort_by(|(a, _), (b, _)| save_rank(a).cmp(&save_rank(b)).then_with(|| a.cmp(b)));
+
+    let orig_ct = original("[Content_Types].xml").map(|b| crate::container::decode_text(&b).text);
+    let ct = content_types(orig_ct.as_deref(), &parts);
+    parts.insert(1, ("[Content_Types].xml".into(), ct));
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -708,22 +761,151 @@ fn with_level_ordinals(mut model: Model) -> Model {
     model
 }
 
-/// `[Content_Types].xml` for the parts of a PBIT.
-fn content_types(parts: &[(String, Vec<u8>)]) -> Vec<u8> {
+/// Order of `PowerBIPackager.Save`: `Version` first, then `DataMashup`,
+/// `UnappliedChanges`, `DataModelSchema`, `DataModel`, `DiagramLayout`,
+/// `Report/Layout`, `Settings`, `Metadata`, `Report/LinguisticSchema`,
+/// `DiagramState`, `Connections`, `Report/CustomVisuals`,
+/// `Report/StaticResources`, `docProps/custom.xml`, `Report/MobileState`,
+/// `DAXQueries`, `Report/definition`, `TMDLScripts`, `Copilot`,
+/// `VerifiedAnswers`, `SecurityBindings`.
+fn save_rank(name: &str) -> usize {
+    const ORDER: &[&str] = &[
+        "Version",
+        "DataMashup",
+        "UnappliedChanges",
+        "DataModelSchema",
+        "DataModel",
+        "DiagramLayout",
+        "Report/Layout",
+        "Settings",
+        "Metadata",
+        "Report/LinguisticSchema",
+        "DiagramState",
+        "Connections",
+        "Report/CustomVisuals",
+        "Report/StaticResources",
+        "docProps/custom.xml",
+        "Report/MobileState",
+        "DAXQueries",
+        "Report/definition",
+        "TMDLScripts",
+        "Copilot",
+        "VerifiedAnswers",
+        "SecurityBindings",
+    ];
+    let lower = name.trim_start_matches('/').to_ascii_lowercase();
+    ORDER
+        .iter()
+        .position(|o| {
+            let ol = o.to_ascii_lowercase();
+            lower == ol || lower.starts_with(&format!("{ol}/"))
+        })
+        .unwrap_or(ORDER.len())
+}
+
+fn is_excluded_pbit_part(name: &str) -> bool {
+    let lower = name.trim_start_matches('/').to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "[content_types].xml"
+            | "securitybindings"
+            | "datamodel"
+            | "report/document"
+            | "report/exploration"
+            | "report/pages"
+    ) || lower.starts_with("_rels/")
+        || lower.starts_with("package/")
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// `[Content_Types].xml` for the parts of a PBIT, preserving `<Default>` and
+/// `<Override>` entries from `original` when present and using
+/// `application/json` for `/Settings` and `/Metadata`.
+fn content_types(original: Option<&str>, parts: &[(String, Vec<u8>)]) -> Vec<u8> {
+    use std::collections::BTreeMap;
+
+    let mut defaults: Vec<(String, String)> = Vec::new();
+    let mut overrides: BTreeMap<String, String> = BTreeMap::new();
+    if let Some(orig) = original {
+        for tag in orig
+            .split('<')
+            .filter(|t| t.starts_with("Default ") || t.starts_with("Override "))
+        {
+            let attr = |k: &str| {
+                tag.split(&format!("{k}=\""))
+                    .nth(1)
+                    .and_then(|r| r.split('"').next())
+                    .map(xml_unescape)
+            };
+            if tag.starts_with("Default ") {
+                if let (Some(ext), Some(ct)) = (attr("Extension"), attr("ContentType")) {
+                    defaults.push((ext, ct));
+                }
+            } else if let (Some(part), Some(ct)) = (attr("PartName"), attr("ContentType")) {
+                overrides.insert(part.to_ascii_lowercase(), ct);
+            }
+        }
+    }
+    if !defaults
+        .iter()
+        .any(|(ext, _)| ext.eq_ignore_ascii_case("json"))
+    {
+        defaults.push(("json".into(), String::new()));
+    }
+
     let mut xml = String::from(
-        "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"json\" ContentType=\"\" />",
+        "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">",
     );
+    for (ext, ct) in &defaults {
+        xml.push_str(&format!(
+            "<Default Extension=\"{}\" ContentType=\"{}\" />",
+            xml_escape(ext),
+            xml_escape(ct)
+        ));
+    }
     for (name, _) in parts {
-        if name.to_ascii_lowercase().ends_with(".json") {
+        let part_name = format!("/{}", name.trim_start_matches('/'));
+        let ext = part_name
+            .rsplit('/')
+            .next()
+            .and_then(|f| f.rsplit_once('.'))
+            .map(|(_, e)| e.to_ascii_lowercase());
+        let ct = overrides
+            .get(&part_name.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_else(|| {
+                if part_name.eq_ignore_ascii_case("/Settings")
+                    || part_name.eq_ignore_ascii_case("/Metadata")
+                {
+                    "application/json".into()
+                } else {
+                    String::new()
+                }
+            });
+        if let Some(ext) = ext
+            && defaults
+                .iter()
+                .any(|(de, dc)| de.eq_ignore_ascii_case(&ext) && *dc == ct)
+        {
             continue;
         }
-        let escaped = name
-            .replace('&', "&amp;")
-            .replace('"', "&quot;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
         xml.push_str(&format!(
-            "<Override PartName=\"/{escaped}\" ContentType=\"\" />"
+            "<Override PartName=\"{}\" ContentType=\"{}\" />",
+            xml_escape(&part_name),
+            xml_escape(&ct)
         ));
     }
     xml.push_str("</Types>");

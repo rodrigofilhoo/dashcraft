@@ -90,6 +90,16 @@ pub(crate) fn read(mut b: Builder<'_>, file: &BytesContainer) -> Result<OpenedDo
         | F::TmdlFolder
         | F::DataflowFolder
         | F::FabricItemFolder { .. } => {
+            if matches!(format, F::Pbix { .. } | F::Pbit)
+                && file
+                    .data()
+                    .starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+            {
+                return Err(CoreError::Protected {
+                    format: format.label(),
+                    hint: "the file is protected by a sensitivity label (MIP / OLE2 encrypted container) and cannot be opened without decryption".into(),
+                });
+            }
             return Err(CoreError::Unsupported {
                 format: format.label(),
                 hint: format!(

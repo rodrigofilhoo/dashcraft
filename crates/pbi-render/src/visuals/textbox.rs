@@ -94,8 +94,19 @@ pub fn default_style(theme: &ThemeResolver) -> TextStyle {
 }
 
 /// Parses the visual's paragraphs (empty when there are none or the JSON is
-/// malformed).
+/// malformed). Dynamic DAX runs without evaluated data fall back to their static
+/// `value` text (or `"[Value]"`).
 pub fn paragraphs(theme: &ThemeResolver, visual: &Visual) -> Vec<Paragraph> {
+    paragraphs_with_values(theme, visual, &[])
+}
+
+/// Parses the visual's paragraphs, substituting pre-evaluated dynamic DAX value runs
+/// in encounter order.
+pub fn paragraphs_with_values(
+    theme: &ThemeResolver,
+    visual: &Visual,
+    dynamic_values: &[String],
+) -> Vec<Paragraph> {
     let Some(list) = pbi_pbir::objects::property(&visual.objects, "general", "paragraphs")
         .and_then(Value::as_array)
     else {
@@ -106,9 +117,10 @@ pub fn paragraphs(theme: &ThemeResolver, visual: &Visual) -> Vec<Paragraph> {
         .named_color("hyperlink")
         .unwrap_or(Color::rgb(0x00, 0x78, 0xD4));
     let mut budget = MAX_TEXT_CHARS;
+    let mut dyn_idx = 0usize;
     let mut out: Vec<Paragraph> = Vec::new();
     for p in list.iter().take(MAX_PARAGRAPHS) {
-        let Some(mut para) = paragraph(p, &base, link_color) else {
+        let Some(mut para) = paragraph(p, &base, link_color, dynamic_values, &mut dyn_idx) else {
             continue;
         };
         for run in &mut para.runs {
@@ -126,7 +138,13 @@ pub fn paragraphs(theme: &ThemeResolver, visual: &Visual) -> Vec<Paragraph> {
     out
 }
 
-fn paragraph(p: &Value, base: &TextStyle, link_color: Color) -> Option<Paragraph> {
+fn paragraph(
+    p: &Value,
+    base: &TextStyle,
+    link_color: Color,
+    dynamic_values: &[String],
+    dyn_idx: &mut usize,
+) -> Option<Paragraph> {
     let obj = p.as_object()?;
     let runs = obj
         .get("textRuns")
@@ -134,7 +152,7 @@ fn paragraph(p: &Value, base: &TextStyle, link_color: Color) -> Option<Paragraph
         .map(|runs| {
             runs.iter()
                 .take(MAX_RUNS)
-                .filter_map(|r| text_run(r, base, link_color))
+                .filter_map(|r| text_run(r, base, link_color, dynamic_values, dyn_idx))
                 .collect()
         })
         .unwrap_or_default();
@@ -166,13 +184,37 @@ fn paragraph(p: &Value, base: &TextStyle, link_color: Color) -> Option<Paragraph
     })
 }
 
-fn text_run(r: &Value, base: &TextStyle, link_color: Color) -> Option<TextRun> {
+fn text_run(
+    r: &Value,
+    base: &TextStyle,
+    link_color: Color,
+    dynamic_values: &[String],
+    dyn_idx: &mut usize,
+) -> Option<TextRun> {
     let obj = r.as_object()?;
-    let text = match obj.get("value") {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::Bool(b)) => b.to_string(),
-        _ => return None,
+    let is_dynamic = obj
+        .get("valueDefinition")
+        .and_then(|d| d.get("daxExpression"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let text = if is_dynamic {
+        let evaluated = dynamic_values.get(*dyn_idx).cloned();
+        *dyn_idx += 1;
+        match evaluated {
+            Some(s) => s,
+            None => obj
+                .get("value")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| "[Value]".to_owned(), str::to_owned),
+        }
+    } else {
+        match obj.get("value") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::Bool(b)) => b.to_string(),
+            _ => return None,
+        }
     };
     let url = obj
         .get("url")
@@ -546,7 +588,14 @@ pub fn layout(fonts: &FontBook, paragraphs: &[Paragraph], width: f64) -> Textbox
 
 /// Renders the textbox content (see the module docs).
 pub fn render(ctx: &VisualCtx<'_>) -> Option<Group> {
-    let paras = paragraphs(ctx.theme, ctx.visual);
+    let dynamic_values: Vec<String> = ctx
+        .data
+        .and_then(|r| r.as_ref().ok())
+        .and_then(|dv| dv.table.as_ref())
+        .and_then(|t| t.rows.first())
+        .map(|row| row.iter().map(|c| c.formatted.clone()).collect())
+        .unwrap_or_default();
+    let paras = paragraphs_with_values(ctx.theme, ctx.visual, &dynamic_values);
     let c = ctx.frame.content;
     if paras.is_empty() || c.width <= 0.0 || c.height <= 0.0 {
         return None;

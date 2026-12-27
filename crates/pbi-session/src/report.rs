@@ -111,6 +111,37 @@ pub struct ColumnRefresh {
     pub status: TableStatus,
 }
 
+fn is_zero(v: &usize) -> bool {
+    *v == 0
+}
+
+/// One cell-level evaluation or type-coercion error recorded during a table load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellLoadError {
+    pub row_index: usize,
+    pub column: String,
+    pub reason: String,
+    pub message: String,
+}
+
+/// Per-table summary of cell-level errors encountered during refresh.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableLoadErrors {
+    pub table: String,
+    pub error_row_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sample_errors: Vec<CellLoadError>,
+}
+
+/// Report of cell-level errors across loaded tables in the session.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadErrorReport {
+    pub tables: Vec<TableLoadErrors>,
+}
+
 /// Result of refreshing one table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,6 +153,9 @@ pub struct TableRefresh {
     /// Rows in the session after the refresh (previous data if the step
     /// failed).
     pub rows: usize,
+    /// Number of rows with one or more cell-level errors replaced by `NULL`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub error_rows: usize,
     /// Time spent loading or computing the table itself (calculated columns
     /// are timed separately), in milliseconds.
     pub duration_ms: u64,

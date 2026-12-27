@@ -171,6 +171,18 @@ pub(super) fn register(b: &mut Builder) {
     b.func("Duration.TotalHours", &["duration"], total_hours);
     b.func("Duration.TotalMinutes", &["duration"], total_minutes);
     b.func("Duration.TotalSeconds", &["duration"], total_seconds);
+    b.func("Duration.ToRecord", &["duration"], duration_to_record);
+    b.func(
+        "DateTime.FromFileTime",
+        &["fileTime"],
+        datetime_from_file_time,
+    );
+    b.func(
+        "DateTimeZone.FromFileTime",
+        &["fileTime"],
+        datetimezone_from_file_time,
+    );
+    register_relative_date_predicates(b);
     b.func("Date.ToText", &["date", "?options", "?culture"], to_text);
     b.func(
         "DateTime.ToText",
@@ -378,22 +390,61 @@ fn from_text_with(
     }
 }
 
-fn date_from_text(_: &Interp, args: &[Value]) -> Result<Value, MError> {
-    from_text_with(args, "Date", |t| parse_date(t).map(Value::Date))
+fn culture_tag_at(it: &Interp, args: &[Value], idx: usize) -> Result<Option<String>, MError> {
+    match arg(args, idx).plain() {
+        Value::Null => Ok(None),
+        Value::Text(t) => Ok(Some(t.to_string())),
+        Value::Record(r) => {
+            Ok(option(it, Some(r), "Culture")?.and_then(|v| v.as_text().map(str::to_owned)))
+        }
+        other => Err(convert_error(other, "Text")),
+    }
 }
 
-fn datetime_from_text(_: &Interp, args: &[Value]) -> Result<Value, MError> {
-    from_text_with(args, "DateTime", |t| parse_datetime(t).map(Value::DateTime))
+fn date_from_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let culture_tag = culture_tag_at(it, args, 1)?;
+    let culture = crate::culture::lookup_culture(culture_tag.as_deref())?;
+    from_text_with(args, "Date", |t| {
+        if culture_tag.is_some() {
+            crate::culture::parse_date_with_culture(t, culture)
+        } else {
+            parse_date(t)
+        }
+        .map(Value::Date)
+    })
+}
+
+fn datetime_from_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let culture_tag = culture_tag_at(it, args, 1)?;
+    let culture = crate::culture::lookup_culture(culture_tag.as_deref())?;
+    from_text_with(args, "DateTime", |t| {
+        if culture_tag.is_some() {
+            crate::culture::parse_datetime_with_culture(t, culture)
+        } else {
+            parse_datetime(t)
+        }
+        .map(Value::DateTime)
+    })
 }
 
 fn datetimezone_from_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let _ = culture_tag_at(it, args, 1)?;
     from_text_with(args, "DateTimeZone", |t| {
         parse_datetimezone(t, it.local_offset).map(Value::DateTimeZone)
     })
 }
 
-fn time_from_text(_: &Interp, args: &[Value]) -> Result<Value, MError> {
-    from_text_with(args, "Time", |t| parse_time(t).map(Value::Time))
+fn time_from_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let culture_tag = culture_tag_at(it, args, 1)?;
+    let culture = crate::culture::lookup_culture(culture_tag.as_deref())?;
+    from_text_with(args, "Time", |t| {
+        if culture_tag.is_some() {
+            crate::culture::parse_time_with_culture(t, culture)
+        } else {
+            parse_time(t)
+        }
+        .map(Value::Time)
+    })
 }
 
 fn duration_from_text(_: &Interp, args: &[Value]) -> Result<Value, MError> {
@@ -544,7 +595,14 @@ fn month_name(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     let Some(d) = name_date(arg(args, 0))? else {
         return Ok(Value::Null);
     };
-    let names = date_names(text_arg(args, 1, "")?);
+    let culture_arg = text_arg(args, 1, "")?;
+    if let Some(tag) = culture_arg
+        && let Ok(c) = crate::culture::lookup_culture(Some(tag))
+        && let Some(name) = crate::culture::month_name(d.month(), c)
+    {
+        return Ok(Value::text(name));
+    }
+    let names = date_names(culture_arg);
     let name = names.months.get(d.month0() as usize).copied().unwrap_or("");
     Ok(Value::text(name))
 }
@@ -553,9 +611,18 @@ fn day_of_week_name(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     let Some(d) = name_date(arg(args, 0))? else {
         return Ok(Value::Null);
     };
-    let names = date_names(text_arg(args, 1, "")?);
-    let day = d.weekday().num_days_from_sunday() as usize;
-    Ok(Value::text(names.days.get(day).copied().unwrap_or("")))
+    let culture_arg = text_arg(args, 1, "")?;
+    let day = d.weekday().num_days_from_sunday();
+    if let Some(tag) = culture_arg
+        && let Ok(c) = crate::culture::lookup_culture(Some(tag))
+        && let Some(name) = crate::culture::day_name(day, c)
+    {
+        return Ok(Value::text(name));
+    }
+    let names = date_names(culture_arg);
+    Ok(Value::text(
+        names.days.get(day as usize).copied().unwrap_or(""),
+    ))
 }
 
 fn num(n: impl Into<f64>) -> Value {
@@ -1038,15 +1105,42 @@ fn to_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     if v.is_null() {
         return Ok(Value::Null);
     }
-    let fmt = match arg(args, 1) {
-        Value::Null => None,
-        Value::Text(t) => Some(t.to_string()),
-        Value::Record(r) => {
-            option(it, Some(r), "Format")?.and_then(|f| f.as_text().map(str::to_owned))
-        }
+    let (fmt, culture_tag) = match arg(args, 1) {
+        Value::Null => (None, text_arg(args, 2, "ToText")?.map(str::to_owned)),
+        Value::Text(t) => (
+            Some(t.to_string()),
+            text_arg(args, 2, "ToText")?.map(str::to_owned),
+        ),
+        Value::Record(r) => (
+            option(it, Some(r), "Format")?.and_then(|f| f.as_text().map(str::to_owned)),
+            option(it, Some(r), "Culture")?.and_then(|c| c.as_text().map(str::to_owned)),
+        ),
         other => return Err(convert_error(other, "Text")),
     };
+    let culture = crate::culture::lookup_culture(culture_tag.as_deref())?;
     let Some(fmt) = fmt else {
+        if culture_tag.is_some() {
+            match v.plain() {
+                Value::Date(d) => {
+                    return Ok(Value::text(crate::culture::format_date_with_culture(
+                        *d, culture,
+                    )));
+                }
+                Value::Time(t) => {
+                    return Ok(Value::text(crate::culture::format_time_with_culture(
+                        *t, culture,
+                    )));
+                }
+                Value::DateTime(dt) => {
+                    return Ok(Value::text(format!(
+                        "{} {}",
+                        crate::culture::format_date_with_culture(dt.date(), culture),
+                        crate::culture::format_time_with_culture(dt.time(), culture),
+                    )));
+                }
+                _ => {}
+            }
+        }
         return Ok(value_to_text(v).map_or(Value::Null, Value::text));
     };
     if let Value::Duration(_) = v.plain() {
@@ -1058,6 +1152,306 @@ fn to_text(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     };
     let (date, time) = parts(v)?.unwrap_or((None, None));
     Ok(Value::text(format_datetime(date, time, offset, &fmt)))
+}
+
+fn duration_to_record(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let Some(d) = duration_arg(args)? else {
+        return Ok(Value::Null);
+    };
+    let days = d.num_days() as f64;
+    let rem_hours = (d.num_hours() % 24) as f64;
+    let rem_mins = (d.num_minutes() % 60) as f64;
+    let rem_secs = (d.num_seconds() % 60) as f64 + (d.subsec_nanos() as f64 / 1e9);
+    let fields = vec![
+        (std::sync::Arc::<str>::from("Days"), Value::Number(days)),
+        (std::sync::Arc::from("Hours"), Value::Number(rem_hours)),
+        (std::sync::Arc::from("Minutes"), Value::Number(rem_mins)),
+        (std::sync::Arc::from("Seconds"), Value::Number(rem_secs)),
+    ];
+    Ok(Value::Record(crate::value::RecordValue::from_pairs(
+        fields,
+    )?))
+}
+
+fn file_time_to_utc(file_time: i64) -> Option<DateTime<chrono::Utc>> {
+    // Windows FILETIME: 100-ns intervals since 1601-01-01T00:00:00Z.
+    // Difference between 1601-01-01 and 1970-01-01 in 100-ns ticks = 116_444_736_000_000_000.
+    const EPOCH_DIFF_TICKS: i128 = 116_444_736_000_000_000;
+    let unix_ticks = i128::from(file_time) - EPOCH_DIFF_TICKS;
+    let secs = i64::try_from(unix_ticks.div_euclid(10_000_000)).ok()?;
+    let nanos = u32::try_from(unix_ticks.rem_euclid(10_000_000) * 100).ok()?;
+    DateTime::from_timestamp(secs, nanos)
+}
+
+fn datetime_from_file_time(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let Some(ft) = int_arg(args, 0)? else {
+        return Ok(Value::Null);
+    };
+    let utc = file_time_to_utc(ft).ok_or_else(invalid_date)?;
+    Ok(Value::DateTime(
+        utc.with_timezone(&it.local_offset).naive_local(),
+    ))
+}
+
+fn datetimezone_from_file_time(it: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let Some(ft) = int_arg(args, 0)? else {
+        return Ok(Value::Null);
+    };
+    let utc = file_time_to_utc(ft).ok_or_else(invalid_date)?;
+    Ok(Value::DateTimeZone(utc.with_timezone(&it.local_offset)))
+}
+
+fn dyn_dt(
+    b: &mut Builder,
+    name: &'static str,
+    params: &[(&'static str, bool)],
+    f: impl Fn(&Interp, &[Value]) -> Result<Value, MError> + Send + Sync + 'static,
+) {
+    b.value(
+        name,
+        Value::Function(crate::value::FunctionValue::native(
+            name,
+            params,
+            crate::value::NativeImpl::Dyn(std::sync::Arc::new(f)),
+        )),
+    );
+}
+
+fn register_relative_date_predicates(b: &mut Builder) {
+    for (name, shift) in [
+        ("Date.IsInCurrentDay", 0i64),
+        ("Date.IsInPreviousDay", -1),
+        ("Date.IsInNextDay", 1),
+    ] {
+        dyn_dt(b, name, &[("dateTime", false)], move |it, args| {
+            let Some(d) = date_of(arg(args, 0))? else {
+                return Ok(Value::Null);
+            };
+            let today = it.now.with_timezone(&it.local_offset).date_naive();
+            Ok(Value::Logical(d == today + TimeDelta::days(shift)))
+        });
+    }
+    for (name, sign) in [("Date.IsInPreviousNDays", -1i64), ("Date.IsInNextNDays", 1)] {
+        dyn_dt(
+            b,
+            name,
+            &[("dateTime", false), ("days", false)],
+            move |it, args| {
+                let Some(d) = date_of(arg(args, 0))? else {
+                    return Ok(Value::Null);
+                };
+                let n = int_part(args, 1)?;
+                let today = it.now.with_timezone(&it.local_offset).date_naive();
+                let diff = (d - today).num_days() * sign;
+                Ok(Value::Logical(diff >= 1 && diff <= n))
+            },
+        );
+    }
+    for (name, shift) in [
+        ("Date.IsInCurrentWeek", 0i64),
+        ("Date.IsInPreviousWeek", -1),
+        ("Date.IsInNextWeek", 1),
+    ] {
+        dyn_dt(b, name, &[("dateTime", false)], move |it, args| {
+            let Some(d) = date_of(arg(args, 0))? else {
+                return Ok(Value::Null);
+            };
+            let today = it.now.with_timezone(&it.local_offset).date_naive();
+            let start = today - TimeDelta::days(i64::from(today.weekday().num_days_from_sunday()))
+                + TimeDelta::weeks(shift);
+            Ok(Value::Logical(
+                d >= start && d < start + TimeDelta::weeks(1),
+            ))
+        });
+    }
+    for (name, sign) in [
+        ("Date.IsInPreviousNWeeks", -1i64),
+        ("Date.IsInNextNWeeks", 1),
+    ] {
+        dyn_dt(
+            b,
+            name,
+            &[("dateTime", false), ("weeks", false)],
+            move |it, args| {
+                let Some(d) = date_of(arg(args, 0))? else {
+                    return Ok(Value::Null);
+                };
+                let n = int_part(args, 1)?;
+                let today = it.now.with_timezone(&it.local_offset).date_naive();
+                let cur_start =
+                    today - TimeDelta::days(i64::from(today.weekday().num_days_from_sunday()));
+                let (lo, hi) = if sign < 0 {
+                    (cur_start - TimeDelta::weeks(n), cur_start)
+                } else {
+                    (
+                        cur_start + TimeDelta::weeks(1),
+                        cur_start + TimeDelta::weeks(1 + n),
+                    )
+                };
+                Ok(Value::Logical(d >= lo && d < hi))
+            },
+        );
+    }
+    for (name, shift) in [
+        ("Date.IsInCurrentMonth", 0i32),
+        ("Date.IsInPreviousMonth", -1),
+        ("Date.IsInNextMonth", 1),
+    ] {
+        dyn_dt(b, name, &[("dateTime", false)], move |it, args| {
+            let Some(d) = date_of(arg(args, 0))? else {
+                return Ok(Value::Null);
+            };
+            let today = it.now.with_timezone(&it.local_offset).date_naive();
+            let ym = today.year() * 12 + (today.month() as i32 - 1) + shift;
+            let d_ym = d.year() * 12 + (d.month() as i32 - 1);
+            Ok(Value::Logical(d_ym == ym))
+        });
+    }
+    for (name, sign) in [
+        ("Date.IsInPreviousNMonths", -1i32),
+        ("Date.IsInNextNMonths", 1),
+    ] {
+        dyn_dt(
+            b,
+            name,
+            &[("dateTime", false), ("months", false)],
+            move |it, args| {
+                let Some(d) = date_of(arg(args, 0))? else {
+                    return Ok(Value::Null);
+                };
+                let n = int_part(args, 1)? as i32;
+                let today = it.now.with_timezone(&it.local_offset).date_naive();
+                let cur_ym = today.year() * 12 + (today.month() as i32 - 1);
+                let d_ym = d.year() * 12 + (d.month() as i32 - 1);
+                let diff = (d_ym - cur_ym) * sign;
+                Ok(Value::Logical(diff >= 1 && diff <= n))
+            },
+        );
+    }
+    for (name, shift) in [
+        ("Date.IsInCurrentQuarter", 0i32),
+        ("Date.IsInPreviousQuarter", -1),
+        ("Date.IsInNextQuarter", 1),
+    ] {
+        dyn_dt(b, name, &[("dateTime", false)], move |it, args| {
+            let Some(d) = date_of(arg(args, 0))? else {
+                return Ok(Value::Null);
+            };
+            let today = it.now.with_timezone(&it.local_offset).date_naive();
+            let yq = today.year() * 4 + (today.month0() as i32 / 3) + shift;
+            let d_yq = d.year() * 4 + (d.month0() as i32 / 3);
+            Ok(Value::Logical(d_yq == yq))
+        });
+    }
+    for (name, sign) in [
+        ("Date.IsInPreviousNQuarters", -1i32),
+        ("Date.IsInNextNQuarters", 1),
+    ] {
+        dyn_dt(
+            b,
+            name,
+            &[("dateTime", false), ("quarters", false)],
+            move |it, args| {
+                let Some(d) = date_of(arg(args, 0))? else {
+                    return Ok(Value::Null);
+                };
+                let n = int_part(args, 1)? as i32;
+                let today = it.now.with_timezone(&it.local_offset).date_naive();
+                let cur_yq = today.year() * 4 + (today.month0() as i32 / 3);
+                let d_yq = d.year() * 4 + (d.month0() as i32 / 3);
+                let diff = (d_yq - cur_yq) * sign;
+                Ok(Value::Logical(diff >= 1 && diff <= n))
+            },
+        );
+    }
+    for (name, shift) in [
+        ("Date.IsInCurrentYear", 0i32),
+        ("Date.IsInPreviousYear", -1),
+        ("Date.IsInNextYear", 1),
+    ] {
+        dyn_dt(b, name, &[("dateTime", false)], move |it, args| {
+            let Some(d) = date_of(arg(args, 0))? else {
+                return Ok(Value::Null);
+            };
+            let today = it.now.with_timezone(&it.local_offset).date_naive();
+            Ok(Value::Logical(d.year() == today.year() + shift))
+        });
+    }
+    for (name, sign) in [
+        ("Date.IsInPreviousNYears", -1i32),
+        ("Date.IsInNextNYears", 1),
+    ] {
+        dyn_dt(
+            b,
+            name,
+            &[("dateTime", false), ("years", false)],
+            move |it, args| {
+                let Some(d) = date_of(arg(args, 0))? else {
+                    return Ok(Value::Null);
+                };
+                let n = int_part(args, 1)? as i32;
+                let today = it.now.with_timezone(&it.local_offset).date_naive();
+                let diff = (d.year() - today.year()) * sign;
+                Ok(Value::Logical(diff >= 1 && diff <= n))
+            },
+        );
+    }
+    b.func("Date.IsInYearToDate", &["dateTime"], |it, args| {
+        let Some(d) = date_of(arg(args, 0))? else {
+            return Ok(Value::Null);
+        };
+        let today = it.now.with_timezone(&it.local_offset).date_naive();
+        Ok(Value::Logical(d.year() == today.year() && d <= today))
+    });
+
+    for (name, unit_secs, shift) in [
+        ("DateTime.IsInCurrentHour", 3600i64, 0i64),
+        ("DateTime.IsInPreviousHour", 3600, -1),
+        ("DateTime.IsInNextHour", 3600, 1),
+        ("DateTime.IsInCurrentMinute", 60, 0),
+        ("DateTime.IsInPreviousMinute", 60, -1),
+        ("DateTime.IsInNextMinute", 60, 1),
+        ("DateTime.IsInCurrentSecond", 1, 0),
+        ("DateTime.IsInPreviousSecond", 1, -1),
+        ("DateTime.IsInNextSecond", 1, 1),
+    ] {
+        dyn_dt(b, name, &[("dateTime", false)], move |it, args| {
+            let Some((Some(d), t_opt)) = parts(arg(args, 0))? else {
+                return Ok(Value::Null);
+            };
+            let dt = NaiveDateTime::new(d, t_opt.unwrap_or(NaiveTime::MIN));
+            let now_dt = it.now.with_timezone(&it.local_offset).naive_local();
+            let cur_bucket = now_dt.and_utc().timestamp().div_euclid(unit_secs) + shift;
+            let d_bucket = dt.and_utc().timestamp().div_euclid(unit_secs);
+            Ok(Value::Logical(d_bucket == cur_bucket))
+        });
+    }
+    for (name, unit_secs, sign, param) in [
+        ("DateTime.IsInPreviousNHours", 3600i64, -1i64, "hours"),
+        ("DateTime.IsInNextNHours", 3600, 1, "hours"),
+        ("DateTime.IsInPreviousNMinutes", 60, -1, "minutes"),
+        ("DateTime.IsInNextNMinutes", 60, 1, "minutes"),
+        ("DateTime.IsInPreviousNSeconds", 1, -1, "seconds"),
+        ("DateTime.IsInNextNSeconds", 1, 1, "seconds"),
+    ] {
+        dyn_dt(
+            b,
+            name,
+            &[("dateTime", false), (param, false)],
+            move |it, args| {
+                let Some((Some(d), t_opt)) = parts(arg(args, 0))? else {
+                    return Ok(Value::Null);
+                };
+                let n = int_part(args, 1)?;
+                let dt = NaiveDateTime::new(d, t_opt.unwrap_or(NaiveTime::MIN));
+                let now_dt = it.now.with_timezone(&it.local_offset).naive_local();
+                let cur_bucket = now_dt.and_utc().timestamp().div_euclid(unit_secs);
+                let d_bucket = dt.and_utc().timestamp().div_euclid(unit_secs);
+                let diff = (d_bucket - cur_bucket) * sign;
+                Ok(Value::Logical(diff >= 1 && diff <= n))
+            },
+        );
+    }
 }
 
 #[cfg(test)]

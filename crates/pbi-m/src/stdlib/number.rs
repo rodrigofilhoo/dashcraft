@@ -68,6 +68,34 @@ pub(super) fn register(b: &mut Builder) {
     b.func("Number.Exp", &["number"], exp);
     b.func("Number.Ln", &["number"], ln);
     b.func("Number.Log10", &["number"], log10);
+    b.func("Number.Log", &["number", "?base"], log_base);
+    b.func("Number.Sin", &["number"], |_, a| unary(a, f64::sin));
+    b.func("Number.Cos", &["number"], |_, a| unary(a, f64::cos));
+    b.func("Number.Tan", &["number"], |_, a| unary(a, f64::tan));
+    b.func("Number.Asin", &["number"], |_, a| unary(a, f64::asin));
+    b.func("Number.Acos", &["number"], |_, a| unary(a, f64::acos));
+    b.func("Number.Atan", &["number"], |_, a| unary(a, f64::atan));
+    b.func("Number.Atan2", &["y", "x"], |_, a| binary(a, f64::atan2));
+    b.func("Number.Sinh", &["number"], |_, a| unary(a, f64::sinh));
+    b.func("Number.Cosh", &["number"], |_, a| unary(a, f64::cosh));
+    b.func("Number.Tanh", &["number"], |_, a| unary(a, f64::tanh));
+    b.func("Number.Factorial", &["number"], factorial);
+    b.func(
+        "Number.Combinations",
+        &["setSize", "combinationSize"],
+        combinations,
+    );
+    b.func(
+        "Number.Permutations",
+        &["setSize", "permutationSize"],
+        permutations,
+    );
+    b.func("Number.Random", &[], |_, _| Ok(Value::Number(0.5)));
+    b.func("Number.RandomBetween", &["bottom", "top"], |_, a| {
+        let lo = req_num(a, 0)?;
+        let hi = req_num(a, 1)?;
+        Ok(Value::Number((lo + hi) * 0.5))
+    });
     b.func("Number.IsNaN", &["number"], is_nan);
     b.func("Number.IsEven", &["number"], is_even);
     b.func("Number.IsOdd", &["number"], is_odd);
@@ -102,7 +130,7 @@ pub(super) fn register(b: &mut Builder) {
         &["value", "?culture", "?roundingMode"],
         byte_from,
     );
-    b.func("Decimal.From", &["value", "?culture"], from);
+    b.func("Decimal.From", &["value", "?culture"], decimal_from);
     b.func("Double.From", &["value", "?culture"], from);
     b.func("Single.From", &["value", "?culture"], from);
     b.func(
@@ -110,7 +138,7 @@ pub(super) fn register(b: &mut Builder) {
         &["value", "?culture", "?roundingMode"],
         currency_from,
     );
-    b.func("Percentage.From", &["value", "?culture"], from);
+    b.func("Percentage.From", &["value", "?culture"], percentage_from);
     b.func("Logical.From", &["value"], logical_from);
     b.func("Logical.FromText", &["text"], logical_from_text);
     b.func("Logical.ToText", &["logicalValue"], logical_to_text);
@@ -134,21 +162,35 @@ fn number_or_null(
 }
 
 fn from(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let culture_tag = text_arg(args, 1, "Number.From")?;
+    if let Some(tag) = culture_tag {
+        let c = crate::culture::lookup_culture(Some(tag))?;
+        if let Value::Text(t) = arg(args, 0).plain() {
+            return crate::culture::parse_number_with_culture(t, c)
+                .map(Value::Number)
+                .ok_or_else(|| MError::data_format("We couldn't convert to Number."));
+        }
+    }
     to_number(arg(args, 0))
 }
 
 fn from_text(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let culture_tag = text_arg(args, 1, "Number.FromText")?;
+    let culture = crate::culture::lookup_culture(culture_tag)?;
     match text_arg(args, 0, "Number.FromText")? {
         None => Ok(Value::Null),
-        Some(t) => parse_number(t)
-            .map(Value::Number)
-            .ok_or_else(|| MError::Evaluation {
-                reason: "DataFormat.Error".into(),
-                message: "We couldn't convert to Number.".into(),
-                detail: Some(Box::new(Value::text(t))),
-                location: None,
-                fields: None,
-            }),
+        Some(t) => if culture_tag.is_some() {
+            crate::culture::parse_number_with_culture(t, culture).map(Value::Number)
+        } else {
+            parse_number(t).map(Value::Number)
+        }
+        .ok_or_else(|| MError::Evaluation {
+            reason: "DataFormat.Error".into(),
+            message: "We couldn't convert to Number.".into(),
+            detail: Some(Box::new(Value::text(t))),
+            location: None,
+            fields: None,
+        }),
     }
 }
 
@@ -326,7 +368,28 @@ fn custom_format(n: f64, fmt: &str) -> Result<String, MError> {
 
 fn to_text(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     let fmt = text_arg(args, 1, "Number.ToText")?.unwrap_or("");
-    number_or_null(args, |n| Ok(Value::text(format_number(n, fmt)?)))
+    let culture_tag = text_arg(args, 2, "Number.ToText")?;
+    let culture = crate::culture::lookup_culture(culture_tag)?;
+    if let Value::Decimal(d) = arg(args, 0).plain()
+        && fmt.is_empty()
+    {
+        let mut s = d.normalize().to_string();
+        if culture.decimal_sep != '.' {
+            s = s.replace('.', &culture.decimal_sep.to_string());
+        }
+        return Ok(Value::text(s));
+    }
+    number_or_null(args, |n| {
+        let mut s = format_number(n, fmt)?;
+        if culture_tag.is_some() && culture.decimal_sep != '.' {
+            // Swap '.' and ',' for decimal/thousands in formatted text when non-US culture is requested.
+            s = s
+                .replace(',', "\u{1}")
+                .replace('.', &culture.decimal_sep.to_string())
+                .replace('\u{1}', culture.thousands_sep);
+        }
+        Ok(Value::text(s))
+    })
 }
 
 /// Rounds to `digits` decimals breaking ties with an M `RoundingMode` (default `ToEven`).
@@ -344,16 +407,57 @@ fn digits_arg(args: &[Value]) -> Result<i32, MError> {
     Ok(int_arg(args, 1)?.map_or(0, |d| d.clamp(-308, 308) as i32))
 }
 
+fn rounding_mode_from_arg(
+    mode: Option<f64>,
+) -> Result<crate::value::decimal::RoundingMode, MError> {
+    use crate::value::decimal::RoundingMode;
+    match mode {
+        None => Ok(RoundingMode::ToEven),
+        Some(m) if m.fract() == 0.0 => match m as i64 {
+            0 => Ok(RoundingMode::Up),
+            1 => Ok(RoundingMode::Down),
+            2 => Ok(RoundingMode::AwayFromZero),
+            3 => Ok(RoundingMode::TowardZero),
+            4 => Ok(RoundingMode::ToEven),
+            _ => Err(MError::expression(format!(
+                "{m} is not a valid RoundingMode value."
+            ))),
+        },
+        Some(m) => Err(MError::expression(format!(
+            "{m} is not a valid RoundingMode value."
+        ))),
+    }
+}
+
 fn round(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     let digits = digits_arg(args)?;
     let mode = num_arg(args, 2)?;
+    if let Value::Decimal(d) = arg(args, 0).plain() {
+        let rm = rounding_mode_from_arg(mode)?;
+        return Ok(Value::Decimal(crate::value::decimal::decimal_round_digits(
+            *d, digits, rm,
+        )));
+    }
     number_or_null(args, |n| {
         Ok(Value::Number(round_with_mode(n, digits, mode)?))
     })
 }
 
 fn round_directed(args: &[Value], rounding: Rounding) -> Result<Value, MError> {
+    use crate::value::decimal::{RoundingMode, decimal_round_digits};
     let digits = digits_arg(args)?;
+    if let Value::Decimal(d) = arg(args, 0).plain() {
+        let rm = match rounding {
+            Rounding::Ceiling => RoundingMode::Up,
+            Rounding::Floor => RoundingMode::Down,
+            Rounding::AwayFromZero | Rounding::HalfAwayFromZero => RoundingMode::AwayFromZero,
+            Rounding::TowardZero | Rounding::HalfTowardZero => RoundingMode::TowardZero,
+            Rounding::HalfEven => RoundingMode::ToEven,
+            Rounding::HalfUp => RoundingMode::Up,
+            Rounding::HalfDown => RoundingMode::Down,
+        };
+        return Ok(Value::Decimal(decimal_round_digits(*d, digits, rm)));
+    }
     number_or_null(args, |n| {
         Ok(Value::Number(round_number(n, digits, rounding)))
     })
@@ -455,6 +559,67 @@ fn log10(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     unary(args, f64::log10)
 }
 
+fn log_base(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    let base = num_arg(args, 1)?.unwrap_or(std::f64::consts::E);
+    unary(args, |n| n.log(base))
+}
+
+fn factorial(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    number_or_null(args, |n| {
+        if n < 0.0 || n.fract() != 0.0 {
+            return Err(MError::expression(
+                "Number.Factorial requires a non-negative integer.",
+            ));
+        }
+        let k = n as u64;
+        let mut acc = 1.0_f64;
+        for i in 2..=k.min(171) {
+            acc *= i as f64;
+        }
+        Ok(Value::Number(acc))
+    })
+}
+
+fn combinations(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    match (num_arg(args, 0)?, num_arg(args, 1)?) {
+        (Some(n), Some(k)) => {
+            if n < 0.0 || k < 0.0 || k > n || n.fract() != 0.0 || k.fract() != 0.0 {
+                return Err(MError::expression(
+                    "Invalid arguments for Number.Combinations.",
+                ));
+            }
+            let n = n as u64;
+            let k = (k as u64).min(n - k as u64);
+            let mut res = 1.0_f64;
+            for i in 0..k {
+                res = res * ((n - i) as f64) / ((i + 1) as f64);
+            }
+            Ok(Value::Number(res.round()))
+        }
+        _ => Ok(Value::Null),
+    }
+}
+
+fn permutations(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    match (num_arg(args, 0)?, num_arg(args, 1)?) {
+        (Some(n), Some(k)) => {
+            if n < 0.0 || k < 0.0 || k > n || n.fract() != 0.0 || k.fract() != 0.0 {
+                return Err(MError::expression(
+                    "Invalid arguments for Number.Permutations.",
+                ));
+            }
+            let n = n as u64;
+            let k = k as u64;
+            let mut res = 1.0_f64;
+            for i in 0..k {
+                res *= (n - i) as f64;
+            }
+            Ok(Value::Number(res))
+        }
+        _ => Ok(Value::Null),
+    }
+}
+
 fn is_nan(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     Ok(Value::Logical(req_num(args, 0)?.is_nan()))
 }
@@ -498,9 +663,54 @@ fn byte_from(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     integer_from(args, Facet::Byte)
 }
 
+fn decimal_from(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    use crate::value::decimal::{Decimal, decimal_from_f64};
+    match arg(args, 0).plain() {
+        Value::Null => Ok(Value::Null),
+        Value::Decimal(d) => Ok(Value::Decimal(*d)),
+        Value::Number(n) => decimal_from_f64(*n)
+            .map(Value::Decimal)
+            .ok_or_else(|| MError::data_format("We couldn't convert to Decimal.")),
+        Value::Text(t) => Decimal::parse(t)
+            .map(Value::Decimal)
+            .ok_or_else(|| MError::data_format("We couldn't convert to Number.")),
+        other => match to_number(other)? {
+            Value::Decimal(d) => Ok(Value::Decimal(d)),
+            Value::Number(n) => Ok(decimal_from_f64(n).map_or(Value::Number(n), Value::Decimal)),
+            v => Ok(v),
+        },
+    }
+}
+
+fn percentage_from(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    match arg(args, 0).plain() {
+        Value::Null => Ok(Value::Null),
+        Value::Text(t) => {
+            let trimmed = t.trim();
+            if let Some(num_part) = trimmed.strip_suffix('%') {
+                let n = parse_number(num_part.trim())
+                    .ok_or_else(|| MError::data_format("We couldn't convert to Number."))?;
+                Ok(Value::Number(n / 100.0))
+            } else {
+                to_number(arg(args, 0))
+            }
+        }
+        other => to_number(other),
+    }
+}
+
 fn currency_from(_: &Interp, args: &[Value]) -> Result<Value, MError> {
+    use crate::value::decimal::{decimal_from_f64, decimal_round_digits};
+    let rm = rounding_mode_from_arg(num_arg(args, 2)?)?;
     match to_number(arg(args, 0))? {
-        Value::Number(n) => Ok(Value::Number(round_with_mode(n, 4, num_arg(args, 2)?)?)),
+        Value::Decimal(d) => Ok(Value::Decimal(decimal_round_digits(d, 4, rm))),
+        Value::Number(n) => {
+            if let Some(d) = decimal_from_f64(n) {
+                Ok(Value::Decimal(decimal_round_digits(d, 4, rm)))
+            } else {
+                Ok(Value::Number(round_with_mode(n, 4, num_arg(args, 2)?)?))
+            }
+        }
         other => Ok(other),
     }
 }

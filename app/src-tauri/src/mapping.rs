@@ -8,10 +8,10 @@
 use pbi_core::OpenedDocument;
 use pbi_core::detect::{self, Confidence, Detection};
 use pbi_model::{
-    Annotation, Cardinality, ColumnKind, Condition, CrossFilter, DatasetReference, Diagnostic,
-    ExpressionKind, FieldExpr, Filter, Literal, LiteralValue, Model, ModelStatus, ObjectId,
-    ObjectKind, Origin, PartitionSource, Projection, PropertyBag, Report, Severity, TableKind,
-    Visual, dax_column_ref, dax_measure_ref, dax_table_ref,
+    Annotation, Cardinality, ColumnKind, ComparisonKind, Condition, CrossFilter, DatasetReference,
+    Diagnostic, ExpressionKind, FieldExpr, Filter, FilterKind, Literal, LiteralValue, Model,
+    ModelStatus, ObjectId, ObjectKind, Origin, PartitionSource, Projection, PropValue, PropertyBag,
+    Report, Severity, TableKind, Visual, dax_column_ref, dax_measure_ref, dax_table_ref,
 };
 use serde_json::Value;
 
@@ -139,6 +139,7 @@ pub(crate) fn summary(opened: &OpenedDocument, doc_id: &str, info: &PathInfo) ->
         diagnostics: diagnostic_counts(&doc.diagnostics),
         cache: None,
         on_open: OpenLoad::None,
+        has_disk_path: opened.container.root_dir().is_some(),
     }
 }
 
@@ -398,6 +399,78 @@ fn report(r: &Report) -> ReportDto {
             custom_theme: r.theme.custom_theme.as_ref().map(|t| t.name.clone()),
             ..ReportThemeDto::default()
         },
+        filter_sort_order: filter_sort_order_str(&r.extra),
+    }
+}
+
+fn page_binding_dto(p: &pbi_model::Page) -> PageBindingDto {
+    let binding = p
+        .extra
+        .get("pageBinding")
+        .map(pbi_model::PropValue::to_json);
+    let page_type = p.extra.get("type").and_then(pbi_model::PropValue::as_str);
+    let b_type = binding
+        .as_ref()
+        .and_then(|b| b.get("type"))
+        .and_then(Value::as_str)
+        .or(page_type)
+        .unwrap_or("Default");
+    let binding_type = if b_type.eq_ignore_ascii_case("Tooltip") {
+        "tooltip"
+    } else if b_type.eq_ignore_ascii_case("Drillthrough") {
+        "drillthrough"
+    } else {
+        "normal"
+    }
+    .to_owned();
+    let cross_report = binding
+        .as_ref()
+        .and_then(|b| b.get("referenceScope"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("CrossReport"));
+    let keep_all_filters = !binding
+        .as_ref()
+        .and_then(|b| b.get("acceptsFilterContext"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.eq_ignore_ascii_case("None"));
+    let bound_filters: Vec<&str> = binding
+        .as_ref()
+        .and_then(|b| b.get("parameters"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.get("boundFilter").and_then(Value::as_str))
+        .collect();
+    let fields = p
+        .filters
+        .iter()
+        .filter(|f| {
+            f.how_created.as_deref().is_some_and(|h| {
+                h.eq_ignore_ascii_case("Drillthrough") || h.eq_ignore_ascii_case("Tooltip")
+            }) || bound_filters.contains(&f.name.as_str())
+        })
+        .filter_map(|f| {
+            let fe = f.field.as_ref()?;
+            match fe {
+                FieldExpr::Column { entity, property } => Some(PageBindingFieldDto {
+                    table: entity.clone(),
+                    field: property.clone(),
+                    field_kind: "column".to_owned(),
+                }),
+                FieldExpr::Measure { entity, property } => Some(PageBindingFieldDto {
+                    table: entity.clone(),
+                    field: property.clone(),
+                    field_kind: "measure".to_owned(),
+                }),
+                _ => None,
+            }
+        })
+        .collect();
+    PageBindingDto {
+        binding_type,
+        cross_report,
+        keep_all_filters,
+        fields,
     }
 }
 
@@ -414,16 +487,180 @@ fn page(p: &pbi_model::Page) -> PageDto {
         height: finite(p.height),
         hidden: p.is_hidden,
         display_option: p.display_option.as_str().to_owned(),
+        binding: page_binding_dto(p),
         filters: p
             .filters
             .iter()
             .map(|f| filter(f, FilterScope::Page))
             .collect(),
-        visuals: p.visuals.iter().map(visual).collect(),
+        visuals: p.visuals.iter().map(|v| visual(p, v)).collect(),
+        filter_sort_order: filter_sort_order_str(&p.extra),
     }
 }
 
-fn visual(v: &Visual) -> VisualDto {
+fn literal_str_prop(root: &Value, card: &str, prop: &str) -> Option<String> {
+    let raw = root
+        .get(card)?
+        .as_array()?
+        .first()?
+        .get("properties")?
+        .get(prop)?
+        .pointer("/expr/Literal/Value")?
+        .as_str()?;
+    match Literal::new(raw).value().ok()? {
+        LiteralValue::Text(s) => Some(s),
+        _ => None,
+    }
+}
+
+fn literal_bool_prop(root: &Value, card: &str, prop: &str) -> Option<bool> {
+    let raw = root
+        .get(card)?
+        .as_array()?
+        .first()?
+        .get("properties")?
+        .get(prop)?
+        .pointer("/expr/Literal/Value")?
+        .as_str()?;
+    match Literal::new(raw).value().ok()? {
+        LiteralValue::Boolean(b) => Some(b),
+        _ => None,
+    }
+}
+
+fn visual_action_dto(v: &Visual) -> Option<VisualActionDto> {
+    let root = if v.container_objects.get("visualLink").is_some() {
+        &v.container_objects
+    } else if v.objects.get("visualLink").is_some() {
+        &v.objects
+    } else {
+        return None;
+    };
+    let enabled = literal_bool_prop(root, "visualLink", "show").unwrap_or(true);
+    let action_type =
+        literal_str_prop(root, "visualLink", "type").unwrap_or_else(|| "Back".to_owned());
+    let target_page = literal_str_prop(root, "visualLink", "navigationSection")
+        .or_else(|| literal_str_prop(root, "visualLink", "drillthroughSection"));
+    let bookmark_id = literal_str_prop(root, "visualLink", "bookmark");
+    let web_url = literal_str_prop(root, "visualLink", "webUrl");
+    let tooltip = literal_str_prop(root, "visualLink", "tooltip");
+    Some(VisualActionDto {
+        enabled,
+        action_type,
+        target_page,
+        bookmark_id,
+        web_url,
+        tooltip,
+    })
+}
+
+fn visual_tooltip_dto(v: &Visual) -> Option<VisualTooltipDto> {
+    let root = if v.container_objects.get("visualTooltip").is_some() {
+        &v.container_objects
+    } else if v.objects.get("visualTooltip").is_some() {
+        &v.objects
+    } else {
+        return None;
+    };
+    let show = literal_bool_prop(root, "visualTooltip", "show").unwrap_or(true);
+    let kind = literal_str_prop(root, "visualTooltip", "type");
+    let tooltip_page = literal_str_prop(root, "visualTooltip", "section");
+    let mode = if !show {
+        "off"
+    } else if kind
+        .as_deref()
+        .is_some_and(|k| k.eq_ignore_ascii_case("ReportPage") || k.eq_ignore_ascii_case("Canvas"))
+    {
+        "reportPage"
+    } else {
+        "default"
+    }
+    .to_owned();
+    Some(VisualTooltipDto { mode, tooltip_page })
+}
+
+fn visual_paragraphs_dto(v: &Visual) -> Vec<TextParagraphDto> {
+    if v.visual_type != "textbox" {
+        return Vec::new();
+    }
+    let Some(list) = v
+        .objects
+        .pointer("/general/0/properties/paragraphs")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|p| {
+            let obj = p.as_object()?;
+            let text_runs = obj
+                .get("textRuns")
+                .and_then(Value::as_array)
+                .map(|runs| {
+                    runs.iter()
+                        .filter_map(|r| {
+                            let ro = r.as_object()?;
+                            let ts = ro.get("textStyle").and_then(Value::as_object);
+                            let ts_str = |k: &str| {
+                                ts.and_then(|m| m.get(k))
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            };
+                            let val_def = ro.get("valueDefinition").and_then(Value::as_object);
+                            Some(TextRunDto {
+                                value: ro
+                                    .get("value")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                url: ro.get("url").and_then(Value::as_str).map(str::to_owned),
+                                font_family: ts_str("fontFamily"),
+                                font_size: ts_str("fontSize"),
+                                font_weight: ts_str("fontWeight"),
+                                font_style: ts_str("fontStyle"),
+                                text_decoration: ts_str("textDecoration"),
+                                color: ts_str("color"),
+                                dax_expression: val_def
+                                    .and_then(|d| d.get("daxExpression"))
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned),
+                                format_string: val_def
+                                    .and_then(|d| d.get("formatString"))
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(TextParagraphDto {
+                text_runs,
+                horizontal_text_alignment: obj
+                    .get("horizontalTextAlignment")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                list_type: obj
+                    .get("listType")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                indent_level: obj
+                    .get("indentLevel")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+            })
+        })
+        .collect()
+}
+
+fn filter_sort_order_str(extra: &PropertyBag) -> String {
+    extra
+        .get("filterSortOrder")
+        .and_then(PropValue::as_str)
+        .unwrap_or("Ascending")
+        .to_owned()
+}
+
+fn visual(p: &pbi_model::Page, v: &Visual) -> VisualDto {
     VisualDto {
         id: id(v.id),
         name: v.name.clone(),
@@ -442,13 +679,29 @@ fn visual(v: &Visual) -> VisualDto {
             height: finite(v.position.height),
         },
         hidden: v.is_hidden,
+        effectively_hidden: p.effectively_hidden(&v.name),
+        tab_order: v.position.tab_order,
         parent_group: v.parent_group_name.clone(),
+        drill_filter_other_visuals: v
+            .extra
+            .get("drillFilterOtherVisuals")
+            .and_then(pbi_model::PropValue::as_bool)
+            .unwrap_or(false),
         fields: v.projections.iter().map(field).collect(),
         filters: v
             .filters
             .iter()
             .map(|f| filter(f, FilterScope::Visual))
             .collect(),
+        filter_sort_order: filter_sort_order_str(&v.extra),
+        sync_group: v.sync_group().map(|sg| SyncGroupDto {
+            group_name: sg.group_name,
+            field_changes: sg.field_changes,
+            filter_changes: sg.filter_changes,
+        }),
+        action: visual_action_dto(v),
+        tooltip_config: visual_tooltip_dto(v),
+        paragraphs: visual_paragraphs_dto(v),
     }
 }
 
@@ -573,17 +826,290 @@ fn format_literal(l: &Literal) -> String {
     }
 }
 
+fn literal_to_json(l: &Literal) -> Value {
+    match l.value() {
+        Ok(LiteralValue::Text(s)) => Value::String(s),
+        Ok(LiteralValue::Integer(i)) => Value::Number(i.into()),
+        Ok(LiteralValue::Double(f) | LiteralValue::Decimal(f)) => {
+            serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number)
+        }
+        Ok(LiteralValue::Boolean(b)) => Value::Bool(b),
+        Ok(LiteralValue::DateTime(s)) => Value::String(s),
+        Ok(LiteralValue::Null) => Value::Null,
+        Err(_) => Value::String(l.raw.clone()),
+    }
+}
+
+fn extract_advanced_clause(cond: &Condition, depth: usize) -> Option<FilterAdvancedClauseDto> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    match cond {
+        Condition::Comparison { kind, right, .. } => {
+            let lit = match right {
+                FieldExpr::Literal(l) => Some(l),
+                _ => None,
+            };
+            let operator = match (kind, lit.and_then(|l| l.value().ok())) {
+                (ComparisonKind::Equal, Some(LiteralValue::Null)) => "isBlank",
+                (ComparisonKind::Equal, Some(LiteralValue::Text(s))) if s.is_empty() => {
+                    "isEmptyString"
+                }
+                (ComparisonKind::Equal, _) => "is",
+                (ComparisonKind::LessThan, _) => "lessThan",
+                (ComparisonKind::LessThanOrEqual, _) => "lessThanOrEqual",
+                (ComparisonKind::GreaterThan, _) => "greaterThan",
+                (ComparisonKind::GreaterThanOrEqual, _) => "greaterThanOrEqual",
+            };
+            let value = match operator {
+                "isBlank" | "isEmptyString" => None,
+                _ => lit.map(literal_to_json),
+            };
+            Some(FilterAdvancedClauseDto {
+                operator: operator.to_owned(),
+                value,
+            })
+        }
+        Condition::Contains { right, .. } => Some(FilterAdvancedClauseDto {
+            operator: "contains".to_owned(),
+            value: match right {
+                FieldExpr::Literal(l) => Some(literal_to_json(l)),
+                _ => None,
+            },
+        }),
+        Condition::StartsWith { right, .. } => Some(FilterAdvancedClauseDto {
+            operator: "startsWith".to_owned(),
+            value: match right {
+                FieldExpr::Literal(l) => Some(literal_to_json(l)),
+                _ => None,
+            },
+        }),
+        Condition::Not(inner) => match inner.as_ref() {
+            Condition::Comparison { kind, right, .. } => {
+                let lit = match right {
+                    FieldExpr::Literal(l) => Some(l),
+                    _ => None,
+                };
+                let operator = match (kind, lit.and_then(|l| l.value().ok())) {
+                    (ComparisonKind::Equal, Some(LiteralValue::Null)) => "isNotBlank",
+                    (ComparisonKind::Equal, Some(LiteralValue::Text(s))) if s.is_empty() => {
+                        "isNotEmptyString"
+                    }
+                    (ComparisonKind::Equal, _) => "isNot",
+                    _ => return None,
+                };
+                let value = match operator {
+                    "isNotBlank" | "isNotEmptyString" => None,
+                    _ => lit.map(literal_to_json),
+                };
+                Some(FilterAdvancedClauseDto {
+                    operator: operator.to_owned(),
+                    value,
+                })
+            }
+            Condition::Contains { right, .. } => Some(FilterAdvancedClauseDto {
+                operator: "doesNotContain".to_owned(),
+                value: match right {
+                    FieldExpr::Literal(l) => Some(literal_to_json(l)),
+                    _ => None,
+                },
+            }),
+            Condition::StartsWith { right, .. } => Some(FilterAdvancedClauseDto {
+                operator: "doesNotStartWith".to_owned(),
+                value: match right {
+                    FieldExpr::Literal(l) => Some(literal_to_json(l)),
+                    _ => None,
+                },
+            }),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn filter_field_parts(fe: &FieldExpr) -> (Option<String>, Option<String>, Option<String>) {
+    match fe {
+        FieldExpr::Column { entity, property } => (
+            Some(entity.clone()),
+            Some(property.clone()),
+            Some("column".to_owned()),
+        ),
+        FieldExpr::Measure { entity, property } => (
+            Some(entity.clone()),
+            Some(property.clone()),
+            Some("measure".to_owned()),
+        ),
+        FieldExpr::Aggregation { expr, .. } => {
+            let (t, p, _) = filter_field_parts(expr);
+            (t, p, Some("aggregation".to_owned()))
+        }
+        FieldExpr::HierarchyLevel { entity, level, .. } => (
+            Some(entity.clone()),
+            Some(level.clone()),
+            Some("hierarchyLevel".to_owned()),
+        ),
+        FieldExpr::Unknown(v) => {
+            if let Some(hl) = v.get("HierarchyLevel") {
+                let entity = hl
+                    .pointer("/Expression/Hierarchy/Expression/SourceRef/Entity")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let level = hl.get("Level").and_then(Value::as_str).map(str::to_owned);
+                (entity, level, Some("hierarchyLevel".to_owned()))
+            } else {
+                (None, None, None)
+            }
+        }
+        FieldExpr::Literal(_) => (None, None, None),
+    }
+}
+
+fn filter_config(f: &Filter) -> Option<FilterConfigDto> {
+    let mut cfg = FilterConfigDto {
+        values: Vec::new(),
+        inverted: f.is_inverted_selection_mode,
+        logical: None,
+        clauses: Vec::new(),
+        is_top: None,
+        item_count: None,
+        order_by_table: None,
+        order_by_field: None,
+        order_by_kind: None,
+        qualifier: None,
+        count: None,
+        unit: None,
+        include_today: None,
+        anchor: None,
+    };
+    match f.kind {
+        FilterKind::Categorical | FilterKind::Include | FilterKind::Exclude => {
+            if let Some(cond) = &f.condition {
+                let (inner, inv) = match cond {
+                    Condition::Not(inner) => (inner.as_ref(), true),
+                    other => (other, false),
+                };
+                if let Condition::In { values, .. } = inner {
+                    cfg.inverted = inv;
+                    cfg.values = values
+                        .iter()
+                        .filter_map(|row| row.first().map(literal_to_json))
+                        .collect();
+                }
+            }
+            Some(cfg)
+        }
+        FilterKind::Advanced => {
+            if let Some(cond) = &f.condition {
+                match cond {
+                    Condition::And(a, b) => {
+                        cfg.logical = Some("and".to_owned());
+                        if let Some(c) = extract_advanced_clause(a, 0) {
+                            cfg.clauses.push(c);
+                        }
+                        if let Some(c) = extract_advanced_clause(b, 0) {
+                            cfg.clauses.push(c);
+                        }
+                    }
+                    Condition::Or(a, b) => {
+                        cfg.logical = Some("or".to_owned());
+                        if let Some(c) = extract_advanced_clause(a, 0) {
+                            cfg.clauses.push(c);
+                        }
+                        if let Some(c) = extract_advanced_clause(b, 0) {
+                            cfg.clauses.push(c);
+                        }
+                    }
+                    other => {
+                        cfg.logical = Some("and".to_owned());
+                        if let Some(c) = extract_advanced_clause(other, 0) {
+                            cfg.clauses.push(c);
+                        }
+                    }
+                }
+            }
+            Some(cfg)
+        }
+        FilterKind::TopN | FilterKind::VisualTopN => {
+            if let Some(sub_q) = f.raw.pointer("/filter/From/0/Expression/Subquery/Query") {
+                cfg.item_count = sub_q.get("Top").and_then(Value::as_i64);
+                if let Some(ob) = sub_q.pointer("/OrderBy/0") {
+                    cfg.is_top = ob.get("Direction").and_then(Value::as_i64).map(|d| d == 2);
+                    if let Some(expr) = ob.get("Expression") {
+                        let (kind, node) = if let Some(m) = expr.get("Measure") {
+                            ("measure", m)
+                        } else if let Some(c) = expr.get("Column") {
+                            ("column", c)
+                        } else if let Some(a) = expr.get("Aggregation") {
+                            let inner = a
+                                .get("Expression")
+                                .and_then(|e| e.get("Column"))
+                                .unwrap_or(a);
+                            ("column", inner)
+                        } else {
+                            ("measure", expr)
+                        };
+                        cfg.order_by_kind = Some(kind.to_owned());
+                        cfg.order_by_field = node
+                            .get("Property")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        if let Some(src) = node
+                            .pointer("/Expression/SourceRef/Source")
+                            .and_then(Value::as_str)
+                            && let Some(from) = sub_q.get("From").and_then(Value::as_array)
+                        {
+                            cfg.order_by_table = from
+                                .iter()
+                                .find(|s| s.get("Name").and_then(Value::as_str) == Some(src))
+                                .and_then(|s| s.get("Entity").and_then(Value::as_str))
+                                .map(str::to_owned);
+                        }
+                    }
+                }
+            }
+            Some(cfg)
+        }
+        FilterKind::RelativeDate | FilterKind::RelativeTime => {
+            cfg.qualifier = Some("last".to_owned());
+            cfg.count = Some(1);
+            cfg.unit = Some(
+                if f.kind == FilterKind::RelativeTime {
+                    "hour"
+                } else {
+                    "day"
+                }
+                .to_owned(),
+            );
+            cfg.include_today = Some(false);
+            cfg.anchor = Some("today".to_owned());
+            Some(cfg)
+        }
+        _ => None,
+    }
+}
+
 fn filter(f: &Filter, scope: FilterScope) -> FilterDto {
+    let (table, field_name, field_kind) = f
+        .field
+        .as_ref()
+        .map_or((None, None, None), filter_field_parts);
     FilterDto {
         id: id(f.id),
         name: f.name.clone(),
         scope,
         display_name: non_empty(f.display_name.as_deref()),
         field: f.field.as_ref().map(format_field),
+        table,
+        field_name,
+        field_kind,
         filter_type: f.kind.as_str().to_owned(),
         summary: filter_summary(f),
         hidden: f.is_hidden_in_view_mode,
         locked: f.is_locked_in_view_mode,
+        ordinal: f.ordinal,
+        require_single_select: f.require_single_select,
+        is_inverted_selection_mode: f.is_inverted_selection_mode,
+        config: filter_config(f),
     }
 }
 

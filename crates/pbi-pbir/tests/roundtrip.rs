@@ -10,8 +10,8 @@ use pbi_pbir::json::first_difference;
 use pbi_pbir::theme::ThemeJson;
 use pbi_pbir::{
     DefinitionPbir, MemoryFileSource, PageJson, PagesJson, PbirFileKind, Platform,
-    ReportExtensionsJson, ReportJson, VersionJson, VisualContainerJson, read_pbir, to_report_ast,
-    visual_to_pbir, write_pbir,
+    ReportExtensionsJson, ReportJson, VersionJson, VisualContainerJson,
+    VisualContainerMobileStateJson, read_pbir, to_report_ast, visual_to_pbir, write_pbir,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -47,6 +47,7 @@ fn every_fixture_json_file_round_trips_through_its_typed_struct() {
                 PbirFileKind::ReportExtensions => retyped::<ReportExtensionsJson>(&original),
                 PbirFileKind::Page { .. } => retyped::<PageJson>(&original),
                 PbirFileKind::Visual { .. } => retyped::<VisualContainerJson>(&original),
+                PbirFileKind::Mobile { .. } => retyped::<VisualContainerMobileStateJson>(&original),
                 PbirFileKind::Other if path.starts_with("StaticResources/") => {
                     retyped::<ThemeJson>(&original)
                 }
@@ -320,4 +321,109 @@ fn visual_to_pbir_round_trips_every_acme_visual_and_groups() {
         serde_json::to_value(visual_to_pbir(p1.visual("child1").unwrap()).unwrap()).unwrap();
     pretty_assertions::assert_eq!(rebuilt_group, group_json);
     pretty_assertions::assert_eq!(rebuilt_child, child_json);
+}
+
+#[test]
+fn mobile_json_round_trips_byte_identical_and_omits_when_cleared() {
+    let visual_bytes = r#"{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.13.0/schema.json",
+  "name": "v1",
+  "position": {
+    "x": 10,
+    "y": 20,
+    "z": 1000,
+    "height": 200,
+    "width": 300
+  },
+  "visual": {
+    "visualType": "card"
+  }
+}"#;
+    let mobile_bytes = r#"{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainerMobileState/2.7.0/schema.json",
+  "position": {
+    "x": 0.0,
+    "y": 0,
+    "z": 1000,
+    "height": 120,
+    "width": 324,
+    "tabOrder": 1
+  },
+  "objects": {
+    "labels": [
+      {
+        "properties": {
+          "fontSize": {
+            "expr": {
+              "Literal": {
+                "Value": "14D"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "visualContainerObjects": {
+    "title": [
+      {
+        "properties": {
+          "show": {
+            "expr": {
+              "Literal": {
+                "Value": "true"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "customMobileExtra": "preserved"
+}"#;
+    let src: MemoryFileSource = [
+        ("definition/report.json", "{}"),
+        (
+            "definition/pages/p1/page.json",
+            r#"{"name":"p1","displayName":"P1"}"#,
+        ),
+        ("definition/pages/p1/visuals/v1/visual.json", visual_bytes),
+        ("definition/pages/p1/visuals/v1/mobile.json", mobile_bytes),
+    ]
+    .into_iter()
+    .collect();
+
+    let mut pbir = read_pbir(&src).unwrap();
+    let (ast, diags) = to_report_ast(&pbir);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    let v1 = ast.pages[0].visual("v1").unwrap();
+    let mobile = v1.mobile.as_ref().expect("mobile.json should be parsed");
+    assert_eq!(mobile.position.width, 324.0);
+    assert_eq!(mobile.position.height, 120.0);
+    assert_eq!(mobile.position.tab_order, Some(1));
+    assert_eq!(
+        mobile
+            .extra
+            .get("customMobileExtra")
+            .and_then(|v| v.as_str()),
+        Some("preserved")
+    );
+
+    // Unedited write_pbir must be byte-identical for mobile.json.
+    let written: std::collections::HashMap<String, Vec<u8>> =
+        write_pbir(&pbir).into_iter().collect();
+    assert_eq!(
+        std::str::from_utf8(&written["definition/pages/p1/visuals/v1/mobile.json"]).unwrap(),
+        mobile_bytes
+    );
+
+    // Clearing visual.mobile omits mobile.json while keeping visual.json.
+    pbir.pages[0].visuals[0].mobile = None;
+    let after_clear: std::collections::HashMap<String, Vec<u8>> =
+        write_pbir(&pbir).into_iter().collect();
+    assert!(!after_clear.contains_key("definition/pages/p1/visuals/v1/mobile.json"));
+    assert_eq!(
+        std::str::from_utf8(&after_clear["definition/pages/p1/visuals/v1/visual.json"]).unwrap(),
+        visual_bytes
+    );
 }

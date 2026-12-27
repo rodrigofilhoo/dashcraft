@@ -318,3 +318,373 @@ async fn local_connectors_recent_sources_and_triple_refresh() {
         .unwrap();
     assert_eq!(tbl["rows"], 0);
 }
+
+#[tokio::test]
+async fn empty_m_expression_returns_query_error() {
+    let ws = Workspace::new();
+    let reg = catalog();
+    let err = reg
+        .execute(
+            &ws,
+            "query.steps",
+            json!({ "mExpression": "" }),
+            &Ctx::default(),
+        )
+        .await
+        .expect_err("empty M expression must fail with query error");
+    assert_eq!(err.code, pbi_ops::OpErrorCode::Query);
+}
+
+#[tokio::test]
+async fn spec06_phase6_registry_commands_end_to_end() {
+    let ws = Workspace::new();
+    let opened = exec(
+        &ws,
+        "doc.open",
+        json!({ "path": acme_path(), "autoRefresh": false }),
+    )
+    .await;
+    let doc_id = opened["docId"].as_str().unwrap().to_owned();
+    let initial_rev = exec(&ws, "query.privacy.list", json!({ "docId": doc_id })).await["revision"]
+        .as_u64()
+        .unwrap();
+
+    // Create two queries via enterData for merge / append / pivot / unpivot / synthesis
+    exec(
+        &ws,
+        "query.enterData",
+        json!({
+            "docId": doc_id,
+            "tableName": "PqOrders",
+            "columns": [
+                { "name": "OrderId", "dataType": "int64" },
+                { "name": "CustomerName", "dataType": "text" },
+                { "name": "Amount", "dataType": "int64" }
+            ],
+            "rows": [
+                [1, "Ada Lovelace", 150],
+                [2, "Grace Hopper", 80]
+            ]
+        }),
+    )
+    .await;
+
+    exec(
+        &ws,
+        "query.enterData",
+        json!({
+            "docId": doc_id,
+            "tableName": "PqCustomers",
+            "columns": [
+                { "name": "Name", "dataType": "text" },
+                { "name": "Tier", "dataType": "text" }
+            ],
+            "rows": [
+                ["Ada Lovelace", "Gold"],
+                ["Grace Hoper", "Silver"]
+            ]
+        }),
+    )
+    .await;
+
+    // 1. query.merge (fuzzy asNewQuery)
+    let merged = exec(
+        &ws,
+        "query.merge",
+        json!({
+            "docId": doc_id,
+            "leftQuery": "PqOrders",
+            "rightQuery": "PqCustomers",
+            "leftKeys": ["CustomerName"],
+            "rightKeys": ["Name"],
+            "joinKind": "leftOuter",
+            "fuzzy": { "threshold": 0.7, "ignoreCase": true },
+            "asNewQuery": "PqOrdersWithTier"
+        }),
+    )
+    .await;
+    assert_eq!(merged["queryName"], "PqOrdersWithTier");
+    assert!(
+        merged["mExpression"]
+            .as_str()
+            .unwrap()
+            .contains("Table.FuzzyNestedJoin")
+    );
+
+    // 2. query.append (asNewQuery)
+    let appended = exec(
+        &ws,
+        "query.append",
+        json!({
+            "docId": doc_id,
+            "queries": ["PqOrders", "PqOrders"],
+            "asNewQuery": "PqOrdersDoubled"
+        }),
+    )
+    .await;
+    assert_eq!(appended["queryName"], "PqOrdersDoubled");
+    assert!(
+        appended["mExpression"]
+            .as_str()
+            .unwrap()
+            .contains("Table.Combine")
+    );
+
+    // 3. query.addConditionalColumn & query.addIndexColumn
+    let cond = exec(
+        &ws,
+        "query.addConditionalColumn",
+        json!({
+            "docId": doc_id,
+            "query": "PqOrders",
+            "newColumnName": "Band",
+            "clauses": [{
+                "column": "Amount",
+                "operator": "greaterThan",
+                "value": "100",
+                "output": "High"
+            }],
+            "elseValue": "Normal"
+        }),
+    )
+    .await;
+    assert!(
+        cond["mExpression"]
+            .as_str()
+            .unwrap()
+            .contains("if [Amount] > 100")
+    );
+
+    let idx = exec(
+        &ws,
+        "query.addIndexColumn",
+        json!({
+            "docId": doc_id,
+            "query": "PqOrders",
+            "newColumnName": "RowNum",
+            "start": 1,
+            "increment": 1
+        }),
+    )
+    .await;
+    assert!(
+        idx["mExpression"]
+            .as_str()
+            .unwrap()
+            .contains("Table.AddIndexColumn")
+    );
+
+    // 4. query.columnFromExamples.infer
+    let inferred = exec(
+        &ws,
+        "query.columnFromExamples.infer",
+        json!({
+            "docId": doc_id,
+            "query": "PqOrders",
+            "sourceColumns": ["CustomerName"],
+            "examples": [{ "rowIndex": 0, "expected": "Ada" }]
+        }),
+    )
+    .await;
+    assert!(inferred["confidence"].as_f64().unwrap() > 0.0);
+    assert_eq!(inferred["previewValues"][0], "Ada");
+    assert_eq!(inferred["previewValues"][1], "Grace");
+
+    // 5. query.duplicate & query.reference
+    let dup = exec(
+        &ws,
+        "query.duplicate",
+        json!({ "docId": doc_id, "sourceQuery": "PqOrders", "newName": "PqOrdersCopy" }),
+    )
+    .await;
+    assert_eq!(dup["queryName"], "PqOrdersCopy");
+
+    let ref_q = exec(
+        &ws,
+        "query.reference",
+        json!({ "docId": doc_id, "sourceQuery": "PqOrders", "newName": "PqOrdersRef" }),
+    )
+    .await;
+    assert_eq!(ref_q["queryName"], "PqOrdersRef");
+
+    // 6. query.pivot & query.unpivot on a duplicate
+    let unpiv = exec(
+        &ws,
+        "query.unpivot",
+        json!({
+            "docId": doc_id,
+            "query": "PqOrdersCopy",
+            "mode": "other",
+            "columns": ["OrderId", "CustomerName"],
+            "attributeName": "Metric",
+            "valueName": "Val"
+        }),
+    )
+    .await;
+    assert!(
+        unpiv["mExpression"]
+            .as_str()
+            .unwrap()
+            .contains("Table.UnpivotOtherColumns")
+    );
+
+    let piv = exec(
+        &ws,
+        "query.pivot",
+        json!({
+            "docId": doc_id,
+            "query": "PqOrdersCopy",
+            "namesColumn": "Metric",
+            "valuesColumn": "Val",
+            "aggregation": "sum"
+        }),
+    )
+    .await;
+    assert!(piv["mExpression"].as_str().unwrap().contains("Table.Pivot"));
+
+    // 7. query.group.manage & query.setProperties
+    let grp = exec(
+        &ws,
+        "query.group.manage",
+        json!({ "docId": doc_id, "action": "create", "folder": "Staging" }),
+    )
+    .await;
+    assert!(
+        grp["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["folder"] == "Staging")
+    );
+
+    let props = exec(
+        &ws,
+        "query.setProperties",
+        json!({
+            "docId": doc_id,
+            "query": "PqOrders",
+            "queryGroup": "Staging",
+            "enableLoad": false
+        }),
+    )
+    .await;
+    assert_eq!(props["targetKind"], "expression");
+    assert_eq!(props["enableLoad"], false);
+
+    let props_back = exec(
+        &ws,
+        "query.setProperties",
+        json!({
+            "docId": doc_id,
+            "query": "PqOrders",
+            "enableLoad": true,
+            "includeInReportRefresh": false
+        }),
+    )
+    .await;
+    assert_eq!(props_back["targetKind"], "table");
+    assert_eq!(props_back["enableLoad"], true);
+    assert_eq!(props_back["includeInReportRefresh"], false);
+
+    // query.list reflects enableLoad, includeInReportRefresh, and groups
+    let list = exec(&ws, "query.list", json!({ "docId": doc_id })).await;
+    assert!(!list["groups"].as_array().unwrap().is_empty());
+    let orders_entry = list["queries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["name"] == "PqOrders")
+        .unwrap();
+    assert_eq!(orders_entry["enableLoad"], true);
+    assert_eq!(orders_entry["includeInReportRefresh"], false);
+
+    // 8. query.dependencies
+    let deps = exec(&ws, "query.dependencies", json!({ "docId": doc_id })).await;
+    assert!(!deps["nodes"].as_array().unwrap().is_empty());
+    assert!(
+        deps["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["from"] == "PqOrders" && e["to"] == "PqOrdersRef")
+    );
+
+    // 9. query.privacy.list & query.privacy.set
+    let priv_set = exec(
+        &ws,
+        "query.privacy.set",
+        json!({
+            "docId": doc_id,
+            "sourceKey": "file:data/sales.csv",
+            "level": "organizational",
+            "globalMode": "enabled"
+        }),
+    )
+    .await;
+    assert_eq!(priv_set["globalMode"], "enabled");
+    assert!(
+        priv_set["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["sourceKey"] == "file:data/sales.csv" && s["level"] == "organizational")
+    );
+
+    let priv_list = exec(&ws, "query.privacy.list", json!({ "docId": doc_id })).await;
+    assert_eq!(priv_list["globalMode"], "enabled");
+
+    // 10. query.errors.list (with a query that has a cell-level error)
+    exec(
+        &ws,
+        "query.create",
+        json!({
+            "docId": doc_id,
+            "name": "ErrTable",
+            "mExpression": "let\n    Source = #table(type table [A = number], {{1}, {error \"bad cell\"}})\nin\n    Source"
+        }),
+    )
+    .await;
+    exec(
+        &ws,
+        "query.setProperties",
+        json!({ "docId": doc_id, "query": "ErrTable", "enableLoad": true }),
+    )
+    .await;
+    let applied = exec(
+        &ws,
+        "query.closeAndApply",
+        json!({ "docId": doc_id, "applyChanges": true }),
+    )
+    .await;
+    assert!(applied["totalErrorRows"].as_u64().unwrap() >= 1);
+
+    let errs = exec(
+        &ws,
+        "query.errors.list",
+        json!({ "docId": doc_id, "query": "ErrTable" }),
+    )
+    .await;
+    assert_eq!(errs["tables"].as_array().unwrap().len(), 1);
+    assert_eq!(errs["tables"][0]["errorRowCount"], 1);
+
+    // 11. query.closeAndApply transactional rollback (applyChanges: false)
+    let rolled_back = exec(
+        &ws,
+        "query.closeAndApply",
+        json!({
+            "docId": doc_id,
+            "applyChanges": false,
+            "snapshotRevision": initial_rev
+        }),
+    )
+    .await;
+    assert!(rolled_back["revision"].as_u64().unwrap() > initial_rev);
+    let after_rollback = exec(&ws, "query.list", json!({ "docId": doc_id })).await;
+    assert!(
+        !after_rollback["queries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|q| q["name"] == "PqOrders" || q["name"] == "ErrTable")
+    );
+}

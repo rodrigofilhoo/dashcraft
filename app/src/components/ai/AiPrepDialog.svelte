@@ -152,12 +152,14 @@
     </Stack>
   {/if}
 
-  <DialogFooter>
-    <Button variant="secondary" onclick={onclose}>Cancel</Button>
-    <Button variant="primary" disabled={loading || saving} onclick={save}>
-      {saving ? 'Saving…' : 'Save'}
-    </Button>
-  </DialogFooter>
+  {#snippet footer()}
+    <DialogFooter>
+      <Button variant="secondary" onclick={onclose}>Cancel</Button>
+      <Button variant="primary" disabled={loading || saving} onclick={save}>
+        {saving ? 'Saving…' : 'Save'}
+      </Button>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 
 <style>

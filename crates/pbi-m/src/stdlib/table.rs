@@ -12,6 +12,7 @@ use super::args::{
 use super::convert::convert_to_type;
 use super::{Builder, MissingField, missing_column};
 use crate::ast::PrimitiveType;
+use crate::connectors::{FoldHandle, FoldStep};
 use crate::eval::interp::{Interp, convert_error};
 use crate::merror::MError;
 use crate::value::format::value_to_text;
@@ -159,7 +160,18 @@ pub(super) fn register(b: &mut Builder) {
 }
 
 fn identity(_: &Interp, args: &[Value]) -> Result<Value, MError> {
-    Ok(arg(args, 0).clone())
+    let v = arg(args, 0).clone();
+    if let Value::Table(ref t) = v
+        && t.fold_handle().is_some()
+    {
+        return table_value(attach_fold(
+            t.clone(),
+            t,
+            Some(FoldStep::StopFolding),
+            Some("Table.Buffer stops query folding"),
+        ));
+    }
+    Ok(v)
 }
 
 pub(super) fn names(v: Vec<String>) -> Vec<Arc<str>> {
@@ -384,6 +396,26 @@ pub(super) fn condition_holds(it: &Interp, f: &FunctionValue, row: Value) -> Res
     }
 }
 
+fn attach_fold(
+    out: TableValue,
+    src: &TableValue,
+    step: Option<FoldStep>,
+    broken: Option<&str>,
+) -> TableValue {
+    let Some(handle) = src.fold_handle() else {
+        return out;
+    };
+    let mut next: FoldHandle = match step {
+        Some(s) => handle.with_step(s),
+        None => handle.clone(),
+    };
+    if let Some(reason) = broken {
+        next = next.with_broken(reason);
+    }
+    next.columns = out.column_names().iter().map(|s| s.to_string()).collect();
+    out.with_fold(Some(next))
+}
+
 fn select_rows(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
     let f = req_func(args, 1)?;
@@ -394,7 +426,12 @@ fn select_rows(it: &Interp, args: &[Value]) -> Result<Value, MError> {
             keep.push(i);
         }
     }
-    table_value(t.take_rows(&keep))
+    table_value(attach_fold(
+        t.take_rows(&keep),
+        t,
+        None,
+        Some("Table.SelectRows predicate evaluated locally"),
+    ))
 }
 
 /// Parses `{old, new}` or `{{old, new}, ...}` (also used for `{col, fn[, type]}` lists).
@@ -425,6 +462,7 @@ fn rename_columns(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
     let missing = missing_arg(args, 2)?;
     let mut cols = columns_of(t);
+    let mut fold_renames = Vec::new();
     for pair in pairs(it, arg(args, 1))? {
         let [old, new] = pair.as_slice() else {
             return Err(MError::expression(
@@ -434,6 +472,7 @@ fn rename_columns(it: &Interp, args: &[Value]) -> Result<Value, MError> {
         let (old, new) = (text_of(old)?, text_of(new)?);
         match t.column_index(&old) {
             Some(i) => {
+                fold_renames.push((old.to_string(), new.to_string()));
                 if let Some(c) = cols.get_mut(i) {
                     c.0 = new;
                 }
@@ -447,7 +486,13 @@ fn rename_columns(it: &Interp, args: &[Value]) -> Result<Value, MError> {
             },
         }
     }
-    table_value(build(it, cols)?)
+    let out = build(it, cols)?;
+    table_value(attach_fold(
+        out,
+        t,
+        Some(FoldStep::RenameColumns(fold_renames)),
+        None,
+    ))
 }
 
 /// Maps a column's cells through `f` (cell errors are kept; callback errors become cell
@@ -519,11 +564,18 @@ fn transform_columns(it: &Interp, args: &[Value]) -> Result<Value, MError> {
 
 fn transform_column_types(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
-    let missing = match arg(args, 2).plain() {
-        Value::Record(r) => {
-            MissingField::from_arg(&option(it, Some(r), "MissingField")?.unwrap_or(Value::Null))?
-        }
-        _ => MissingField::Error,
+    let (missing, culture_tag) = match arg(args, 2).plain() {
+        Value::Record(r) => (
+            MissingField::from_arg(&option(it, Some(r), "MissingField")?.unwrap_or(Value::Null))?,
+            option(it, Some(r), "Culture")?.and_then(|v| v.as_text().map(str::to_owned)),
+        ),
+        Value::Text(c) => (MissingField::Error, Some(c.to_string())),
+        _ => (MissingField::Error, None),
+    };
+    let culture = if culture_tag.is_some() {
+        Some(crate::culture::lookup_culture(culture_tag.as_deref())?)
+    } else {
+        None
     };
     let mut cols = columns_of(t);
     for op in pairs(it, arg(args, 1))? {
@@ -551,7 +603,45 @@ fn transform_column_types(it: &Interp, args: &[Value]) -> Result<Value, MError> 
                 _ => continue,
             }
         };
-        let cells = map_cells(it, &cols[i].2.clone(), |v| convert_to_type(it, &v, ty))?;
+        let cells = map_cells(it, &cols[i].2.clone(), |v| {
+            if let (Some(c), Value::Text(s)) = (culture, v.plain())
+                && !s.trim().is_empty()
+            {
+                match ty.base() {
+                    PrimitiveType::Number => {
+                        let n =
+                            crate::culture::parse_number_with_culture(s, c).ok_or_else(|| {
+                                MError::data_format(format!("We couldn't convert '{s}' to Number."))
+                            })?;
+                        return convert_to_type(it, &Value::Number(n), ty);
+                    }
+                    PrimitiveType::Date => {
+                        let d = crate::culture::parse_date_with_culture(s, c).ok_or_else(|| {
+                            MError::data_format(format!("We couldn't convert '{s}' to Date."))
+                        })?;
+                        return Ok(Value::Date(d));
+                    }
+                    PrimitiveType::DateTime => {
+                        let dt =
+                            crate::culture::parse_datetime_with_culture(s, c).ok_or_else(|| {
+                                MError::data_format(format!(
+                                    "We couldn't convert '{s}' to DateTime."
+                                ))
+                            })?;
+                        return Ok(Value::DateTime(dt));
+                    }
+                    PrimitiveType::Time => {
+                        let tm =
+                            crate::culture::parse_time_with_culture(s, c).ok_or_else(|| {
+                                MError::data_format(format!("We couldn't convert '{s}' to Time."))
+                            })?;
+                        return Ok(Value::Time(tm));
+                    }
+                    _ => {}
+                }
+            }
+            convert_to_type(it, &v, ty)
+        })?;
         if let Some(c) = cols.get_mut(i) {
             c.1 = ty.clone();
             c.2 = cells;
@@ -715,13 +805,31 @@ fn distinct(it: &Interp, args: &[Value]) -> Result<Value, MError> {
             keep.push(row);
         }
     }
-    table_value(t.take_rows(&keep))
+    let out = t.take_rows(&keep);
+    let step = if matches!(arg(args, 1), Value::Null) && !ignore_case {
+        Some(FoldStep::Distinct)
+    } else {
+        None
+    };
+    let broken = if step.is_none() {
+        Some("Table.Distinct with custom criteria evaluated locally")
+    } else {
+        None
+    };
+    table_value(attach_fold(out, t, step, broken))
 }
 
 fn select_columns_fn(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
     let cols = names(names_arg(it, arg(args, 1))?);
-    table_value(select_columns(t, &cols, missing_arg(args, 2)?)?)
+    let out = select_columns(t, &cols, missing_arg(args, 2)?)?;
+    let col_names = out.column_names().iter().map(|s| s.to_string()).collect();
+    table_value(attach_fold(
+        out,
+        t,
+        Some(FoldStep::SelectColumns(col_names)),
+        None,
+    ))
 }
 
 fn remove_columns(it: &Interp, args: &[Value]) -> Result<Value, MError> {
@@ -739,7 +847,14 @@ fn remove_columns(it: &Interp, args: &[Value]) -> Result<Value, MError> {
         .filter(|n| !remove.iter().any(|r| r.as_str() == &***n))
         .cloned()
         .collect();
-    table_value(select_columns(t, &keep, MissingField::Error)?)
+    let out = select_columns(t, &keep, MissingField::Error)?;
+    let col_names = out.column_names().iter().map(|s| s.to_string()).collect();
+    table_value(attach_fold(
+        out,
+        t,
+        Some(FoldStep::SelectColumns(col_names)),
+        None,
+    ))
 }
 
 fn reorder_columns(it: &Interp, args: &[Value]) -> Result<Value, MError> {
@@ -1002,8 +1117,16 @@ pub(super) fn leading(
 
 fn first_n(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
+    let raw_n = count_arg(args, 1).ok().flatten();
     let n = leading(it, t, arg(args, 1), 0)?.min(t.row_count());
-    table_value(t.take_rows(&(0..n).collect::<Vec<_>>()))
+    let out = t.take_rows(&(0..n).collect::<Vec<_>>());
+    let step = raw_n.map(FoldStep::Take);
+    let broken = if step.is_none() {
+        Some("Table.FirstN with condition evaluated locally")
+    } else {
+        None
+    };
+    table_value(attach_fold(out, t, step, broken))
 }
 
 fn last_n(it: &Interp, args: &[Value]) -> Result<Value, MError> {
@@ -1030,16 +1153,34 @@ fn last_n(it: &Interp, args: &[Value]) -> Result<Value, MError> {
 
 fn skip(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
+    let raw_n = count_arg(args, 1).ok().flatten();
     let n = leading(it, t, arg(args, 1), 1)?.min(t.row_count());
-    table_value(t.take_rows(&(n..t.row_count()).collect::<Vec<_>>()))
+    let out = t.take_rows(&(n..t.row_count()).collect::<Vec<_>>());
+    let step = raw_n.map(FoldStep::Skip);
+    let broken = if step.is_none() {
+        Some("Table.Skip with condition evaluated locally")
+    } else {
+        None
+    };
+    table_value(attach_fold(out, t, step, broken))
 }
 
 fn range(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
-    let offset = count_arg(args, 1)?.unwrap_or(0).min(t.row_count());
-    let count = count_arg(args, 2)?.unwrap_or(usize::MAX);
+    let raw_offset = count_arg(args, 1)?.unwrap_or(0);
+    let raw_count = count_arg(args, 2)?;
+    let offset = raw_offset.min(t.row_count());
+    let count = raw_count.unwrap_or(usize::MAX);
     let end = offset.saturating_add(count).min(t.row_count());
-    table_value(t.take_rows(&(offset..end).collect::<Vec<_>>()))
+    let mut out = t.take_rows(&(offset..end).collect::<Vec<_>>());
+    if t.fold_handle().is_some() {
+        out = attach_fold(out, t, Some(FoldStep::Skip(raw_offset)), None);
+        if let Some(c) = raw_count {
+            let cur = out.clone();
+            out = attach_fold(out, &cur, Some(FoldStep::Take(c)), None);
+        }
+    }
+    table_value(out)
 }
 
 fn first(_: &Interp, args: &[Value]) -> Result<Value, MError> {
@@ -1214,8 +1355,32 @@ pub(super) fn stable_sort(
 
 fn sort(it: &Interp, args: &[Value]) -> Result<Value, MError> {
     let t = req_table(args, 0)?;
+    let fold_keys = if t.fold_handle().is_some() {
+        sort_keys(it, t, arg(args, 1)).ok().and_then(|keys| {
+            let mut cols = Vec::with_capacity(keys.len());
+            for k in keys {
+                match k {
+                    SortKey::Column(idx, asc) => {
+                        let name = t.column_names().get(idx)?.to_string();
+                        cols.push((name, asc));
+                    }
+                    _ => return None,
+                }
+            }
+            Some(cols)
+        })
+    } else {
+        None
+    };
     let order = RowOrder::new(it, t, arg(args, 1))?.sorted(false)?;
-    table_value(t.take_rows(&order))
+    let out = t.take_rows(&order);
+    let step = fold_keys.map(FoldStep::Sort);
+    let broken = if step.is_none() && t.fold_handle().is_some() {
+        Some("Table.Sort with custom comparer evaluated locally")
+    } else {
+        None
+    };
+    table_value(attach_fold(out, t, step, broken))
 }
 
 fn replace_value(it: &Interp, args: &[Value]) -> Result<Value, MError> {

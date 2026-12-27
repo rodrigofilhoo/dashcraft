@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Checkbox, Dialog, ListRow, Text, TextField } from '../../lib/craft'
+  import { Button, Checkbox, Dialog, DialogFooter, ListRow, Text, TextField } from '../../lib/craft'
   import { governanceOps } from '../../lib/net'
 
   let {
@@ -81,7 +81,7 @@
 </script>
 
 {#if open}
-<Dialog title="Sensitivity & Change Detection" onclose={() => { open = false }}>
+<Dialog title="Sensitivity & Change Detection" width={580} onclose={() => { open = false }}>
   <div class="sens-body">
     <Text role="label">Information Protection Sensitivity Label</Text>
     <div class="sens-list">
@@ -121,22 +121,23 @@
     {#if error}
       <Text role="label" tone="bad">{error}</Text>
     {/if}
+  </div>
 
-    <div class="sens-actions">
+  {#snippet footer()}
+    <DialogFooter>
       <Button variant="secondary" onclick={() => { open = false }}>Cancel</Button>
       <Button variant="primary" disabled={loading || !docId} onclick={save}>Save</Button>
-    </div>
-  </div>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 {/if}
 
 <style>
   .sens-body {
-    --dc-const-sens-w: 520px;
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-section);
-    width: min(var(--dc-const-sens-w), 88vw);
+    width: 100%;
   }
   .sens-list {
     display: flex;
@@ -167,10 +168,5 @@
     display: flex;
     flex-direction: column;
     gap: var(--dc-space-gap-tight);
-  }
-  .sens-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--dc-space-gap-inline);
   }
 </style>

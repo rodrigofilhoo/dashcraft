@@ -9,12 +9,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use pbi_model::{
     AddResourceItem, AddVisuals, AggregationFunction, CreatePage, DeletePage, DuplicatePage,
-    FieldExpr, ObjectId, Page, Position, Projection, RenamePage, ReorderPages, ResourceItem,
-    ResourcePackage, ResourceRef, SetPageVisibility, SetReportTheme, SetVisualProjections,
-    SetVisualType, ThemeRef, Visual, VisualKind,
+    FieldExpr, Filter, FilterKind, ObjectId, Page, Position, Projection, RenamePage, ReorderPages,
+    ResourceItem, ResourcePackage, ResourceRef, SetPageBinding, SetPageVisibility, SetReportTheme,
+    SetVisualAction, SetVisualProjections, SetVisualSortDefinition, SetVisualTextRuns,
+    SetVisualTooltipConfig, SetVisualType, SortDirection, SortItem, ThemeRef, Visual, VisualKind,
 };
 use pbi_render::catalog::{RoleKind, all_visual_capabilities, visual_capability};
-use pbi_render::themes_builtin::{BASE_THEME_CY26SU08, BUILT_IN_THEMES, find_builtin_theme};
+use pbi_render::themes_builtin::{BASE_THEME_CY26SU08, find_builtin_theme, ordered_builtin_themes};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -155,26 +156,221 @@ fn unique_visual_name(page: &Page) -> String {
     }
 }
 
+const DEFAULT_NEW_VISUAL_TYPE: &str = "columnChart";
+const NEW_VISUAL_MAX_W: f64 = 300.0;
+const NEW_VISUAL_MAX_H: f64 = 300.0;
+const AUTO_LAYOUT_PADDING: f64 = 10.0;
+const EMPTY_SPACE_MIN: f64 = 150.0;
+const VC_HEADER_OJ: f64 = 20.0;
+const DEFAULT_VISUAL_POS: RectF = RectF {
+    x: 100.0,
+    y: 100.0,
+    w: 300.0,
+    h: 300.0,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RectF {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+fn rect_intersect(a: &RectF, b: &RectF) -> Option<RectF> {
+    let x0 = a.x.max(b.x);
+    let x1 = (a.x + a.w).min(b.x + b.w);
+    let y0 = a.y.max(b.y);
+    let y1 = (a.y + a.h).min(b.y + b.h);
+    if x0 <= x1 && y0 <= y1 {
+        Some(RectF {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+        })
+    } else {
+        None
+    }
+}
+
+fn rect_touches(a: &RectF, b: &RectF) -> bool {
+    !(b.x > a.x + a.w || b.x + b.w < a.x || b.y > a.y + a.h || b.y + b.h < a.y)
+}
+
+/// Splits `e` into up to 4 non-overlapping rectangles (above, below, left, right) around `t`.
+fn split_rect_on_intersection(e: &RectF, t: &RectF) -> Vec<RectF> {
+    match rect_intersect(e, t) {
+        None => vec![*e],
+        Some(i) => [
+            RectF {
+                x: e.x,
+                y: e.y,
+                w: e.w,
+                h: i.y - e.y,
+            },
+            RectF {
+                x: e.x,
+                y: i.y + i.h,
+                w: e.w,
+                h: e.y + e.h - (i.y + i.h),
+            },
+            RectF {
+                x: e.x,
+                y: i.y,
+                w: i.x - e.x,
+                h: i.h,
+            },
+            RectF {
+                x: i.x + i.w,
+                y: i.y,
+                w: e.x + e.w - (i.x + i.w),
+                h: i.h,
+            },
+        ]
+        .into_iter()
+        .filter(|r| r.w > 0.0 && r.h > 0.0)
+        .collect(),
+    }
+}
+
+/// Grows a free rectangle into adjacent free neighbours above/below of at least its width.
+fn extend_free_rect(e: RectF, all: &[RectF]) -> RectF {
+    let mut grown = None;
+    for o in all {
+        if *o == e {
+            continue;
+        }
+        let mut above = false;
+        let mut below = false;
+        if rect_touches(o, &e) {
+            above = o.y + o.h == e.y;
+            below = o.y == e.y + e.h;
+        }
+        if o.w < e.w {
+            continue;
+        }
+        let cand = if below {
+            Some(RectF {
+                x: e.x,
+                y: e.y,
+                w: e.w,
+                h: e.h + o.h,
+            })
+        } else if above {
+            Some(RectF {
+                x: e.x,
+                y: o.y,
+                w: e.w,
+                h: e.h + o.h,
+            })
+        } else {
+            None
+        };
+        if let Some(t) = cand
+            && rect_intersect(&t, o).is_some_and(|n| n.w == t.w)
+        {
+            grown = Some(t);
+        }
+    }
+    match grown {
+        Some(g) => extend_free_rect(g, all),
+        None => e,
+    }
+}
+
+/// Computes available empty spaces of at least `150x150` on `page`.
+/// Returns empty when `occupied` is empty so callers use `DEFAULT_VISUAL_POS`.
+fn empty_spaces(page: RectF, occupied: &[RectF]) -> Vec<RectF> {
+    if occupied.is_empty() {
+        return Vec::new();
+    }
+    let mut free = vec![page];
+    for a in occupied {
+        free = free
+            .iter()
+            .flat_map(|t| split_rect_on_intersection(t, a))
+            .collect();
+    }
+    free.iter()
+        .filter(|r| r.w >= EMPTY_SPACE_MIN)
+        .map(|r| extend_free_rect(*r, &free))
+        .filter(|r| r.h >= EMPTY_SPACE_MIN)
+        .collect()
+}
+
+fn new_visual_rect_with(
+    page_w: f64,
+    page_h: f64,
+    occupied: &[RectF],
+    stylable_header: bool,
+) -> RectF {
+    let page = RectF {
+        x: 0.0,
+        y: 0.0,
+        w: page_w.max(1.0),
+        h: page_h.max(1.0),
+    };
+    let rounded: Vec<RectF> = occupied
+        .iter()
+        .map(|r| RectF {
+            x: r.x.round(),
+            y: r.y.round(),
+            w: r.w.round(),
+            h: r.h.round(),
+        })
+        .collect();
+    let Some(mut e) = empty_spaces(page, &rounded).into_iter().next() else {
+        let w = DEFAULT_VISUAL_POS.w.min(page.w);
+        let h = DEFAULT_VISUAL_POS.h.min(page.h);
+        return RectF {
+            x: DEFAULT_VISUAL_POS.x.clamp(0.0, (page.w - w).max(0.0)),
+            y: DEFAULT_VISUAL_POS.y.clamp(0.0, (page.h - h).max(0.0)),
+            w,
+            h,
+        };
+    };
+    e.h = e.h.min(NEW_VISUAL_MAX_H);
+    e.w = e.w.min(NEW_VISUAL_MAX_W);
+    e.x += AUTO_LAYOUT_PADDING;
+    e.y += if stylable_header { 0.0 } else { VC_HEADER_OJ };
+    e.w -= 2.0 * AUTO_LAYOUT_PADDING;
+    e.h -= 2.0 * AUTO_LAYOUT_PADDING;
+    e.w = e.w.max(EMPTY_SPACE_MIN).min(page.w);
+    e.h = e.h.max(EMPTY_SPACE_MIN).min(page.h);
+    e.x = e.x.clamp(0.0, (page.w - e.w).max(0.0));
+    e.y = e.y.clamp(0.0, (page.h - e.h).max(0.0));
+    e
+}
+
+fn report_uses_stylable_header(report: &pbi_model::Report) -> bool {
+    report
+        .settings
+        .get("useStylableVisualContainerHeader")
+        .and_then(|v| v.as_bool())
+        .or_else(|| {
+            report
+                .settings
+                .pointer("/visualContainerOptions/useStylableHeader")
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(false)
+}
+
 fn next_z_order(page: &Page) -> f64 {
     page.visuals
         .iter()
         .map(|v| v.position.z)
-        .fold(0.0_f64, f64::max)
-        + 1000.0
+        .reduce(f64::max)
+        .map_or(0.0, |m| m + 1.0)
 }
 
-fn default_visual_size(visual_type: &str) -> (f64, f64) {
-    match visual_type {
-        "card" | "cardVisual" | "kpi" => (240.0, 140.0),
-        "slicer" | "advancedSlicerVisual" | "listSlicer" | "textSlicer" | "filterSlicer" => {
-            (220.0, 260.0)
-        }
-        "textbox" => (320.0, 120.0),
-        "actionButton" => (140.0, 44.0),
-        "pageNavigator" | "bookmarkNavigator" => (480.0, 48.0),
-        "shape" | "basicShape" => (180.0, 140.0),
-        _ => (420.0, 280.0),
-    }
+fn next_tab_order(page: &Page) -> i64 {
+    page.visuals
+        .iter()
+        .filter_map(|v| v.position.tab_order)
+        .max()
+        .map_or(0, |m| m + 1)
 }
 
 fn build_projection(
@@ -765,7 +961,8 @@ pub struct VisualCreateParams {
     pub page: Option<String>,
     #[serde(default)]
     pub page_id: Option<u64>,
-    pub visual_type: String,
+    #[serde(default)]
+    pub visual_type: Option<String>,
     #[serde(default)]
     pub x: Option<f64>,
     #[serde(default)]
@@ -828,24 +1025,48 @@ impl Command for ReportVisualCreate {
             params.page.as_deref(),
             params.page_id,
         )?;
+        let ri = resolve::report_index(session, params.report.as_deref())?;
+        let rep = resolve::report_at(session, ri)?;
+        let stylable_header = report_uses_stylable_header(&rep);
 
-        let mut visual_type = params.visual_type.trim().to_owned();
-        if visual_type.is_empty() {
-            return Err(OpError::invalid_params("visualType cannot be empty"));
-        }
+        let mut visual_type = match params.visual_type {
+            Some(ref vt) => {
+                let trimmed = vt.trim();
+                if trimmed.is_empty() {
+                    return Err(OpError::invalid_params("visualType cannot be empty"));
+                }
+                trimmed.to_owned()
+            }
+            None => DEFAULT_NEW_VISUAL_TYPE.to_owned(),
+        };
 
-        let (def_w, def_h) = default_visual_size(&visual_type);
-        let w = params.width.unwrap_or(def_w);
-        let h = params.height.unwrap_or(def_h);
+        let occupied: Vec<RectF> = target_page
+            .visuals
+            .iter()
+            .map(|v| RectF {
+                x: v.position.x,
+                y: v.position.y,
+                w: v.position.width,
+                h: v.position.height,
+            })
+            .collect();
+        let auto_rect = new_visual_rect_with(
+            target_page.width,
+            target_page.height,
+            &occupied,
+            stylable_header,
+        );
+        let w = params.width.unwrap_or(auto_rect.w);
+        let h = params.height.unwrap_or(auto_rect.h);
         if !w.is_finite() || w <= 0.0 || !h.is_finite() || h <= 0.0 {
             return Err(OpError::invalid_params("width and height must be positive"));
         }
         let x = params
             .x
-            .unwrap_or_else(|| (target_page.width - w).max(0.0) / 2.0);
+            .unwrap_or_else(|| auto_rect.x.clamp(0.0, (target_page.width - w).max(0.0)));
         let y = params
             .y
-            .unwrap_or_else(|| (target_page.height - h).max(0.0) / 2.0);
+            .unwrap_or_else(|| auto_rect.y.clamp(0.0, (target_page.height - h).max(0.0)));
         if !x.is_finite() || !y.is_finite() {
             return Err(OpError::invalid_params("x and y must be finite"));
         }
@@ -913,7 +1134,7 @@ impl Command for ReportVisualCreate {
                 width: w,
                 height: h,
                 z: next_z_order(&target_page),
-                tab_order: Some(target_page.visuals.len() as i64 * 1000),
+                tab_order: Some(next_tab_order(&target_page)),
                 ..Position::default()
             },
             objects,
@@ -1086,6 +1307,112 @@ pub struct VisualProjectionEditOut {
     pub active_mapping: Option<String>,
 }
 
+fn projection_field_info(
+    model: Option<&pbi_model::Model>,
+    field: &FieldExpr,
+) -> (bool, bool, Option<String>) {
+    match field {
+        FieldExpr::Measure { .. } => (true, true, None),
+        FieldExpr::Aggregation { .. } => (false, true, Some("double".to_owned())),
+        FieldExpr::Column { entity, property } => {
+            let dt = model
+                .and_then(|m| m.table(entity))
+                .and_then(|t| t.column(property))
+                .map(|c| c.data_type.as_str().to_owned());
+            let is_num = dt.as_deref().is_some_and(|d| {
+                matches!(
+                    d.to_ascii_lowercase().as_str(),
+                    "int64" | "integer" | "double" | "decimal" | "currency" | "number" | "numeric"
+                )
+            });
+            (false, is_num, dt)
+        }
+        _ => (false, false, None),
+    }
+}
+
+fn convert_projections(
+    model: Option<&pbi_model::Model>,
+    src_type: &str,
+    src_projections: &[Projection],
+    target_type: &str,
+) -> Vec<Projection> {
+    let Some(target_cap) = visual_capability(target_type) else {
+        return src_projections.to_vec();
+    };
+    if target_cap.roles.is_empty() {
+        return Vec::new();
+    }
+
+    let src_cap = visual_capability(src_type);
+    let mut ordered: Vec<&Projection> = src_projections.iter().collect();
+    if let Some(scap) = src_cap {
+        ordered.sort_by_key(|p| {
+            scap.roles
+                .iter()
+                .position(|r| r.name == p.role)
+                .unwrap_or(usize::MAX)
+        });
+    }
+
+    let mut migrated = Vec::new();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut leftovers = Vec::new();
+
+    for p in ordered {
+        let (is_measure, _, data_type) = projection_field_info(model, &p.field);
+        let fits_same = target_cap.role(&p.role).is_some_and(|role| {
+            let cur = counts.get(role.name).copied().unwrap_or(0);
+            let max_ok = target_cap
+                .role_max(role.name, &counts)
+                .is_none_or(|m| cur < usize::from(m));
+            max_ok
+                && target_cap
+                    .accepts_field(role.name, is_measure, data_type.as_deref())
+                    .is_ok()
+        });
+        if fits_same && let Some(role) = target_cap.role(&p.role) {
+            migrated.push(p.clone());
+            *counts.entry(role.name).or_insert(0) += 1;
+        } else {
+            leftovers.push(p);
+        }
+    }
+
+    for p in leftovers {
+        let (is_measure, want_measure, data_type) = projection_field_info(model, &p.field);
+        let pick = target_cap
+            .roles
+            .iter()
+            .filter(|r| r.name != "Tooltips")
+            .filter(|r| {
+                if want_measure {
+                    r.kind != RoleKind::Grouping
+                } else {
+                    r.kind != RoleKind::Measure
+                }
+            })
+            .find(|r| {
+                let cur = counts.get(r.name).copied().unwrap_or(0);
+                let max_ok = target_cap
+                    .role_max(r.name, &counts)
+                    .is_none_or(|m| cur < usize::from(m));
+                max_ok
+                    && target_cap
+                        .accepts_field(r.name, is_measure, data_type.as_deref())
+                        .is_ok()
+            });
+        if let Some(role) = pick {
+            let mut cloned = p.clone();
+            cloned.role = role.name.to_owned();
+            migrated.push(cloned);
+            *counts.entry(role.name).or_insert(0) += 1;
+        }
+    }
+
+    migrated
+}
+
 impl Command for ReportVisualSetType {
     type Params = VisualSetTypeParams;
     type Output = VisualProjectionEditOut;
@@ -1117,24 +1444,30 @@ impl Command for ReportVisualSetType {
         )?;
 
         let new_cap = visual_capability(&params.visual_type);
-        let mut migrated = Vec::new();
-        if let Some(cap) = new_cap {
-            let mut counts: HashMap<&str, usize> = HashMap::new();
-            for p in &target_visual.projections {
-                if let Some(role) = cap.role(&p.role) {
-                    let cur = counts.get(role.name).copied().unwrap_or(0);
-                    let max_ok = cap
-                        .role_max(role.name, &counts)
-                        .is_none_or(|m| cur < usize::from(m));
-                    if max_ok {
-                        migrated.push(p.clone());
-                        *counts.entry(role.name).or_insert(0) += 1;
-                    }
-                }
-            }
+        let migrated = if target_visual.visual_type == params.visual_type {
+            target_visual.projections.clone()
         } else {
-            migrated = target_visual.projections.clone();
-        }
+            let (src_type, src_projections) = entry
+                .conversion_source(target_visual.id.get())
+                .unwrap_or_else(|| {
+                    (
+                        target_visual.visual_type.clone(),
+                        target_visual.projections.clone(),
+                    )
+                });
+            entry.set_conversion_source(
+                target_visual.id.get(),
+                src_type.clone(),
+                src_projections.clone(),
+            );
+            let model = session.model();
+            convert_projections(
+                Some(model.as_ref()),
+                &src_type,
+                &src_projections,
+                &params.visual_type,
+            )
+        };
 
         let active_mapping = new_cap
             .and_then(|c| c.active_mapping(&role_counts(&migrated)))
@@ -1278,12 +1611,14 @@ impl Command for ReportVisualProjectionAdd {
             .map(mapping_kind_str);
         let projection_count = next.len();
 
-        let result = session
-            .execute_document_command(SetVisualProjections {
-                visual: target_visual.id,
-                projections: next,
-            })
-            .await?;
+        let result = execute_projection_update(
+            session,
+            &entry,
+            params.report.as_deref(),
+            &target_visual,
+            next,
+        )
+        .await?;
 
         Ok(VisualProjectionEditOut {
             edit: DocumentEditOut::committed(ctx, &entry, &result),
@@ -1293,6 +1628,58 @@ impl Command for ReportVisualProjectionAdd {
             active_mapping,
         })
     }
+}
+
+/// Executes `SetVisualProjections` on `target_visual` and, if it belongs to a
+/// slicer sync group with `fieldChanges == true`, propagates the updated
+/// projections to compatible peers in the same group (`EX-SYNC-007`).
+async fn execute_projection_update(
+    session: &pbi_session::Session,
+    entry: &crate::workspace::DocEntry,
+    report_name: Option<&str>,
+    target_visual: &Visual,
+    projections: Vec<Projection>,
+) -> Result<pbi_model::HistoryResult, OpError> {
+    let result = session
+        .execute_document_command(SetVisualProjections {
+            visual: target_visual.id,
+            projections: projections.clone(),
+        })
+        .await?;
+    entry.clear_conversion_source(target_visual.id.get());
+
+    if let Some(sg) = target_visual.sync_group()
+        && sg.field_changes
+    {
+        let ri = resolve::report_index(session, report_name)?;
+        let rep = resolve::report_at(session, ri)?;
+        let mut peer_ids = Vec::new();
+        for p in &rep.pages {
+            for v in &p.visuals {
+                if v.id != target_visual.id
+                    && v.sync_group()
+                        .is_some_and(|pg| pg.group_name == sg.group_name && pg.field_changes)
+                    && v.projections != projections
+                {
+                    peer_ids.push(v.id);
+                }
+            }
+        }
+        if !peer_ids.is_empty() {
+            for pid in peer_ids {
+                let _ = session
+                    .execute_document_command(SetVisualProjections {
+                        visual: pid,
+                        projections: projections.clone(),
+                    })
+                    .await?;
+                entry.clear_conversion_source(pid.get());
+            }
+            entry.canvas.invalidate_report_render(ri);
+        }
+    }
+
+    Ok(result)
 }
 
 /// `report.visual.projection.remove`.
@@ -1372,12 +1759,14 @@ impl Command for ReportVisualProjectionRemove {
             .map(mapping_kind_str);
         let projection_count = next.len();
 
-        let result = session
-            .execute_document_command(SetVisualProjections {
-                visual: target_visual.id,
-                projections: next,
-            })
-            .await?;
+        let result = execute_projection_update(
+            session,
+            &entry,
+            params.report.as_deref(),
+            &target_visual,
+            next,
+        )
+        .await?;
 
         Ok(VisualProjectionEditOut {
             edit: DocumentEditOut::committed(ctx, &entry, &result),
@@ -1492,12 +1881,14 @@ impl Command for ReportVisualProjectionMove {
             .map(mapping_kind_str);
         let projection_count = next.len();
 
-        let result = session
-            .execute_document_command(SetVisualProjections {
-                visual: target_visual.id,
-                projections: next,
-            })
-            .await?;
+        let result = execute_projection_update(
+            session,
+            &entry,
+            params.report.as_deref(),
+            &target_visual,
+            next,
+        )
+        .await?;
 
         Ok(VisualProjectionEditOut {
             edit: DocumentEditOut::committed(ctx, &entry, &result),
@@ -1615,12 +2006,14 @@ impl Command for ReportVisualProjectionSetAggregation {
             .map(mapping_kind_str);
         let projection_count = next.len();
 
-        let result = session
-            .execute_document_command(SetVisualProjections {
-                visual: target_visual.id,
-                projections: next,
-            })
-            .await?;
+        let result = execute_projection_update(
+            session,
+            &entry,
+            params.report.as_deref(),
+            &target_visual,
+            next,
+        )
+        .await?;
 
         Ok(VisualProjectionEditOut {
             edit: DocumentEditOut::committed(ctx, &entry, &result),
@@ -1706,12 +2099,14 @@ impl Command for ReportVisualProjectionRename {
             .map(mapping_kind_str);
         let projection_count = next.len();
 
-        let result = session
-            .execute_document_command(SetVisualProjections {
-                visual: target_visual.id,
-                projections: next,
-            })
-            .await?;
+        let result = execute_projection_update(
+            session,
+            &entry,
+            params.report.as_deref(),
+            &target_visual,
+            next,
+        )
+        .await?;
 
         Ok(VisualProjectionEditOut {
             edit: DocumentEditOut::committed(ctx, &entry, &result),
@@ -1764,8 +2159,8 @@ impl Command for ReportThemeListBuiltIn {
     ) -> Result<Self::Output, OpError> {
         let base_theme = serde_json::to_value(BASE_THEME_CY26SU08)
             .map_err(|e| OpError::internal(e.to_string()))?;
-        let built_in =
-            serde_json::to_value(BUILT_IN_THEMES).map_err(|e| OpError::internal(e.to_string()))?;
+        let built_in = serde_json::to_value(ordered_builtin_themes())
+            .map_err(|e| OpError::internal(e.to_string()))?;
         Ok(ThemeListBuiltInOut {
             base_theme,
             built_in,
@@ -2697,5 +3092,1111 @@ impl Command for ReportVisualSparklineSet {
                 })
                 .collect(),
         })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Spec 01 Report Authoring Commands:
+// report.visual.textbox.set, report.visual.action.set, report.visual.sort.set,
+// report.page.setBinding, report.visual.tooltip.set, report.visual.autoBindField
+// ---------------------------------------------------------------------------
+
+/// `report.visual.textbox.set`.
+#[derive(Debug)]
+pub struct ReportVisualTextboxSet;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TextRunStyleInput {
+    #[serde(default)]
+    pub font_family: Option<String>,
+    #[serde(default)]
+    pub font_size: Option<String>,
+    #[serde(default)]
+    pub font_weight: Option<String>,
+    #[serde(default)]
+    pub font_style: Option<String>,
+    #[serde(default)]
+    pub text_decoration: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TextRunInput {
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub text_style: Option<TextRunStyleInput>,
+    #[serde(default)]
+    pub dax_expression: Option<String>,
+    #[serde(default)]
+    pub format_string: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TextParagraphInput {
+    #[serde(default)]
+    pub text_runs: Vec<TextRunInput>,
+    #[serde(default)]
+    pub horizontal_text_alignment: Option<String>,
+    #[serde(default)]
+    pub list_type: Option<String>,
+    #[serde(default)]
+    pub indent_level: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VisualTextboxSetParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub visual: Option<String>,
+    #[serde(default)]
+    pub visual_id: Option<u64>,
+    pub paragraphs: Vec<TextParagraphInput>,
+}
+
+impl Command for ReportVisualTextboxSet {
+    type Params = VisualTextboxSetParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.textbox.set",
+            title: "Set textbox paragraphs",
+            summary: "Updates rich-text paragraphs, runs, styles, links, lists and dynamic DAX value runs on a textbox visual as one undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Set rich textbox text",
+                r#"{"docId": "d1", "visual": "v1", "paragraphs": [{"textRuns": [{"value": "Revenue: ", "textStyle": {"fontWeight": "bold"}}, {"value": "", "daxExpression": "[Total Sales]"}]}]}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (_pg, vis) = resolve_visual_target(
+            session,
+            p.report.as_deref(),
+            p.page.as_deref(),
+            p.visual.as_deref(),
+            p.visual_id,
+        )?;
+        if vis.visual_type != "textbox" {
+            return Err(OpError::invalid_params(format!(
+                "visual '{}' is '{}', expected 'textbox'",
+                vis.name, vis.visual_type
+            )));
+        }
+
+        let specs: Vec<pbi_render::textbox::TextParagraphSpec> = p
+            .paragraphs
+            .into_iter()
+            .map(|para| pbi_render::textbox::TextParagraphSpec {
+                text_runs: para
+                    .text_runs
+                    .into_iter()
+                    .map(|r| pbi_render::textbox::TextRunSpec {
+                        value: r.value,
+                        url: r.url,
+                        text_style: r.text_style.map(|ts| pbi_render::textbox::TextRunStyle {
+                            font_family: ts.font_family,
+                            font_size: ts.font_size,
+                            font_weight: ts.font_weight,
+                            font_style: ts.font_style,
+                            text_decoration: ts.text_decoration,
+                            color: ts.color,
+                            extra: indexmap::IndexMap::new(),
+                        }),
+                        dax_expression: r.dax_expression,
+                        format_string: r.format_string,
+                        extra: indexmap::IndexMap::new(),
+                    })
+                    .collect(),
+                horizontal_text_alignment: para.horizontal_text_alignment,
+                list_type: para.list_type,
+                indent_level: para.indent_level,
+                extra: indexmap::IndexMap::new(),
+            })
+            .collect();
+
+        let paragraphs_json = if specs.is_empty() {
+            None
+        } else {
+            Some(pbi_render::textbox::paragraphs_to_json(&specs))
+        };
+        let result = session
+            .execute_document_command(SetVisualTextRuns {
+                visual: vis.id,
+                paragraphs: paragraphs_json,
+            })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// `report.visual.action.set`.
+#[derive(Debug)]
+pub struct ReportVisualActionSet;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VisualActionSetParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub visual: Option<String>,
+    #[serde(default)]
+    pub visual_id: Option<u64>,
+    pub enabled: bool,
+    /// Action type: `Back`, `Bookmark`, `Drillthrough`, `PageNavigation`, `Qna`, `WebUrl`,
+    /// `ApplyAllSlicers`, or `ClearAllSlicers`.
+    pub action_type: String,
+    #[serde(default)]
+    pub target_page: Option<String>,
+    #[serde(default)]
+    pub bookmark_id: Option<String>,
+    #[serde(default)]
+    pub web_url: Option<String>,
+    #[serde(default)]
+    pub tooltip: Option<String>,
+}
+
+impl Command for ReportVisualActionSet {
+    type Params = VisualActionSetParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.action.set",
+            title: "Set visual action",
+            summary: "Configures visualContainerObjects.visualLink on a button, shape or image as an undoable edit.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Set PageNavigation action",
+                r#"{"docId": "d1", "visual": "btn1", "enabled": true, "actionType": "PageNavigation", "targetPage": "Details", "tooltip": "Go to details"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        use pbi_render::mechanics_actions::{
+            ActionType, VisualLinkConfig, build_visual_link_entries, read_visual_link,
+        };
+
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let ri = resolve::report_index(session, p.report.as_deref())?;
+        let rep = resolve::report_at(session, ri)?;
+        let (_pg, vis) = resolve_visual_target(
+            session,
+            p.report.as_deref(),
+            p.page.as_deref(),
+            p.visual.as_deref(),
+            p.visual_id,
+        )?;
+
+        let action_type = ActionType::parse(&p.action_type).ok_or_else(|| {
+            OpError::invalid_params(format!("unsupported actionType '{}'", p.action_type))
+        })?;
+
+        let mut resolved_page = p.target_page.clone();
+        if p.enabled {
+            match action_type {
+                ActionType::WebUrl => {
+                    let url = p.web_url.as_deref().map(str::trim).unwrap_or("");
+                    if !url.is_empty()
+                        && !url.starts_with("http://")
+                        && !url.starts_with("https://")
+                    {
+                        return Err(OpError::invalid_params(
+                            "webUrl must start with http:// or https://",
+                        ));
+                    }
+                }
+                ActionType::PageNavigation => {
+                    if let Some(target) = p
+                        .target_page
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let pg = rep.find_page(target).ok_or_else(|| {
+                            OpError::not_found(format!("no page named '{target}'"))
+                        })?;
+                        resolved_page = Some(pg.name.clone());
+                    }
+                }
+                ActionType::Drillthrough => {
+                    if let Some(target) = p
+                        .target_page
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let pg = rep.find_page(target).ok_or_else(|| {
+                            OpError::not_found(format!("no page named '{target}'"))
+                        })?;
+                        resolved_page = Some(pg.name.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let existing_cfg = read_visual_link(&vis.container_objects).unwrap_or_default();
+        let cfg = VisualLinkConfig {
+            enabled: p.enabled,
+            action_type: Some(action_type),
+            target_page: resolved_page,
+            bookmark_id: p.bookmark_id,
+            web_url: p.web_url,
+            tooltip: p.tooltip,
+            extra: existing_cfg.extra,
+        };
+        let entries = build_visual_link_entries(&cfg, vis.container_objects.get("visualLink"));
+        let result = session
+            .execute_document_command(SetVisualAction {
+                visual: vis.id,
+                action: Some(entries),
+            })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// `report.visual.sort.set`.
+#[derive(Debug)]
+pub struct ReportVisualSortSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SortDirectionInput {
+    Ascending,
+    Descending,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SortClauseInput {
+    pub table: String,
+    pub field: String,
+    #[serde(default)]
+    pub field_kind: Option<String>,
+    #[serde(default)]
+    pub aggregation: Option<AggregationParam>,
+    pub direction: SortDirectionInput,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VisualSortSetParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub visual: Option<String>,
+    #[serde(default)]
+    pub visual_id: Option<u64>,
+    pub clauses: Vec<SortClauseInput>,
+    #[serde(default)]
+    pub is_default_sort: Option<bool>,
+}
+
+impl Command for ReportVisualSortSet {
+    type Params = VisualSortSetParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.sort.set",
+            title: "Set persistent visual sort",
+            summary: "Persists query.sortDefinition on a visual as an undoable edit (omitted when clauses is empty).",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Sort visual by Sales[Total] descending",
+                r#"{"docId": "d1", "visual": "v1", "clauses": [{"table": "Sales", "field": "Total", "fieldKind": "measure", "direction": "descending"}]}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (_pg, vis) = resolve_visual_target(
+            session,
+            p.report.as_deref(),
+            p.page.as_deref(),
+            p.visual.as_deref(),
+            p.visual_id,
+        )?;
+        let model = session.document().model.clone();
+
+        let mut sort_items = Vec::with_capacity(p.clauses.len());
+        for clause in p.clauses {
+            if clause.table.trim().is_empty() || clause.field.trim().is_empty() {
+                return Err(OpError::invalid_params(
+                    "sort clause table and field cannot be empty",
+                ));
+            }
+            let is_measure = match clause.field_kind.as_deref() {
+                Some(k) if k.eq_ignore_ascii_case("measure") => true,
+                Some(k) if k.eq_ignore_ascii_case("column") => false,
+                _ => model
+                    .as_ref()
+                    .and_then(|m| m.table(&clause.table))
+                    .is_some_and(|t| t.measure(&clause.field).is_some()),
+            };
+            let base = if is_measure {
+                FieldExpr::measure(clause.table, clause.field)
+            } else {
+                FieldExpr::column(clause.table, clause.field)
+            };
+            let field = match clause.aggregation {
+                Some(agg) if !is_measure => FieldExpr::aggregation(base, agg.into()),
+                _ => base,
+            };
+            let direction = match clause.direction {
+                SortDirectionInput::Ascending => SortDirection::Ascending,
+                SortDirectionInput::Descending => SortDirection::Descending,
+            };
+            sort_items.push(SortItem { field, direction });
+        }
+
+        let is_default_sort = if sort_items.is_empty() {
+            None
+        } else {
+            p.is_default_sort.or(Some(false))
+        };
+        let result = session
+            .execute_document_command(SetVisualSortDefinition {
+                visual: vis.id,
+                sort: sort_items,
+                is_default_sort,
+            })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// `report.page.setBinding`.
+#[derive(Debug)]
+pub struct ReportPageSetBinding;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum PageBindingTypeParam {
+    Normal,
+    Tooltip,
+    Drillthrough,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageBindingFieldInput {
+    pub table: String,
+    pub field: String,
+    #[serde(default)]
+    pub field_kind: Option<String>,
+    #[serde(default)]
+    pub as_aggregation: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PageSetBindingParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub page_id: Option<u64>,
+    pub binding_type: PageBindingTypeParam,
+    #[serde(default)]
+    pub fields: Vec<PageBindingFieldInput>,
+    #[serde(default)]
+    pub cross_report: Option<bool>,
+    #[serde(default)]
+    pub keep_all_filters: Option<bool>,
+}
+
+impl Command for ReportPageSetBinding {
+    type Params = PageSetBindingParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.page.setBinding",
+            title: "Configure page binding (Normal / Tooltip / Drillthrough)",
+            summary: "Sets a page's binding type, target fields, cross-report scope and keep-all-filters option using Power BI's exact PBIR omission rules.",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Configure drillthrough page",
+                r#"{"docId": "d1", "page": "Details", "bindingType": "drillthrough", "fields": [{"table": "Products", "field": "Category"}], "crossReport": false, "keepAllFilters": true}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        use pbi_render::mechanics_pagebinding::{
+            BindingParameter, PageType, TOOLTIP_DEFAULT_HEIGHT, TOOLTIP_DEFAULT_WIDTH,
+            accepts_all_filters_when_linked, serialize_page_binding,
+        };
+
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let (_ri, pg) =
+            resolve_page_target(session, p.report.as_deref(), p.page.as_deref(), p.page_id)?;
+        let model = session.document().model.clone();
+
+        // Keep existing non-binding page filters untouched.
+        let mut next_filters: Vec<Filter> = pg
+            .filters
+            .iter()
+            .filter(|f| {
+                !f.how_created.as_deref().is_some_and(|h| {
+                    h.eq_ignore_ascii_case("Drillthrough") || h.eq_ignore_ascii_case("Tooltip")
+                })
+            })
+            .cloned()
+            .collect();
+
+        let was_tooltip = pg
+            .extra
+            .get("type")
+            .and_then(pbi_model::PropValue::as_str)
+            .is_some_and(|s| s.eq_ignore_ascii_case("Tooltip"));
+
+        let (page_type_str, page_binding, is_hidden, width, height) = match p.binding_type {
+            PageBindingTypeParam::Normal => {
+                let (w, h) = if was_tooltip {
+                    (Some(1280.0), Some(720.0))
+                } else {
+                    (None, None)
+                };
+                (None, None, Some(false), w, h)
+            }
+            PageBindingTypeParam::Tooltip | PageBindingTypeParam::Drillthrough => {
+                let is_tooltip = p.binding_type == PageBindingTypeParam::Tooltip;
+                let pb_type = if is_tooltip {
+                    PageType::Tooltip
+                } else {
+                    PageType::Drillthrough
+                };
+                let how_created = if is_tooltip {
+                    "Tooltip"
+                } else {
+                    "Drillthrough"
+                };
+                let mut params_out = Vec::with_capacity(p.fields.len());
+                for (idx, f) in p.fields.iter().enumerate() {
+                    if f.table.trim().is_empty() || f.field.trim().is_empty() {
+                        return Err(OpError::invalid_params(
+                            "binding field table and field cannot be empty",
+                        ));
+                    }
+                    let is_measure = match f.field_kind.as_deref() {
+                        Some(k) if k.eq_ignore_ascii_case("measure") => true,
+                        Some(k) if k.eq_ignore_ascii_case("column") => false,
+                        _ => model
+                            .as_ref()
+                            .and_then(|m| m.table(&f.table))
+                            .is_some_and(|t| t.measure(&f.field).is_some()),
+                    };
+                    let field_expr = if is_measure {
+                        FieldExpr::measure(f.table.clone(), f.field.clone())
+                    } else {
+                        FieldExpr::column(f.table.clone(), f.field.clone())
+                    };
+                    let filter_name = format!("Filter_{how_created}_{idx}");
+                    let param_name = format!("Param_{idx}");
+                    next_filters.push(Filter {
+                        id: ObjectId::default(),
+                        name: filter_name.clone(),
+                        display_name: None,
+                        field: Some(field_expr.clone()),
+                        kind: FilterKind::Categorical,
+                        condition: None,
+                        how_created: Some(how_created.to_owned()),
+                        is_hidden_in_view_mode: false,
+                        is_locked_in_view_mode: false,
+                        raw: Value::Null,
+                        origin: None,
+                        ..Filter::default()
+                    });
+                    params_out.push(BindingParameter {
+                        name: param_name,
+                        bound_filter: filter_name,
+                        field: Some(field_expr),
+                        as_aggregation: f.as_aggregation.or_else(|| is_measure.then_some(true)),
+                    });
+                }
+                let cross_report = !is_tooltip && p.cross_report.unwrap_or(false);
+                let keep_all_filters = if is_tooltip {
+                    p.keep_all_filters
+                        .unwrap_or_else(|| accepts_all_filters_when_linked(pb_type))
+                } else {
+                    p.keep_all_filters.unwrap_or(true)
+                };
+                let existing_name = pg
+                    .extra
+                    .get("pageBinding")
+                    .map(pbi_model::PropValue::to_json)
+                    .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_owned));
+                let binding_json = serialize_page_binding(
+                    pb_type,
+                    cross_report,
+                    keep_all_filters,
+                    &params_out,
+                    existing_name.as_deref(),
+                );
+                let (w, h, hid) = if is_tooltip {
+                    (
+                        (!was_tooltip).then_some(TOOLTIP_DEFAULT_WIDTH),
+                        (!was_tooltip).then_some(TOOLTIP_DEFAULT_HEIGHT),
+                        Some(true),
+                    )
+                } else {
+                    (None, None, None)
+                };
+                (Some(how_created.to_owned()), Some(binding_json), hid, w, h)
+            }
+        };
+
+        let result = session
+            .execute_document_command(SetPageBinding {
+                page: pg.id,
+                page_type: page_type_str,
+                page_binding,
+                filters: Some(next_filters),
+                is_hidden,
+                width,
+                height,
+            })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// `report.visual.tooltip.set`.
+#[derive(Debug)]
+pub struct ReportVisualTooltipSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum VisualTooltipModeParam {
+    Default,
+    ReportPage,
+    Off,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VisualTooltipSetParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub visual: Option<String>,
+    #[serde(default)]
+    pub visual_id: Option<u64>,
+    pub mode: VisualTooltipModeParam,
+    #[serde(default)]
+    pub tooltip_page: Option<String>,
+}
+
+impl Command for ReportVisualTooltipSet {
+    type Params = VisualTooltipSetParams;
+    type Output = DocumentEditOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.tooltip.set",
+            title: "Configure visual tooltip",
+            summary: "Configures visualContainerObjects.visualTooltip (default, reportPage with optional page section, or off).",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Bind visual to a report tooltip page",
+                r#"{"docId": "d1", "visual": "v1", "mode": "reportPage", "tooltipPage": "Tooltip 1"}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        use pbi_render::mechanics_pagebinding::{VisualTooltipMode, build_visual_tooltip_entries};
+
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let ri = resolve::report_index(session, p.report.as_deref())?;
+        let rep = resolve::report_at(session, ri)?;
+        let (_pg, vis) = resolve_visual_target(
+            session,
+            p.report.as_deref(),
+            p.page.as_deref(),
+            p.visual.as_deref(),
+            p.visual_id,
+        )?;
+
+        let mode = match p.mode {
+            VisualTooltipModeParam::Default => VisualTooltipMode::Default,
+            VisualTooltipModeParam::ReportPage => VisualTooltipMode::ReportPage,
+            VisualTooltipModeParam::Off => VisualTooltipMode::Off,
+        };
+        let resolved_page = match (mode, p.tooltip_page.as_deref().map(str::trim)) {
+            (VisualTooltipMode::ReportPage, Some(name)) if !name.is_empty() => {
+                let pg = rep
+                    .find_page(name)
+                    .ok_or_else(|| OpError::not_found(format!("no tooltip page '{name}'")))?;
+                Some(pg.name.clone())
+            }
+            _ => None,
+        };
+
+        let entries = build_visual_tooltip_entries(
+            mode,
+            resolved_page.as_deref(),
+            vis.container_objects.get("visualTooltip"),
+        );
+        let result = session
+            .execute_document_command(SetVisualTooltipConfig {
+                visual: vis.id,
+                tooltip: Some(entries),
+            })
+            .await?;
+        Ok(DocumentEditOut::committed(ctx, &entry, &result))
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// `report.visual.autoBindField`.
+#[derive(Debug)]
+pub struct ReportVisualAutoBindField;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DropPositionParam {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AutoBindFieldParams {
+    pub doc_id: String,
+    #[serde(default)]
+    pub report: Option<String>,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub page_id: Option<u64>,
+    #[serde(default)]
+    pub visual: Option<String>,
+    #[serde(default)]
+    pub visual_id: Option<u64>,
+    pub table: String,
+    pub field: String,
+    /// `"column"` or `"measure"`.
+    pub field_kind: String,
+    /// Optional drop coordinates when creating a new visual on the empty canvas.
+    #[serde(default)]
+    pub position: Option<DropPositionParam>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoBindFieldOut {
+    #[serde(flatten)]
+    pub edit: DocumentEditOut,
+    pub visual_id: u64,
+    pub visual_name: String,
+    pub visual_type: String,
+    pub role: String,
+}
+
+impl Command for ReportVisualAutoBindField {
+    type Params = AutoBindFieldParams;
+    type Output = AutoBindFieldOut;
+
+    fn meta() -> CommandMeta {
+        CommandMeta {
+            id: "report.visual.autoBindField",
+            title: "Auto-bind field to visual or canvas",
+            summary: "Binds a field to the first compatible role of a selected visual, or creates the Power BI recommended visual on the canvas (using autoviz scoring and default aggregation).",
+            category: Category::Edit,
+            mutates_document: true,
+            examples: &[(
+                "Drop a measure on the empty canvas",
+                r#"{"docId": "d1", "table": "Sales", "field": "Total Sales", "fieldKind": "measure", "position": {"x": 120, "y": 80}}"#,
+            )],
+            ..BASE
+        }
+    }
+
+    async fn run(ws: &Workspace, p: Self::Params, ctx: &Ctx) -> Result<Self::Output, OpError> {
+        use pbi_render::autoviz::{
+            default_aggregation, field_kind_from_model, recommend, to_model_aggregation,
+        };
+
+        let entry = doc(ws, &p.doc_id)?;
+        let session = entry.session();
+        let is_measure = match p.field_kind.trim().to_ascii_lowercase().as_str() {
+            "measure" => true,
+            "column" => false,
+            other => {
+                return Err(OpError::invalid_params(format!(
+                    "fieldKind must be 'column' or 'measure', got '{other}'"
+                )));
+            }
+        };
+
+        let model = session.document().model.clone();
+        let (data_type, data_category) = model
+            .as_ref()
+            .and_then(|m| m.table(&p.table))
+            .and_then(|t| t.column(&p.field))
+            .map(|c| (Some(c.data_type.clone()), c.data_category.clone()))
+            .unwrap_or((None, None));
+        let kind = field_kind_from_model(is_measure, data_type.as_ref(), data_category.as_deref());
+
+        let build_projection = |role: &str, role_kind: RoleKind| -> Projection {
+            let base = if is_measure {
+                FieldExpr::measure(p.table.clone(), p.field.clone())
+            } else {
+                FieldExpr::column(p.table.clone(), p.field.clone())
+            };
+            let needs_agg = !is_measure && role_kind == RoleKind::Measure;
+            let agg = if needs_agg {
+                to_model_aggregation(default_aggregation(kind))
+            } else {
+                None
+            };
+            let (field_expr, query_ref, native_query_ref) = match agg {
+                Some(a) => {
+                    let lbl = agg_fn_label(a);
+                    (
+                        FieldExpr::aggregation(base, a),
+                        format!("{lbl}({}.{})", p.table, p.field),
+                        Some(format!("{lbl} of {}", p.field)),
+                    )
+                }
+                None => (
+                    base,
+                    format!("{}.{}", p.table, p.field),
+                    Some(p.field.clone()),
+                ),
+            };
+            Projection {
+                role: role.to_owned(),
+                field: field_expr,
+                query_ref,
+                native_query_ref,
+                display_name: None,
+                active: Some(true),
+                extra: pbi_model::PropertyBag::new(),
+            }
+        };
+
+        let pick_role = |visual_type: &str| -> (String, RoleKind) {
+            let Some(cap) = visual_capability(visual_type) else {
+                return ("Values".to_owned(), RoleKind::GroupingOrMeasure);
+            };
+            let is_numeric_value = matches!(
+                kind,
+                pbi_render::autoviz::FieldKind::Measure
+                    | pbi_render::autoviz::FieldKind::Integer
+                    | pbi_render::autoviz::FieldKind::Decimal
+            );
+            // Prefer exact kind match first, then GroupingOrMeasure, then any role.
+            let desired = if is_numeric_value {
+                RoleKind::Measure
+            } else {
+                RoleKind::Grouping
+            };
+            if let Some(r) = cap.roles.iter().find(|r| r.kind == desired) {
+                return (r.name.to_owned(), r.kind);
+            }
+            if let Some(r) = cap
+                .roles
+                .iter()
+                .find(|r| r.kind == RoleKind::GroupingOrMeasure)
+            {
+                return (r.name.to_owned(), r.kind);
+            }
+            if let Some(r) = cap.roles.first() {
+                return (r.name.to_owned(), r.kind);
+            }
+            ("Values".to_owned(), RoleKind::GroupingOrMeasure)
+        };
+
+        // Case 1: bind into an existing visual.
+        if p.visual.is_some() || p.visual_id.is_some() {
+            let (_pg, vis) = resolve_visual_target(
+                session,
+                p.report.as_deref(),
+                p.page.as_deref(),
+                p.visual.as_deref(),
+                p.visual_id,
+            )?;
+            let (role, role_kind) = pick_role(&vis.visual_type);
+            let mut projections = vis.projections.clone();
+            projections.push(build_projection(&role, role_kind));
+            entry.clear_conversion_source(vis.id.get());
+            let result = session
+                .execute_document_command(SetVisualProjections {
+                    visual: vis.id,
+                    projections,
+                })
+                .await?;
+            return Ok(AutoBindFieldOut {
+                edit: DocumentEditOut::committed(ctx, &entry, &result),
+                visual_id: vis.id.get(),
+                visual_name: vis.name,
+                visual_type: vis.visual_type,
+                role,
+            });
+        }
+
+        // Case 2: drop on empty canvas or checkbox with no visual selected -> recommend visual.
+        let (_ri, pg) =
+            resolve_page_target(session, p.report.as_deref(), p.page.as_deref(), p.page_id)?;
+        let visual_type = recommend(&[kind])
+            .first()
+            .map_or("tableEx", |c| c.visual)
+            .to_owned();
+        let (role, role_kind) = pick_role(&visual_type);
+        let proj = build_projection(&role, role_kind);
+
+        let visual_name = unique_visual_name(&pg);
+        let max_z = pg
+            .visuals
+            .iter()
+            .map(|v| v.position.z)
+            .fold(0.0_f64, f64::max);
+        let pos_rect = if let Some(drop_pos) = p.position {
+            let w = NEW_VISUAL_MAX_W.min(pg.width.max(100.0));
+            let h = NEW_VISUAL_MAX_H.min(pg.height.max(100.0));
+            let x = drop_pos.x.clamp(0.0, (pg.width - w).max(0.0));
+            let y = drop_pos.y.clamp(0.0, (pg.height - h).max(0.0));
+            RectF { x, y, w, h }
+        } else {
+            let occupied: Vec<RectF> = pg
+                .visuals
+                .iter()
+                .map(|v| RectF {
+                    x: v.position.x,
+                    y: v.position.y,
+                    w: v.position.width,
+                    h: v.position.height,
+                })
+                .collect();
+            new_visual_rect_with(pg.width, pg.height, &occupied, false)
+        };
+
+        let new_visual = Visual {
+            id: ObjectId::default(),
+            name: visual_name.clone(),
+            kind: VisualKind::Visual,
+            visual_type: visual_type.clone(),
+            position: Position {
+                x: pos_rect.x,
+                y: pos_rect.y,
+                z: max_z + 1000.0,
+                width: pos_rect.w,
+                height: pos_rect.h,
+                tab_order: Some(i64::try_from(pg.visuals.len()).unwrap_or(0) * 1000),
+                angle: None,
+            },
+            projections: vec![proj],
+            ..Visual::default()
+        };
+
+        let result = session
+            .execute_document_command(AddVisuals {
+                page: pg.id,
+                visuals: vec![new_visual],
+                interactions: Vec::new(),
+            })
+            .await?;
+        let created_id = result
+            .events
+            .iter()
+            .find_map(|ev| match ev {
+                pbi_model::ChangeEvent::ObjectAdded { id } => Some(id.get()),
+                _ => None,
+            })
+            .unwrap_or(0);
+
+        Ok(AutoBindFieldOut {
+            edit: DocumentEditOut::committed(ctx, &entry, &result),
+            visual_id: created_id,
+            visual_name,
+            visual_type,
+            role,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_spaces_returns_empty_for_empty_page_and_splits_occupied() {
+        let page = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 1280.0,
+            h: 720.0,
+        };
+        assert!(empty_spaces(page, &[]).is_empty());
+
+        let occupied = [RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 720.0,
+        }];
+        let spaces = empty_spaces(page, &occupied);
+        assert!(!spaces.is_empty());
+        assert_eq!(
+            spaces[0],
+            RectF {
+                x: 400.0,
+                y: 0.0,
+                w: 880.0,
+                h: 720.0,
+            }
+        );
+    }
+
+    #[test]
+    fn new_visual_rect_with_defaults_and_padding() {
+        // Empty page -> default (100, 100, 300, 300)
+        assert_eq!(
+            new_visual_rect_with(1280.0, 720.0, &[], false),
+            DEFAULT_VISUAL_POS
+        );
+
+        // Occupied page -> first empty space, capped to 300x300, padded 10px, header offset 20px (or 0px)
+        let occupied = [RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 400.0,
+            h: 720.0,
+        }];
+        let legacy_rect = new_visual_rect_with(1280.0, 720.0, &occupied, false);
+        assert_eq!(
+            legacy_rect,
+            RectF {
+                x: 410.0,
+                y: 20.0,
+                w: 280.0,
+                h: 280.0,
+            }
+        );
+
+        let stylable_rect = new_visual_rect_with(1280.0, 720.0, &occupied, true);
+        assert_eq!(
+            stylable_rect,
+            RectF {
+                x: 410.0,
+                y: 0.0,
+                w: 280.0,
+                h: 280.0,
+            }
+        );
+    }
+
+    #[test]
+    fn convert_projections_maps_roles_and_clears_for_roleless_target() {
+        let mut model = pbi_model::Model::default();
+        let tbl = pbi_model::Table {
+            name: "Sales".to_owned(),
+            columns: vec![pbi_model::Column {
+                name: "Region".to_owned(),
+                data_type: pbi_model::DataType::String,
+                ..Default::default()
+            }],
+            measures: vec![pbi_model::Measure {
+                name: "Total".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        model.tables.push(tbl);
+
+        let src = vec![
+            Projection {
+                role: "Category".to_owned(),
+                field: FieldExpr::Column {
+                    entity: "Sales".to_owned(),
+                    property: "Region".to_owned(),
+                },
+                query_ref: "Sales.Region".to_owned(),
+                native_query_ref: None,
+                display_name: None,
+                active: Some(true),
+                extra: pbi_model::PropertyBag::new(),
+            },
+            Projection {
+                role: "Y".to_owned(),
+                field: FieldExpr::Measure {
+                    entity: "Sales".to_owned(),
+                    property: "Total".to_owned(),
+                },
+                query_ref: "Sales.Total".to_owned(),
+                native_query_ref: None,
+                display_name: None,
+                active: Some(true),
+                extra: pbi_model::PropertyBag::new(),
+            },
+        ];
+
+        // Convert columnChart -> card: Y (measure) falls back to Values
+        let to_card = convert_projections(Some(&model), "columnChart", &src, "card");
+        assert_eq!(to_card.len(), 1);
+        assert_eq!(to_card[0].role, "Values");
+        assert_eq!(to_card[0].query_ref, "Sales.Total");
+
+        // Convert to textbox (no dataRoles) -> empty
+        let to_textbox = convert_projections(Some(&model), "columnChart", &src, "textbox");
+        assert!(to_textbox.is_empty());
     }
 }

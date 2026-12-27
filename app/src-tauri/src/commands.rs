@@ -10,13 +10,15 @@
 //! - app settings: the blob map (`DASHCRAFT_BLOB_MAP`, Data source settings), File → Recent
 //!   and Auto recovery.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pbi_model::{ObjectId, SourceFormat};
 use pbi_ops::DocEntry;
 use pbi_session::{CacheInfo, Session};
-use tauri::State;
+use tauri::{AppHandle, Manager, Runtime, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_specta::Event;
 
 use crate::blob::BlobMapSetting;
 use crate::dto::{
@@ -101,10 +103,11 @@ fn open_load(session: &Session, summary: &DocumentSummary) -> OpenLoad {
     }
 }
 
-/// Everything the panes need about the open document `doc_id` (opened with `doc.open`): its
-/// summary, the semantic model tree (tables with columns, measures, partitions, hierarchies;
-/// relationships; named expressions), the reports (pages → visuals with positions and fields,
-/// filters, theme), the reader diagnostics and how the document was recognised.
+/// Everything the panes need about the open document `doc_id` (opened with `doc.open` or created
+/// in memory with `doc.new`): its summary, the semantic model tree (tables with columns, measures,
+/// partitions, hierarchies; relationships; named expressions), the reports (pages → visuals with
+/// positions and fields, filters, theme), the reader diagnostics and how the document was
+/// recognised.
 #[tauri::command]
 #[specta::specta]
 pub async fn document_views(
@@ -113,7 +116,7 @@ pub async fn document_views(
 ) -> Result<DocumentViewsDto, AppError> {
     let entry = document(&state, &doc_id)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let info = path_info(&entry.path())?;
+        let info = document_path_info(&entry)?;
         let session = entry.session();
         let opened = session.opened();
         let mut summary = mapping::summary(&opened, entry.id(), &info);
@@ -290,6 +293,116 @@ pub async fn set_auto_recovery(
     state: State<'_, AppState>,
 ) -> Result<AutoRecoveryDto, AppError> {
     state.auto_recovery.set(&state.workspace, enabled)
+}
+
+const POWER_QUERY_WINDOW_LABEL: &str = "power-query";
+
+fn power_query_window_title(title: &str) -> String {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        "Power Query Editor".to_owned()
+    } else {
+        format!("{trimmed} - Power Query Editor")
+    }
+}
+
+fn percent_encode_query(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn power_query_url(doc_id: &str, title: &str, initial_query: Option<&str>) -> PathBuf {
+    let mut url = format!(
+        "index.html?window=power-query&docId={}&title={}",
+        percent_encode_query(doc_id),
+        percent_encode_query(title),
+    );
+    if let Some(query) = initial_query.filter(|q| !q.is_empty()) {
+        url.push_str("&initialQuery=");
+        url.push_str(&percent_encode_query(query));
+    }
+    PathBuf::from(url)
+}
+
+/// Opens the native Power Query Editor window (or focuses it if already open).
+#[tauri::command]
+#[specta::specta]
+pub async fn open_power_query_window<R: Runtime>(
+    app: AppHandle<R>,
+    doc_id: String,
+    title: String,
+    initial_query: Option<String>,
+) -> Result<(), AppError> {
+    let window_title = power_query_window_title(&title);
+    if let Some(existing) = app.get_webview_window(POWER_QUERY_WINDOW_LABEL) {
+        let _ = existing.set_title(&window_title);
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        let event = crate::events::PowerQueryFocus {
+            doc_id,
+            title,
+            initial_query,
+        };
+        let _ = event.emit_to(&app, POWER_QUERY_WINDOW_LABEL);
+        return Ok(());
+    }
+
+    let url = WebviewUrl::App(power_query_url(&doc_id, &title, initial_query.as_deref()));
+    WebviewWindowBuilder::new(&app, POWER_QUERY_WINDOW_LABEL, url)
+        .title(window_title)
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(960.0, 620.0)
+        .decorations(true)
+        .resizable(true)
+        .minimizable(true)
+        .maximizable(true)
+        .closable(true)
+        .focused(true)
+        .center()
+        .build()
+        .map_err(|e| AppError::Internal(format!("failed to open Power Query window: {e}")))?;
+
+    Ok(())
+}
+
+/// Notifies the main window that the Power Query Editor applied or discarded changes.
+#[tauri::command]
+#[specta::specta]
+pub async fn notify_power_query_applied<R: Runtime>(
+    app: AppHandle<R>,
+    doc_id: String,
+    applied: bool,
+) -> Result<(), AppError> {
+    let event = crate::events::PowerQueryApplied { doc_id, applied };
+    let _ = event.emit_to(&app, "main");
+    Ok(())
+}
+
+/// Gathers path facts for an open document, synthesizing metadata for in-memory `doc.new`
+/// documents that do not yet have a backing path on disk.
+fn document_path_info(entry: &pbi_ops::DocEntry) -> Result<PathInfo, AppError> {
+    let entry_path = entry.path();
+    if entry_path.as_os_str().is_empty() {
+        let shown = entry.shown_path();
+        return Ok(PathInfo {
+            path: String::new(),
+            file_name: if shown.is_empty() {
+                "Untitled".to_owned()
+            } else {
+                shown
+            },
+            entry_kind: EntryKind::Directory,
+            size_bytes: None,
+        });
+    }
+    path_info(&entry_path)
 }
 
 /// Validates `path` and gathers filesystem facts (absolute path, name, kind, size).

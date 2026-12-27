@@ -17,7 +17,7 @@
 //! are capped by [`Limits`], memory grows only with data actually decoded, and malformed
 //! input returns an [`Xpress9Error`] instead of panicking.
 //!
-//! Clean-room note: this is original Rust code. The bit-level decoding rules follow
+//! References: the bit-level decoding rules follow
 //! Microsoft's MIT-licensed XPress9 reference implementation and the container framing
 //! follows pbixray (MIT); see `crates/pbi-vertipaq/REFERENCES.md` and `FORMAT-NOTES.md`.
 

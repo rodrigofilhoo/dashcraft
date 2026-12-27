@@ -34,6 +34,8 @@
 //! A group paints before its first child.
 
 pub mod frames;
+pub mod mobile;
+pub mod smart_guides;
 
 use std::collections::HashMap;
 
@@ -44,7 +46,18 @@ use crate::scene::{Color, Insets, Paint, Rect, Stroke, Transform};
 use crate::text::{FontBook, Line, MeasureOptions, TextStyle};
 use crate::theme::{ThemeResolver, as_text};
 
-pub use frames::{FrameOptions, frame_group, render_page_frames, render_page_with};
+pub use frames::{
+    FrameOptions, apply_container_cf, frame_group, render_page_frames, render_page_with,
+    render_page_with_frames,
+};
+pub use mobile::{
+    AutoOptions, DRAG_TOLERANCE, GRID_COLS, GRID_ROWS, MAX_SIZE, MIN_SIZE, MOBILE_CANVAS_WIDTH,
+    MOBILE_CELL_SIZE, MOBILE_GRID_COLS, MOBILE_MIN_HEIGHT, MobileLayoutConfig, MobileRect,
+    NEW_VISUAL_CELLS, PHONE_HEIGHT, PHONE_VIEWPORT_HEIGHT, PHONE_WIDTH, RenderMode, auto_layout,
+    auto_stack_mobile_layout, cell_size, clamp_rect, compute_mobile_layout, drop_rect, has_overlap,
+    min_height, next_z, non_overlapping_rects, parse_mobile_layout, rendered_height, round_length,
+    round_origin, snap_move, snap_resize,
+};
 
 /// Default page size when a page has none (or an invalid one).
 pub const DEFAULT_PAGE_SIZE: (f64, f64) = (1280.0, 720.0);
@@ -71,6 +84,8 @@ pub struct LayoutOptions {
     /// Keep hidden visuals (with [`VisualFrame::hidden`] set) instead of
     /// skipping them.
     pub include_hidden: bool,
+    /// Desktop or 9:16 mobile layout.
+    pub mode: RenderMode,
 }
 
 impl LayoutOptions {
@@ -80,6 +95,7 @@ impl LayoutOptions {
             viewport,
             vertical_alignment: report_vertical_alignment(report),
             include_hidden: false,
+            mode: RenderMode::Desktop,
         }
     }
 }
@@ -244,6 +260,9 @@ impl PageLayout {
 
     /// Lays out `page` with a theme and options.
     pub fn compute_with(page: &Page, theme: &ThemeResolver, opts: &LayoutOptions) -> Self {
+        if opts.mode == RenderMode::Mobile {
+            return mobile::compute_mobile_layout(page, theme, opts);
+        }
         let page_size = sanitize_page_size(page.width, page.height);
         let (scale, offset, canvas_size) = scaling(
             &page.display_option,
@@ -478,6 +497,20 @@ pub fn auto_title(visual: &Visual) -> String {
         (true, false) => categories,
         (true, true) => String::new(),
     }
+}
+
+/// Whether a visual's hover header is enabled (`visualContainerObjects.visualHeader.show`,
+/// defaulting to `true` for non-group visuals unless explicitly turned off).
+#[must_use]
+pub fn visual_header_visible(visual: &Visual, theme: &ThemeResolver) -> bool {
+    if visual.is_group() {
+        return false;
+    }
+    theme
+        .visual(visual)
+        .container()
+        .bool("visualHeader", "show")
+        .unwrap_or(true)
 }
 
 /// Builds one frame from the visual's container objects.

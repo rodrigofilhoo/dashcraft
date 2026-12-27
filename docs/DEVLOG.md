@@ -2482,7 +2482,7 @@ the [CHANGELOG](../CHANGELOG.md) and the docs. New entries name their commit by 
   byte-identical), Arrow storage engine with filter propagation and DataFusion SQL; dev profile
   without dependency debuginfo (`target/` had reached 18 GB).
 - Wave 1: `pbi-model` (model, report AST, commands with undo/redo), M and DAX parsers,
-  clean-room XPress9 decoder (output SHA-256 matches pbixray), Tauri 2 + Svelte 5 app scaffold,
+  Rust XPress9 decoder (output SHA-256 matches pbixray), Tauri 2 + Svelte 5 app scaffold,
   CI (3-OS matrix, cargo-deny, release, fuzz), ADRs 0001–0005.
 
 ### M0

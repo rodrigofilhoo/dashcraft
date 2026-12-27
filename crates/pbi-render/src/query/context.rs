@@ -165,10 +165,11 @@ pub(crate) fn visual_filters(
         apply_slicer(&builder, &mut out, slicer, selection);
     }
 
-    if let Some(points) = &state.selected_points
-        && points.source != name
-        && !points.points.is_empty()
-    {
+    let mut highlight_sources: Vec<&super::interaction::PointSelection> = Vec::new();
+    for points in state.all_selected_points() {
+        if points.source == name || points.points.is_empty() {
+            continue;
+        }
         let kind = page.interaction(&points.source, name);
         let highlight = match kind {
             Some(InteractionKind::NoFilter) => None,
@@ -178,7 +179,10 @@ pub(crate) fn visual_filters(
             None => Some(!filters_by_default(report)),
         };
         match highlight {
-            Some(true) if draws_highlights(&visual.visual_type) => highlight_points = true,
+            Some(true) if draws_highlights(&visual.visual_type) => {
+                highlight_points = true;
+                highlight_sources.push(points);
+            }
             Some(highlight) => {
                 // An explicit highlight on a visual that cannot draw one.
                 if highlight && kind.is_some() {
@@ -200,9 +204,11 @@ pub(crate) fn visual_filters(
             );
         }
     }
-    if highlight_points && let Some(points) = &state.selected_points {
+    if highlight_points && !highlight_sources.is_empty() {
         let mut context = out.context.clone();
-        apply_points(&builder, &mut context, &mut out.warnings, points);
+        for points in highlight_sources {
+            apply_points(&builder, &mut context, &mut out.warnings, points);
+        }
         out.highlight = Some(context);
     }
     out

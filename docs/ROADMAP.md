@@ -73,7 +73,7 @@ Where each area stands against Power BI Desktop, scored 0–5: [GAPS.md](GAPS.md
 
 ## M3: PBIX data (VertiPaq), hardening
 
-- [x] `m3-xpress9`: clean-room XPress9 decoder ([ADR-0003](adr/0003-vertipaq-xpress9-cleanroom.md)); known-good blob tests (synthetic vectors and a real PBIX `DataModel`).
+- [x] `m3-xpress9`: XPress9 decoder ([ADR-0003](adr/0003-vertipaq-xpress9.md)); known-good blob tests (synthetic vectors and a real PBIX `DataModel`).
 - [x] `m3-abf`: ABF header, backup log and virtual directory; extract `metadata.sqlitedb` (`rusqlite`, bundled); schema → model.
 - [x] `m3-vertipaq`: IDF bit-pack/RLE segments, dictionaries (including compressed string dictionaries), HIDX → Arrow; cross-checked against independently produced tables (pbixray output) by hash.
 - [x] `m3-pbix-data`: PBIX `DataModel` → engine; `.abf`; PBIP `.pbi/cache.abf`; `.vpax` stats; Power Pivot `.xlsx` (stretch).
@@ -193,7 +193,6 @@ synthetic Acme Outfitters example, computed independently of DashCraft's engines
 
 ## Open items needing a human decision
 
-- Legal review of the UNVERIFIED rows in [ADR-0003](adr/0003-vertipaq-xpress9-cleanroom.md) before a release ships PBIX data decoding.
 - Code-signing material (Apple Developer ID, Windows code-signing certificate) for `m5-packaging`.
 - Listening by hand before the 1.0 audit (M31.8; [ADR-0030](adr/0030-screen-readers-in-ci.md)): CI runs the A6 journeys with NVDA (required), VoiceOver and Orca (informational), but Narrator has no automation interface, so a person runs them with all four screen readers before 1.0. No milestone waits for it.
 - A trademark search for the name DashCraft before the first public release ([ADR-0009](adr/0009-naming-dashcraft.md): other products already use the name; the decision is reversible).

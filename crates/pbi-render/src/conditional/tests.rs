@@ -291,6 +291,7 @@ fn reversed_bars_and_positive_ranges() {
     let rule = CfRule {
         target: Some("x".into()),
         apply: ApplyTo::Values,
+        scope: None,
         inputs: vec![Input::Own],
         action: Action::DataBars(bars),
         origin: "values.dataBars".into(),
@@ -316,7 +317,7 @@ fn unsupported_variants_are_diagnosed() {
                 {"properties": {"backColor": {"solid": {"color": lit("'#FF0000'")}}},
                  "selector": {"metadata": "T.Region"}}
             ],
-            "columnHeaders": [{"properties": {"fontColor": color_expr(measure("T", "Color"))}}]
+            "grid": [{"properties": {"outlineColor": color_expr(measure("T", "Color"))}}]
         }),
     );
     let spec = CfSpec::parse(&v);
@@ -325,14 +326,14 @@ fn unsupported_variants_are_diagnosed() {
     assert!(d.contains("linearGradient9"), "{d}");
     assert!(d.contains("no column selected"), "{d}");
     assert!(d.contains("single data points"), "{d}");
-    assert!(d.contains("columnHeaders.fontColor"), "{d}");
+    assert!(d.contains("grid.outlineColor"), "{d}");
     assert_eq!(spec.diagnostics.len(), 4, "{d}");
 
-    // Cards do not take conditional colors; charts with a legend keep
+    // Unsupported visuals do not take conditional colors; charts with a legend keep
     // their series colors.
     let card = visual(
-        "cardVisual",
-        json!({"value": [{"properties": {"fontColor": color_expr(measure("T", "Color"))}}]}),
+        "actionButton",
+        json!({"fill": [{"properties": {"fillColor": color_expr(measure("T", "Color"))}}]}),
     );
     assert_eq!(CfSpec::parse(&card).diagnostics.len(), 1);
     let mut bar = visual(
@@ -460,4 +461,261 @@ fn extended_cf_parses_titles_headers_totals_cards_gauges_kpis_and_legend() {
             .visual_rule("indicator", "color", None)
             .is_some()
     );
+}
+
+#[test]
+fn cf_value_text_and_url_and_evaluate_text_expr() {
+    use crate::dataview::{CellValue, ColumnMeta, DataView, DataViewKind, FieldRef, FieldRefKind};
+
+    let t = CfValue::Text("Hello".into());
+    let u = CfValue::Url("https://example.com".into());
+    assert_eq!(t, CfValue::Text("Hello".into()));
+    assert_eq!(u, CfValue::Url("https://example.com".into()));
+
+    let mut dv = DataView {
+        kind: DataViewKind::Single,
+        ..DataView::default()
+    };
+    dv.metadata.push(ColumnMeta {
+        roles: vec!["Data".into()],
+        query_ref: "T.DynamicTitle".into(),
+        display_name: "DynamicTitle".into(),
+        source: FieldRef {
+            kind: FieldRefKind::Measure,
+            entity: Some("T".into()),
+            property: Some("DynamicTitle".into()),
+            aggregation: None,
+            hierarchy: None,
+            source_name: String::new(),
+        },
+        is_measure: true,
+        format_string: None,
+        data_type: None,
+        expression: None,
+        sort: None,
+        sort_order: None,
+        hidden: false,
+    });
+    dv.single = Some(CellValue::new(Value::from(42.0), "$42"));
+
+    let expr = json!({"expr": measure("T", "DynamicTitle")});
+    assert_eq!(evaluate_text_expr(&expr, &dv).as_deref(), Some("$42"));
+
+    let cond_expr = json!({"expr": {"Conditional": {
+        "Cases": [{"Condition": {"Comparison": {"ComparisonKind": 1, "Left": measure("T", "DynamicTitle"), "Right": lit("10D")}}, "Value": lit("'Above Target'") }],
+        "DefaultValue": lit("'Below Target'")
+    }}});
+    assert_eq!(
+        evaluate_text_expr(&cond_expr, &dv).as_deref(),
+        Some("Above Target")
+    );
+    assert_eq!(
+        evaluate_text_expr(&lit("'Static Title'"), &dv).as_deref(),
+        Some("Static Title")
+    );
+
+    let mut v = visual(
+        "actionButton",
+        json!({
+            "text": [{"properties": {"text": {"expr": measure("T", "DynamicTitle")}}}],
+            "visualLink": [{"properties": {"url": {"expr": measure("T", "DynamicUrl")}}}]
+        }),
+    );
+    v.container_objects = json!({
+        "title": [{"properties": {"text": {"expr": measure("T", "DynamicTitle")}}}],
+        "subTitle": [{"properties": {"text": {"expr": measure("T", "DynamicSub")}}}]
+    });
+    let ext = ExtendedCfSpec::parse(&v);
+    assert!(ext.container_text_rule("title", "text").is_some());
+    assert!(ext.container_text_rule("subTitle", "text").is_some());
+    assert!(ext.visual_text_rule("text", "text", None).is_some());
+    assert!(ext.visual_url_rule("visualLink", "url", None).is_some());
+    let title_rule = ext.container_text_rule("title", "text").unwrap();
+    assert_eq!(
+        evaluate_dataview_text(title_rule, &dv).as_deref(),
+        Some("$42")
+    );
+}
+
+#[test]
+fn scope_id_and_category_series_datapoint_fill() {
+    use crate::dataview::{
+        Categorical, CategoryColumn, CellValue, ColumnMeta, DataView, DataViewKind, FieldRef,
+        FieldRefKind, ValueColumn,
+    };
+
+    let mut bar = visual(
+        "clusteredColumnChart",
+        json!({"dataPoint": [
+            {
+                "properties": {"fill": color_expr(lit("'#FF0000'"))},
+                "selector": {"data": [{"scopeId": {"And": {
+                    "Left": {"Comparison": {"ComparisonKind": 0, "Left": {"Column": {"Expression": {"SourceRef": {"Entity": "T"}}, "Property": "Category"}}, "Right": lit("'Bikes'")}},
+                    "Right": {"Comparison": {"ComparisonKind": 0, "Left": {"Column": {"Expression": {"SourceRef": {"Entity": "T"}}, "Property": "Region"}}, "Right": lit("'East'")}}
+                }}}]}
+            }
+        ]}),
+    );
+    bar.projections.push(Projection {
+        role: "Series".into(),
+        ..Projection::default()
+    });
+    let spec = CfSpec::parse(&bar);
+    assert!(spec.diagnostics.is_empty(), "{:?}", spec.diagnostics);
+    assert_eq!(spec.rules.len(), 1);
+    let scope = spec.rules[0].scope.as_ref().unwrap();
+    assert_eq!(scope.predicates.len(), 2);
+
+    let dv = DataView {
+        kind: DataViewKind::Categorical,
+        metadata: vec![
+            ColumnMeta {
+                roles: vec!["Category".into()],
+                query_ref: "T.Category".into(),
+                display_name: "Category".into(),
+                source: FieldRef {
+                    kind: FieldRefKind::Column,
+                    entity: Some("T".into()),
+                    property: Some("Category".into()),
+                    aggregation: None,
+                    hierarchy: None,
+                    source_name: String::new(),
+                },
+                is_measure: false,
+                format_string: None,
+                data_type: None,
+                expression: None,
+                sort: None,
+                sort_order: None,
+                hidden: false,
+            },
+            ColumnMeta {
+                roles: vec!["Y".into()],
+                query_ref: "Sum(T.Sales)".into(),
+                display_name: "Sales".into(),
+                source: FieldRef {
+                    kind: FieldRefKind::Aggregation,
+                    entity: Some("T".into()),
+                    property: Some("Sales".into()),
+                    aggregation: Some(AggregationFunction::Sum),
+                    hierarchy: None,
+                    source_name: String::new(),
+                },
+                is_measure: true,
+                format_string: None,
+                data_type: None,
+                expression: None,
+                sort: None,
+                sort_order: None,
+                hidden: false,
+            },
+        ],
+        categorical: Some(Categorical {
+            categories: vec![CategoryColumn {
+                meta_idx: 0,
+                values: vec![
+                    CellValue::new(Value::from("Bikes"), "Bikes"),
+                    CellValue::new(Value::from("Cars"), "Cars"),
+                ],
+            }],
+            values: vec![ValueColumn {
+                meta_idx: 1,
+                series: Some(CellValue::new(Value::from("East"), "East")),
+                values: vec![
+                    CellValue::new(Value::from(10.0), "10"),
+                    CellValue::new(Value::from(20.0), "20"),
+                ],
+                highlights: None,
+            }],
+            series_meta_idx: None,
+            hidden: Vec::new(),
+        }),
+        ..DataView::default()
+    };
+
+    let rules: Vec<&CfRule> = spec.rules.iter().collect();
+    let series_field = FieldExpr::column("T", "Region");
+    let east_val = Value::from("East");
+    let west_val = Value::from("West");
+    let theme = ThemeResolver::default();
+    let east_fills =
+        evaluate_categorical_fills(&rules, &dv, 0, Some(&series_field), Some(&east_val), &theme);
+    assert_eq!(east_fills, vec![Some(Color::rgb(255, 0, 0)), None]);
+    let west_fills =
+        evaluate_categorical_fills(&rules, &dv, 0, Some(&series_field), Some(&west_val), &theme);
+    assert_eq!(west_fills, vec![None, None]);
+}
+
+#[test]
+fn web_url_rules_and_sanitization() {
+    let v = visual(
+        "tableEx",
+        json!({"values": [{
+            "properties": {"webUrl": {"expr": {"Conditional": {
+                "Cases": [
+                    {"Condition": {"Comparison": {"ComparisonKind": 1, "Left": sum("T", "Sales"), "Right": lit("100D")}}, "Value": lit("'https://example.com/high'")},
+                    {"Condition": {"Comparison": {"ComparisonKind": 3, "Left": sum("T", "Sales"), "Right": lit("0D")}}, "Value": lit("'javascript:alert(1)'")}
+                ],
+                "DefaultValue": lit("'http://example.com/default'")
+            }}}},
+            "selector": {"metadata": "Sum(T.Sales)"}
+        }]}),
+    );
+    let spec = CfSpec::parse(&v);
+    assert!(spec.diagnostics.is_empty(), "{:?}", spec.diagnostics);
+    assert_eq!(spec.rules.len(), 1);
+    let src = cells(
+        &[Some(150.0), Some(-5.0), Some(50.0), Some(200.0)],
+        &[""; 4],
+    );
+    let styles = evaluate_cells(&[&spec.rules[0]], &src, &ThemeResolver::default());
+    assert_eq!(
+        styles[0].web_url.as_deref(),
+        Some("https://example.com/high")
+    );
+    assert_eq!(styles[1].web_url, None);
+    assert_eq!(
+        styles[2].web_url.as_deref(),
+        Some("http://example.com/default")
+    );
+    assert_eq!(styles[3].web_url, None);
+}
+
+#[test]
+fn custom_svg_icons_from_data_uri_and_registered_resources() {
+    use crate::images::{ImageResource, ImageSource, decode_image};
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct MockImages;
+    impl ImageSource for MockImages {
+        fn image(&self, package: &str, item: &str) -> Option<Arc<ImageResource>> {
+            if package == "RegisteredResources" && item == "badge.svg" {
+                let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7" fill="green"/></svg>"#;
+                Some(Arc::new(decode_image(svg).ok()?))
+            } else {
+                None
+            }
+        }
+    }
+
+    let v = visual(
+        "tableEx",
+        json!({"values": [
+            {
+                "properties": {"icon": {"kind": "Icon", "value": {"expr": {"ResourcePackageItem": {"PackageName": "RegisteredResources", "ItemName": "badge.svg"}}}}},
+                "selector": {"metadata": "Sum(T.Sales)"}
+            }
+        ]}),
+    );
+    let spec = CfSpec::parse(&v);
+    assert!(spec.diagnostics.is_empty(), "{:?}", spec.diagnostics);
+    assert_eq!(spec.rules.len(), 1);
+
+    let theme = ThemeResolver::default().with_images(Arc::new(MockImages));
+    let src = cells(&[Some(10.0), Some(20.0)], &[""; 2]);
+    let styles = evaluate_cells(&[&spec.rules[0]], &src, &theme);
+    assert!(styles[0].icon.is_none());
+    let custom = styles[0].custom_icon.as_ref().expect("custom svg icon");
+    assert!(custom.0.href.starts_with("data:image/svg+xml;base64,"));
 }

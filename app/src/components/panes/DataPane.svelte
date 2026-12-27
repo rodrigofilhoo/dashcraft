@@ -5,6 +5,18 @@
   /** What a Data pane context menu is about. */
   export type DataTarget = { kind: 'table'; table: TableDto } | { kind: 'field'; table: TableDto; field: TreeField }
 
+  /** MIME type for dragging fields from DataPane to VisualizationsPane wells or ReportCanvas. */
+  export const FIELD_DRAG_MIME = 'application/x-dashcraft-field'
+
+  /** Typed drag payload for fields dragged from the Data pane. */
+  export interface DragFieldPayload {
+    table: string
+    name: string
+    kind: 'column' | 'measure'
+    dataType?: string
+    dataCategory?: string | null
+  }
+
   /** Key of a field for `used`: lower-cased `table`, NUL, `field`. */
   export function fieldKey(table: string, field: string): string {
     return `${table.toLowerCase()}\u0000${field.toLowerCase()}`
@@ -34,6 +46,8 @@
     current = null,
     contextItems,
     initialShowHidden = false,
+    canEdit = false,
+    ontogglefield,
   }: {
     tree: ModelTreeDto | null
     selected: SelectedId
@@ -48,6 +62,10 @@
     contextItems?: (target: DataTarget) => MenuItem[]
     /** Start with hidden objects shown (Model view), as Desktop does. */
     initialShowHidden?: boolean
+    /** Enables dragging fields and toggling checkboxes to bind/unbind fields. */
+    canEdit?: boolean
+    /** Checkbox toggled on a column or measure in Report view. */
+    ontogglefield?: (payload: DragFieldPayload, currentlyUsed: boolean) => void
   } = $props()
 
   const statusByName = $derived(new Map(statuses.map((s) => [s.name, s])))
@@ -127,6 +145,31 @@
     event.preventDefault()
     const items = contextItems(target)
     if (items.length > 0) menu = { items, x: event.clientX, y: event.clientY }
+  }
+
+  function buildDragPayload(table: TableDto, f: TreeField): DragFieldPayload | null {
+    if (f.kind === 'measure') {
+      return { table: table.name, name: f.item.name, kind: 'measure' }
+    }
+    if (f.kind === 'column') {
+      return {
+        table: table.name,
+        name: f.item.name,
+        kind: 'column',
+        dataType: f.item.dataType,
+        dataCategory: f.item.dataCategory ?? null,
+      }
+    }
+    return null
+  }
+
+  function handleDragStart(event: DragEvent, table: TableDto, f: TreeField) {
+    if (!canEdit || !event.dataTransfer) return
+    const payload = buildDragPayload(table, f)
+    if (!payload) return
+    event.dataTransfer.setData(FIELD_DRAG_MIME, JSON.stringify(payload))
+    event.dataTransfer.setData('text/plain', `${payload.table}[${payload.name}]`)
+    event.dataTransfer.effectAllowed = 'copy'
   }
 
   function moreMenu(event: MouseEvent) {
@@ -239,7 +282,11 @@
                 {#each fields as f (f.item.id)}
                   {@const icon = fieldIcon(f)}
                   {@const isUsed = used?.has(fieldKey(table.name, f.item.name)) ?? false}
-                  <li>
+                  {@const payload = buildDragPayload(table, f)}
+                  <li
+                    draggable={canEdit && payload !== null}
+                    ondragstart={(e) => handleDragStart(e, table, f)}
+                  >
                     <Tooltip text={fieldTooltip(f)} placement="left">
                       <TreeRow
                         level={1}
@@ -249,9 +296,33 @@
                       >
                         <span class="leaf-inner">
                           {#if used}
-                            <span class="box" class:checked={isUsed} aria-hidden="true">
-                              {#if isUsed}<Icon name="check" size="glyph-sm" />{/if}
-                            </span>
+                            {#if canEdit && ontogglefield && payload}
+                              <span
+                                class="box box-btn"
+                                class:checked={isUsed}
+                                role="checkbox"
+                                tabindex="0"
+                                aria-checked={isUsed}
+                                aria-label={`${isUsed ? 'Remove' : 'Add'} ${f.item.name}`}
+                                onclick={(e) => {
+                                  e.stopPropagation()
+                                  ontogglefield(payload, isUsed)
+                                }}
+                                onkeydown={(e) => {
+                                  if (e.key === ' ' || e.key === 'Enter') {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    ontogglefield(payload, isUsed)
+                                  }
+                                }}
+                              >
+                                {#if isUsed}<Icon name="check" size="glyph-sm" />{/if}
+                              </span>
+                            {:else}
+                              <span class="box" class:checked={isUsed} aria-hidden="true">
+                                {#if isUsed}<Icon name="check" size="glyph-sm" />{/if}
+                              </span>
+                            {/if}
                           {/if}
                           <span class="ficon" aria-hidden="true">
                             {#if icon}<Icon name={icon} size="md" />{/if}
@@ -363,6 +434,15 @@
   .box.checked {
     border-color: var(--dc-accent-strong);
     background-color: var(--dc-accent-strong);
+  }
+
+  .box-btn {
+    padding: 0;
+    cursor: pointer;
+  }
+
+  .box-btn:hover {
+    border-color: var(--dc-accent-strong);
   }
 
   .ficon {

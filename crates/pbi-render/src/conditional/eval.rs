@@ -9,8 +9,8 @@ use crate::theme::ThemeResolver;
 
 use super::color::{lerp, parse_css_color};
 use super::{
-    Action, ArithOp, Bar, Cases, CellSource, CfRule, ColorRule, Cond, DataBars, Gradient, Icon,
-    IconRule, IconSource, NullColor, Operand,
+    Action, ArithOp, Bar, Cases, CellSource, CfRule, ColorRule, Cond, CustomIcon, DataBars,
+    Gradient, Icon, IconRule, IconSource, NullColor, Operand, PointScope, TextRule, UrlRule,
 };
 
 /// Default negative data bar color.
@@ -77,6 +77,7 @@ fn needs_sorted(rule: &CfRule, input: usize) -> bool {
             source: IconSource::Rules(c),
             ..
         }) => cases_need_sorted(c, input),
+        Action::WebUrl(UrlRule::Rules(c)) => cases_need_sorted(c, input),
         _ => false,
     }
 }
@@ -156,16 +157,20 @@ fn val_of(v: &Value) -> Option<Val> {
     })
 }
 
+fn literal_val(l: &LiteralValue) -> Option<Val> {
+    Some(match l {
+        LiteralValue::Null => Val::Null,
+        LiteralValue::Text(s) => Val::Text(s.clone()),
+        LiteralValue::Boolean(b) => Val::Bool(*b),
+        LiteralValue::DateTime(_) => return None,
+        other => Val::Num(other.as_f64()?),
+    })
+}
+
 fn operand(op: &Operand, inputs: &[Value], stats: &Stats) -> Option<Val> {
     Some(match op {
         Operand::Input(i) => val_of(inputs.get(*i)?)?,
-        Operand::Literal(l) => match l {
-            LiteralValue::Null => Val::Null,
-            LiteralValue::Text(s) => Val::Text(s.clone()),
-            LiteralValue::Boolean(b) => Val::Bool(*b),
-            LiteralValue::DateTime(_) => return None,
-            other => Val::Num(other.as_f64()?),
-        },
+        Operand::Literal(l) => literal_val(l)?,
         Operand::Min(i) => Val::Num(stats.input(*i)?.min?),
         Operand::Max(i) => Val::Num(stats.input(*i)?.max?),
         Operand::Percentile {
@@ -291,6 +296,7 @@ impl ColorRule {
                 Value::String(s) => parse_css_color(s),
                 _ => None,
             },
+            ColorRule::Static(c) => theme.color(c).map(Paint::solid),
         }
     }
 }
@@ -336,11 +342,96 @@ impl DataBars {
 }
 
 impl IconRule {
-    /// The icon of a cell with input values `inputs`.
+    /// The built-in icon of a cell with input values `inputs`.
     pub fn icon(&self, inputs: &[Value], stats: &Stats) -> Option<Icon> {
         match &self.source {
             IconSource::Rules(cases) => Icon::parse(cases.pick(inputs, stats)?),
             IconSource::FieldValue => Icon::parse(inputs.first()?.as_str()?),
+            IconSource::Resource { .. } => None,
+        }
+    }
+
+    /// A custom sanitized SVG icon of a cell (from `data:image/svg+xml` or
+    /// `RegisteredResources`).
+    pub fn custom_icon(
+        &self,
+        inputs: &[Value],
+        stats: &Stats,
+        theme: &ThemeResolver,
+    ) -> Option<CustomIcon> {
+        match &self.source {
+            IconSource::Rules(cases) => CustomIcon::from_data_uri(cases.pick(inputs, stats)?),
+            IconSource::FieldValue => CustomIcon::from_data_uri(inputs.first()?.as_str()?),
+            IconSource::Resource { package, item } => CustomIcon::from_theme(theme, package, item),
+        }
+    }
+}
+
+impl PointScope {
+    /// `true` when all `scopeId` predicates match `source` at `cell`.
+    pub fn matches(&self, source: &dyn CellSource, cell: usize) -> bool {
+        if self.predicates.is_empty() {
+            return true;
+        }
+        self.predicates.iter().all(|pred| {
+            let Some(cell_val) = source.scope_value(&pred.field, cell) else {
+                return false;
+            };
+            let (Some(a), Some(b)) = (val_of(&cell_val), literal_val(&pred.value)) else {
+                return false;
+            };
+            compare(ComparisonKind::Equal, &a, &b)
+        })
+    }
+}
+
+/// Validates and normalizes a conditional web URL, rejecting non-HTTP(S)/mailto schemes.
+pub(super) fn sanitize_web_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_matches('\'').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
+    {
+        Some(trimmed.to_owned())
+    } else {
+        None
+    }
+}
+
+impl UrlRule {
+    /// The sanitized web URL of a cell with input values `inputs`.
+    pub fn url(&self, inputs: &[Value], stats: &Stats) -> Option<String> {
+        let raw = match self {
+            UrlRule::Rules(cases) => cases.pick(inputs, stats)?.as_str(),
+            UrlRule::FieldValue => inputs.first()?.as_str()?,
+        };
+        sanitize_web_url(raw)
+    }
+}
+
+impl TextRule {
+    /// The resolved dynamic text of a cell with input values `inputs` and
+    /// optional pre-formatted strings `formatted`.
+    pub fn text(
+        &self,
+        inputs: &[Value],
+        formatted: &[Option<String>],
+        stats: &Stats,
+    ) -> Option<String> {
+        match self {
+            TextRule::Rules(cases) => cases.pick(inputs, stats).cloned(),
+            TextRule::FieldValue => {
+                if let Some(Some(fmt)) = formatted.first() {
+                    return Some(fmt.clone());
+                }
+                match inputs.first()? {
+                    Value::Blank => None,
+                    Value::String(s) => Some(s.to_string()),
+                    other => Some(other.to_string()),
+                }
+            }
         }
     }
 }

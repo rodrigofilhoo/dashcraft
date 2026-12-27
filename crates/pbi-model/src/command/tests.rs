@@ -1955,10 +1955,12 @@ fn calculated_tables_are_created_with_fresh_ids_and_deleted_by_undo() {
     let one = || vec![from_expression("Region")];
     assert!(refuse(table("stores", one(), dax())).contains("already"));
     assert!(refuse(table("regions", one(), dax())).contains("already"));
-    let m = PartitionSource::M {
-        expression: "let Source = 1 in Source".into(),
+    let entity = PartitionSource::Entity {
+        expression_source: None,
+        entity_name: "RemoteEntity".into(),
+        schema_name: None,
     };
-    assert!(refuse(table("T", one(), m)).contains("only calculated tables"));
+    assert!(refuse(table("T", one(), entity)).contains("one calculated (DAX) or M partition"));
     assert!(refuse(table("T", Vec::new(), dax())).contains("has no columns"));
     let twice = vec![from_expression("Region"), from_expression("region")];
     assert!(refuse(table("T", twice, dax())).contains("already"));
@@ -1967,6 +1969,77 @@ fn calculated_tables_are_created_with_fresh_ids_and_deleted_by_undo() {
     let mut with_measure = table("T", one(), dax());
     with_measure.measures.push(Measure::new("M", "1"));
     assert!(refuse(with_measure).contains("after the table"));
+}
+
+#[test]
+fn m_tables_are_created_with_fresh_ids_and_deleted_by_undo() {
+    use crate::semantic::{Partition, PartitionMode, PartitionSource, Table};
+    let mut doc = sample_document();
+    let original = doc.clone();
+    let m_table = Table {
+        name: "EnteredData".into(),
+        columns: vec![
+            Column::data("Item", DataType::String),
+            Column::calculated("ItemUpper", DataType::String, "UPPER(EnteredData[Item])"),
+        ],
+        partitions: vec![Partition {
+            name: "EnteredData".into(),
+            mode: PartitionMode::Import,
+            source: PartitionSource::M {
+                expression: "let Source = #table({\"Item\"}, {{\"A\"}}) in Source".into(),
+            },
+            ..Partition::default()
+        }],
+        ..Table::default()
+    };
+    let id = CreateTable::created_id(&doc);
+    let mut history = History::new();
+    let events = history
+        .execute(
+            &mut doc,
+            CreateTable {
+                table: m_table,
+                index: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(events, [ChangeEvent::ObjectAdded { id }]);
+    let after = doc.clone();
+    history.undo(&mut doc).unwrap();
+    assert_same_content(&doc, &original);
+    history.redo(&mut doc).unwrap();
+    assert_eq!(doc, after);
+
+    let bad_col = Table {
+        name: "BadM".into(),
+        columns: vec![Column {
+            name: "Item".into(),
+            data_type: DataType::String,
+            kind: ColumnKind::CalculatedTableColumn {
+                source_column: "[Item]".into(),
+            },
+            ..Column::default()
+        }],
+        partitions: vec![Partition {
+            name: "BadM".into(),
+            mode: PartitionMode::Import,
+            source: PartitionSource::M {
+                expression: "let Source = 1 in Source".into(),
+            },
+            ..Partition::default()
+        }],
+        ..Table::default()
+    };
+    let err = CreateTable {
+        table: bad_col,
+        index: None,
+    }
+    .apply(&mut doc)
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("data table columns must be data or calculated columns")
+    );
 }
 
 #[test]
@@ -2704,4 +2777,264 @@ fn delete_visuals_expands_nested_groups_and_restores_exact_positions_and_interac
     .unwrap_err();
     assert!(matches!(err, CommandError::Rejected(_)), "{err:?}");
     assert_eq!(doc, original);
+}
+
+#[test]
+fn query_group_create_rename_delete_round_trip() {
+    use crate::semantic::{NamedExpression, QueryGroup};
+
+    let mut doc = sample_document();
+    let create = CreateQueryGroup {
+        group: QueryGroup {
+            folder: "Staging".into(),
+            description: Some("Staging queries".into()),
+            ..QueryGroup::default()
+        },
+        index: None,
+    };
+    let original = doc.clone();
+    let mut history = History::new();
+    let events = history.execute(&mut doc, create.clone()).unwrap();
+    {
+        let m = doc.model.as_ref().unwrap();
+        assert_eq!(m.query_groups.len(), 1);
+        assert_eq!(m.query_groups[0].folder, "Staging");
+        assert_eq!(
+            events,
+            [ChangeEvent::ObjectAdded {
+                id: m.query_groups[0].id
+            }]
+        );
+    }
+    let after = doc.clone();
+    history.undo(&mut doc).unwrap();
+    assert_eq!(doc.model, original.model);
+    assert_eq!(doc.reports, original.reports);
+    history.redo(&mut doc).unwrap();
+    assert_eq!(doc.model, after.model);
+    assert_eq!(doc.reports, after.reports);
+    let group_id = doc.model.as_ref().unwrap().query_groups[0].id;
+
+    // Attach the query group to a partition and an expression.
+    {
+        let m = doc.model.as_mut().unwrap();
+        m.tables[0].partitions[0].query_group = Some("Staging".into());
+        m.expressions.push(NamedExpression {
+            id: doc.ids.next_id(),
+            name: "StagingHelper".into(),
+            kind: crate::semantic::ExpressionKind::M,
+            expression: "1".into(),
+            query_group: Some("Staging".into()),
+            ..NamedExpression::default()
+        });
+    }
+
+    assert_round_trip(
+        &mut doc,
+        RenameQueryGroup {
+            group: group_id,
+            new_folder: "Transformations".into(),
+        },
+        |doc, events| {
+            let m = doc.model.as_ref().unwrap();
+            assert_eq!(m.query_groups[0].folder, "Transformations");
+            assert_eq!(
+                m.tables[0].partitions[0].query_group.as_deref(),
+                Some("Transformations")
+            );
+            assert_eq!(
+                m.expressions.last().unwrap().query_group.as_deref(),
+                Some("Transformations")
+            );
+            assert!(events.contains(&ChangeEvent::ObjectRenamed {
+                id: group_id,
+                old: "Staging".into(),
+                new: "Transformations".into(),
+            }));
+        },
+    );
+
+    history
+        .execute(
+            &mut doc,
+            RenameQueryGroup {
+                group: group_id,
+                new_folder: "Transformations".into(),
+            },
+        )
+        .unwrap();
+
+    assert_round_trip(
+        &mut doc,
+        DeleteQueryGroup { group: group_id },
+        |doc, events| {
+            let m = doc.model.as_ref().unwrap();
+            assert!(m.query_groups.is_empty());
+            assert_eq!(m.tables[0].partitions[0].query_group, None);
+            assert_eq!(m.expressions.last().unwrap().query_group, None);
+            assert!(events.contains(&ChangeEvent::ObjectRemoved { id: group_id }));
+        },
+    );
+}
+
+#[test]
+fn set_table_refresh_flag_round_trip() {
+    let mut doc = sample_document();
+    let stores_id = table_id(&doc, "Stores");
+    assert!(
+        !doc.model
+            .as_ref()
+            .unwrap()
+            .table_by_id(stores_id)
+            .unwrap()
+            .exclude_from_model_refresh
+    );
+
+    assert_round_trip(
+        &mut doc,
+        SetTableRefreshFlag {
+            table: stores_id,
+            exclude_from_model_refresh: true,
+        },
+        |doc, events| {
+            assert!(
+                doc.model
+                    .as_ref()
+                    .unwrap()
+                    .table_by_id(stores_id)
+                    .unwrap()
+                    .exclude_from_model_refresh
+            );
+            assert_eq!(events, [ChangeEvent::ObjectChanged { id: stores_id }]);
+        },
+    );
+
+    // No-op when already false.
+    let mut history = History::new();
+    let events = history
+        .execute(
+            &mut doc,
+            SetTableRefreshFlag {
+                table: stores_id,
+                exclude_from_model_refresh: false,
+            },
+        )
+        .unwrap();
+    assert!(events.is_empty());
+}
+
+#[test]
+fn set_query_load_enabled_round_trip() {
+    use crate::semantic::{NamedExpression, PartitionSource};
+
+    let mut doc = sample_document();
+    with_query_order(&mut doc);
+    let stores_id = table_id(&doc, "Stores");
+    {
+        let m = doc.model.as_mut().unwrap();
+        let stores = m.tables.iter_mut().find(|t| t.id == stores_id).unwrap();
+        stores.description = Some("Store master".into());
+        stores.lineage_tag = Some("tag-stores".into());
+        stores.partitions[0].query_group = Some("Sources".into());
+        stores.partitions[0].source = PartitionSource::M {
+            expression: "let\n    Source = #table({\"StoreKey\"}, {{1}})\nin\n    Source".into(),
+        };
+    }
+
+    // Disable load: Table -> NamedExpression, preserving metadata and PBI_QueryOrder.
+    let original = doc.clone();
+    let mut history = History::new();
+    let events = history
+        .execute(
+            &mut doc,
+            SetQueryLoadEnabled {
+                target: stores_id,
+                enable: false,
+                columns: Vec::new(),
+            },
+        )
+        .unwrap();
+    {
+        let m = doc.model.as_ref().unwrap();
+        assert!(m.table("Stores").is_none());
+        let expr = m.expression("Stores").expect("Stores expression created");
+        assert_eq!(expr.description.as_deref(), Some("Store master"));
+        assert_eq!(expr.lineage_tag.as_deref(), Some("tag-stores"));
+        assert_eq!(expr.query_group.as_deref(), Some("Sources"));
+        assert_eq!(
+            query_order(&doc),
+            r#"["StorageContainerUrl","Stores","Orders"]"#
+        );
+        assert!(events.contains(&ChangeEvent::ObjectRemoved { id: stores_id }));
+        assert!(events.contains(&ChangeEvent::ObjectAdded { id: expr.id }));
+    }
+    let after_disable = doc.clone();
+    history.undo(&mut doc).unwrap();
+    assert_eq!(doc.model, original.model);
+    assert_eq!(doc.reports, original.reports);
+    history.redo(&mut doc).unwrap();
+    assert_eq!(doc.model, after_disable.model);
+    assert_eq!(doc.reports, after_disable.reports);
+    history.undo(&mut doc).unwrap();
+    assert_eq!(doc.model, original.model);
+
+    // Enable load: non-parameter M NamedExpression -> Table with columns.
+    let helper_id = history
+        .execute(
+            &mut doc,
+            CreateExpression {
+                expression: NamedExpression {
+                    name: "StagingCustomers".into(),
+                    kind: crate::semantic::ExpressionKind::M,
+                    expression: "let Source = #table({\"Id\"}, {{1}}) in Source".into(),
+                    query_group: Some("Sources".into()),
+                    description: Some("Customer staging".into()),
+                    ..NamedExpression::default()
+                },
+                index: None,
+            },
+        )
+        .unwrap()[0]
+        .id();
+
+    let before_enable = doc.clone();
+    let events = history
+        .execute(
+            &mut doc,
+            SetQueryLoadEnabled {
+                target: helper_id,
+                enable: true,
+                columns: vec![Column::data("Id", DataType::Int64)],
+            },
+        )
+        .unwrap();
+    {
+        let m = doc.model.as_ref().unwrap();
+        assert!(m.expression("StagingCustomers").is_none());
+        let t = m.table("StagingCustomers").expect("table promoted");
+        assert_eq!(t.description.as_deref(), Some("Customer staging"));
+        assert_eq!(t.partitions[0].query_group.as_deref(), Some("Sources"));
+        assert_eq!(t.columns.len(), 1);
+        assert_eq!(t.columns[0].name, "Id");
+        assert!(events.contains(&ChangeEvent::ObjectRemoved { id: helper_id }));
+        assert!(events.contains(&ChangeEvent::ObjectAdded { id: t.id }));
+    }
+    let after_enable = doc.clone();
+    history.undo(&mut doc).unwrap();
+    assert_eq!(doc.model, before_enable.model);
+    assert_eq!(doc.reports, before_enable.reports);
+    history.redo(&mut doc).unwrap();
+    assert_eq!(doc.model, after_enable.model);
+    assert_eq!(doc.reports, after_enable.reports);
+
+    // Parameter cannot be loaded as a table.
+    let param_id = doc.model.as_ref().unwrap().expressions[0].id;
+    let err = SetQueryLoadEnabled {
+        target: param_id,
+        enable: true,
+        columns: Vec::new(),
+    }
+    .apply(&mut doc)
+    .unwrap_err();
+    assert!(matches!(err, CommandError::Rejected(_)), "{err:?}");
 }

@@ -15,6 +15,7 @@
 //! coerced, fails the conversion with an error naming the row and column (Power BI Desktop
 //! instead loads such cells as blanks and reports an error count; DashCraft surfaces the error).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use arrow::array::{
@@ -77,15 +78,31 @@ fn infer_column_type(ty: &TypeValue, cells: &[Lazy]) -> DataType {
     }
 }
 
-/// Converts a resolved table to a record batch. With `expected`, the batch has exactly those
-/// columns (by name, in that order) coerced to those types; missing and extra columns are
-/// reported together in one error. Without it, types are derived from the column types (or
-/// from the values for `any` columns).
-pub fn table_to_record_batch(
+/// Maximum number of detailed cell errors retained per table conversion.
+const MAX_SAMPLE_CELL_ERRORS: usize = 1_000;
+
+/// One cell-level evaluation or type-coercion error recorded during tolerant Arrow load.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellError {
+    pub row_index: usize,
+    pub column: String,
+    pub reason: String,
+    pub message: String,
+}
+
+/// Result of [`table_to_record_batch_tolerant`].
+#[derive(Debug, Clone)]
+pub struct TolerantBatchResult {
+    pub batch: RecordBatch,
+    pub error_row_count: usize,
+    pub sample_errors: Vec<CellError>,
+}
+
+fn resolve_arrow_columns(
     table: &TableValue,
     expected: Option<&[(String, DataType)]>,
-) -> Result<RecordBatch, MError> {
-    let columns: Vec<(String, usize, DataType)> = match expected {
+) -> Result<Vec<(String, usize, DataType)>, MError> {
+    match expected {
         Some(expected) => {
             let missing: Vec<&str> = expected
                 .iter()
@@ -111,12 +128,12 @@ pub fn table_to_record_batch(
                     parts.join("; ")
                 )));
             }
-            expected
+            Ok(expected
                 .iter()
                 .filter_map(|(n, t)| table.column_index(n).map(|i| (n.clone(), i, t.clone())))
-                .collect()
+                .collect())
         }
-        None => (0..table.column_count())
+        None => Ok((0..table.column_count())
             .map(|i| {
                 let ty = table.column_type(i).cloned().unwrap_or_else(TypeValue::any);
                 let cells = table.column(i).unwrap_or(&[]);
@@ -126,18 +143,78 @@ pub fn table_to_record_batch(
                     infer_column_type(&ty, cells),
                 )
             })
-            .collect(),
-    };
+            .collect()),
+    }
+}
+
+/// Converts a resolved table to a record batch. With `expected`, the batch has exactly those
+/// columns (by name, in that order) coerced to those types; missing and extra columns are
+/// reported together in one error. Without it, types are derived from the column types (or
+/// from the values for `any` columns).
+pub fn table_to_record_batch(
+    table: &TableValue,
+    expected: Option<&[(String, DataType)]>,
+) -> Result<RecordBatch, MError> {
+    let columns = resolve_arrow_columns(table, expected)?;
     let mut fields = Vec::with_capacity(columns.len());
     let mut arrays: Vec<ArrayRef> = Vec::with_capacity(columns.len());
     for (name, index, dt) in columns {
         let cells = table.column(index).unwrap_or(&[]);
-        arrays.push(build_array(&name, cells, &dt)?);
+        arrays.push(build_array(&name, cells, &dt, None)?);
         fields.push(Field::new(name, dt, true));
     }
     let options = RecordBatchOptions::new().with_row_count(Some(table.row_count()));
     RecordBatch::try_new_with_options(Arc::new(Schema::new(fields)), arrays, &options)
         .map_err(|e| MError::Internal(format!("building the Arrow batch failed: {e}")))
+}
+
+/// Converts a resolved table to an Arrow `RecordBatch`, replacing cell-level errors and
+/// scalar coercion failures with `NULL` and collecting a [`TolerantBatchResult`].
+pub fn table_to_record_batch_tolerant(
+    table: &TableValue,
+    expected: Option<&[(String, DataType)]>,
+) -> Result<TolerantBatchResult, MError> {
+    let columns = resolve_arrow_columns(table, expected)?;
+    let mut fields = Vec::with_capacity(columns.len());
+    let mut arrays: Vec<ArrayRef> = Vec::with_capacity(columns.len());
+    let mut errors = Vec::new();
+    let mut error_rows = HashSet::new();
+    for (name, index, dt) in columns {
+        let cells = table.column(index).unwrap_or(&[]);
+        let mut sink = ErrorSink {
+            errors: &mut errors,
+            error_rows: &mut error_rows,
+        };
+        arrays.push(build_array(&name, cells, &dt, Some(&mut sink))?);
+        fields.push(Field::new(name, dt, true));
+    }
+    let options = RecordBatchOptions::new().with_row_count(Some(table.row_count()));
+    let batch = RecordBatch::try_new_with_options(Arc::new(Schema::new(fields)), arrays, &options)
+        .map_err(|e| MError::Internal(format!("building the Arrow batch failed: {e}")))?;
+    Ok(TolerantBatchResult {
+        batch,
+        error_row_count: error_rows.len(),
+        sample_errors: errors,
+    })
+}
+
+struct ErrorSink<'a> {
+    errors: &'a mut Vec<CellError>,
+    error_rows: &'a mut HashSet<usize>,
+}
+
+impl ErrorSink<'_> {
+    fn record(&mut self, row: usize, column: &str, reason: &str, message: String) {
+        self.error_rows.insert(row);
+        if self.errors.len() < MAX_SAMPLE_CELL_ERRORS {
+            self.errors.push(CellError {
+                row_index: row,
+                column: column.to_owned(),
+                reason: reason.to_owned(),
+                message,
+            });
+        }
+    }
 }
 
 fn quote_list(names: &[&str]) -> String {
@@ -162,13 +239,28 @@ fn coerce_error(column: &str, row: usize, v: &Value, target: &str) -> MError {
     ))
 }
 
-fn build_array(column: &str, cells: &[Lazy], dt: &DataType) -> Result<ArrayRef, MError> {
+fn build_array(
+    column: &str,
+    cells: &[Lazy],
+    dt: &DataType,
+    mut sink: Option<&mut ErrorSink<'_>>,
+) -> Result<ArrayRef, MError> {
     let utc = Utc.fix();
     macro_rules! fill {
         ($builder:expr, $target:expr, |$v:ident| $conv:expr) => {{
             let mut b = $builder;
             for (row, cell) in cells.iter().enumerate() {
-                let $v = cell_value(column, row, cell)?;
+                let $v = match cell_value(column, row, cell) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        if let Some(s) = sink.as_deref_mut() {
+                            s.record(row, column, "Evaluation.Error", e.to_string());
+                            b.append_null();
+                            continue;
+                        }
+                        return Err(e);
+                    }
+                };
                 if $v.is_null() {
                     b.append_null();
                     continue;
@@ -176,7 +268,15 @@ fn build_array(column: &str, cells: &[Lazy], dt: &DataType) -> Result<ArrayRef, 
                 let converted: Option<_> = $conv;
                 match converted {
                     Some(x) => b.append_value(x),
-                    None => return Err(coerce_error(column, row, &$v, $target)),
+                    None => {
+                        let err = coerce_error(column, row, &$v, $target);
+                        if let Some(s) = sink.as_deref_mut() {
+                            s.record(row, column, "DataFormat.Error", err.to_string());
+                            b.append_null();
+                            continue;
+                        }
+                        return Err(err);
+                    }
                 }
             }
             Arc::new(b.finish()) as ArrayRef
@@ -193,6 +293,7 @@ fn build_array(column: &str, cells: &[Lazy], dt: &DataType) -> Result<ArrayRef, 
         DataType::Boolean => fill!(BooleanBuilder::new(), "Boolean", |v| match &v {
             Value::Logical(b) => Some(*b),
             Value::Number(n) => Some(*n != 0.0),
+            Value::Decimal(d) => Some(d.mantissa != 0),
             Value::Text(_) => convert::to_logical(&v).ok().and_then(|x| x.as_logical()),
             _ => None,
         }),
@@ -255,6 +356,7 @@ fn text_of(v: &Value) -> Option<String> {
 fn number_of(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => Some(*n),
+        Value::Decimal(d) => Some(crate::value::decimal::decimal_to_f64(*d)),
         Value::Logical(b) => Some(if *b { 1.0 } else { 0.0 }),
         Value::Text(t) => parse_number(t),
         _ => None,

@@ -77,10 +77,14 @@
 pub mod ast;
 mod binding;
 pub mod connectors;
+pub mod culture;
 pub mod error;
 pub mod eval;
+pub mod firewall;
 pub mod lexer;
+pub mod mechanics;
 pub mod merror;
+pub(crate) use mechanics::constants;
 pub mod parser;
 pub mod printer;
 pub mod refs;
@@ -101,9 +105,14 @@ pub use refs::{FreeCall, FreeNames, RenameError, free_names, rename_query, secti
 pub use span::{Span, line_col};
 
 pub use connectors::{
-    BlobEntry, BlobResolver, LocalFileEntry, LocalFileResolver, MapBlobResolver, NoBlobResolver,
+    BlobEntry, BlobResolver, DataSourceHost, FoldAgg, FoldAggFn, FoldBinOp, FoldDialect, FoldExpr,
+    FoldHandle, FoldInspection, FoldJoinKind, FoldPlan, FoldStatus, FoldStep, LocalFileEntry,
+    LocalFileResolver, MapBlobResolver, NativeQueryResult, NoBlobResolver, NoDataSourceHost,
 };
-pub use eval::arrow::table_to_record_batch;
+pub use eval::arrow::{
+    CellError, TolerantBatchResult, table_to_record_batch, table_to_record_batch_tolerant,
+};
+pub use eval::stream::{STREAM_BATCH_ROWS, TableChunk, TableStream};
 pub use eval::{Clock, Engine, EvalOptions, FixedClock, Limits, SystemClock};
 pub use merror::{ErrorFields, LimitKind, Location, MError, ResolverError, ResolverErrorKind};
 pub use stdlib::binary::compress_deflate_base64;

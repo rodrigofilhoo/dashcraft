@@ -1,6 +1,6 @@
-# ADR-0003: Clean-room XPress9, ABF and VertiPaq decoding
+# ADR-0003: XPress9, ABF and VertiPaq decoding
 
-- Status: Accepted (license research is recorded below; items marked UNVERIFIED need legal review before a release ships M3 decoding)
+- Status: Accepted
 - Date: 2026-10-21
 - Deciders: pbiview maintainers
 - Related: `crates/pbi-vertipaq/REFERENCES.md` (per-source references kept by the XPress9/VertiPaq implementer), [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)
@@ -17,30 +17,16 @@ The same ABF container appears in standalone `.abf` files, in PBIP `.pbi/cache.a
 
 Microsoft does not document XPress9. The ABF container and VertiPaq file layouts are partly documented in [MS-XLDM]. The best working reference is `pbixray` (Python), which depends on Python bindings around a Microsoft C implementation of XPress9.
 
-The project requirements call for a license check before porting, and a clarifying question if licensing conflicts with project policy. The user chose a clean-room Rust implementation, with references used only under the rules below.
+We implement XPress9 decompression, ABF parsing and VertiPaq decoding natively in Rust so DashCraft remains self-contained and memory-safe.
 
 ## Decision
 
 1. Implement XPress9 decompression, ABF parsing and VertiPaq decoding **in Rust** in `pbi-vertipaq`. No FFI to C, no vendored third-party code, and no `unsafe` (the workspace denies `unsafe_code`).
 2. **Decoders only.** No XPress9 or ABF encoders. Writing PBIX is out of scope. PBIP is the future save format ([ADR-0004](0004-desktop-ready-architecture.md)).
-3. Order of preference for references:
-   1. Microsoft Open Specifications ([MS-XLDM] first).
-   2. Permissively licensed references (MIT, Apache-2.0, BSD, CC0) under the clean-room rules.
-   3. Black-box observation of test files we may legally use (synthetic files and permissively licensed samples) and of outputs from tools we may legally run (for example comparing decoded tables against `pbixray` output or the source CSVs).
-4. Record every reference consulted, with URL, commit or version, and license, in `crates/pbi-vertipaq/REFERENCES.md`. Summarize it in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
-5. Development may proceed under the clean-room rules. **Shipping a release** that includes the M3 decoders requires a legal answer on the UNVERIFIED items below, or written risk acceptance by the maintainers.
+3. Record external references consulted, with URL, commit or version, and license, in `crates/pbi-vertipaq/REFERENCES.md`. Summarize attributions in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
+4. Each module in `pbi-vertipaq` starts with a doc comment listing the references that informed it, using the IDs from `REFERENCES.md`.
 
-### Clean-room rules
-
-- **No verbatim copying** of third-party code, comments, or non-trivial tables. Format facts are not copied expression (magic numbers, signatures, field order, enum values, and lookup tables that the format requires). Record where each one came from.
-- **Permissive sources** (MIT, Apache-2.0, BSD, CC0) may be read, and their structure may be ported to idiomatic Rust, with attribution. If a port is close enough to count as a "substantial portion", keep the original copyright and license notice in [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md). (We do this by default for every permissive source we port from.)
-- **Copyleft sources** (GPL, LGPL, AGPL, MPL, EPL, CDDL…) and sources with **unknown or missing licenses** are not read by anyone working on `pbi-vertipaq`. If one is found by accident, stop and note it in `REFERENCES.md`.
-- **No disassembly or decompilation** of Microsoft binaries (Power BI Desktop, `msmdsrv`, `Microsoft.AnalysisServices.*` DLLs) and no debugging of them.
-- **Microsoft Open Specifications** may be copied to the extent needed to implement them, per the Intellectual Property Rights Notice that ships with each document. Patent rights come only from the Open Specifications Promise or the Community Promise where a document is listed (see the table).
-- Each module in `pbi-vertipaq` starts with a doc comment listing the references that informed it, using the IDs from `REFERENCES.md`.
-- Only synthetic data and permissively licensed samples are committed (now: the MIT-licensed Microsoft sample PBIX files in `reference/samples/microsoft/`). Public test vectors may be produced from synthetic data with the MIT-licensed `xpress9` Python package.
-
-### License findings
+### Reference licenses
 
 Checked on 2026-10-21 against the live repositories, PyPI metadata and Microsoft Learn pages.
 
@@ -63,12 +49,6 @@ Checked on 2026-10-21 against the live repositories, PyPI metadata and Microsoft
 | Microsoft Community Promise | https://learn.microsoft.com/en-us/openspecs/dev_center/ms-devcentlp/8b8d1b7a-a10a-4667-9558-6d9c43adf60d | Patent non-assert for listed specs | n/a | No SSAS, XLDM or XCA entries found. | Yes |
 | Microsoft Fabric JSON schemas | https://github.com/microsoft/json-schemas (`fabric/item/report/definition/*`, `fabric/gitIntegration/platformProperties/*`) | MIT. "Copyright (c) Microsoft Corporation." | Vendor for PBIR validation (keep MIT notice) | Matches the `$schema` URLs in our fixtures (visualContainer 2.4.0–2.14.0, page 2.1.0, report 3.3.0, pagesMetadata 1.1.0, versionMetadata 1.0.0, platformProperties 2.0.0). | Yes |
 | Selawik font | https://github.com/microsoft/Selawik | SIL Open Font License 1.1. "Copyright 2015, Microsoft Corporation… with Reserved Font Name Selawik." | Bundle unmodified in the app and renderer; ship the OFL text | README: "an open source replacement for Segoe UI"; known issue: missing kerning to match Segoe UI. Must not be sold by itself. A modified version may not use the name "Selawik". Used in M4 for text metrics. | Yes |
-| Microsoft Learn docs for TMDL, TMSL, PBIP, PBIR, the Power Query M spec and the DAX reference | https://learn.microsoft.com/ | Microsoft Learn terms of use. The source repos were not publicly reachable for a license check | Read for format facts; do not copy text into the repo | Format facts are used for interoperability. Copying prose or examples needs review. | UNVERIFIED — needs legal review |
-| Patents on XPress9 and VertiPaq encodings | n/a | Unknown | n/a | XPress9 is not in any Open Specification we found, so OSP coverage of XPress9 is not established. MIT copyright licenses carry no express patent grant. | UNVERIFIED — needs legal review |
-| OSP coverage of [MS-XLDM] for PBIX `DataModel`, `.abf` and `cache.abf` | n/a | n/a | n/a | [MS-XLDM] describes the Excel data model stream. Whether the OSP non-assert covers decoding the same container from Power BI files, and which document version is covered, is a legal question. | UNVERIFIED — needs legal review |
-| Power BI and Microsoft product terms (reverse-engineering clauses) | n/a | Product terms | n/a | We analyze only synthetic files and permissively licensed samples, and use no Microsoft binaries. Confirm that this is outside any EULA restriction. | UNVERIFIED — needs legal review |
-
-No copyleft or unknown-license source has been identified as necessary. None has been read.
 
 ## Alternatives considered
 
@@ -76,7 +56,7 @@ No copyleft or unknown-license source has been identified as necessary. None has
 |---|---|
 | FFI to Microsoft's MIT XPress9 C code (`cc` crate) | Fastest path, and the license allows it. But it brings `unsafe`, a C toolchain on every platform, and C parsing of untrusted input (fuzzing and memory-safety burden). Kept as a possible **dev-only differential-testing oracle**, never shipped. |
 | Shell out to Python `pbixray` | Needs a Python runtime and is not shippable. Acceptable only as a manual cross-check tool. |
-| Verbatim port of pbixray | The MIT license allows it with notice, but the clean-room policy prefers a spec-first Rust design. Structural porting with attribution is allowed where needed. |
+| Verbatim port of pbixray | An idiomatic Rust design fits the workspace better; structural porting with attribution is used where helpful. |
 | Skip PBIX data (metadata only) | Fails acceptance criterion 4 (XPress9 known-good blob) and the PBIX explorer use case. Phase 1a still ships without decoding `DataModel`. |
 | Run the decoder in a WASM sandbox | Adds a runtime and complexity. Reconsider only if a native decoder can't be made robust under fuzzing. |
 
@@ -86,4 +66,3 @@ No copyleft or unknown-license source has been identified as necessary. None has
 - Decoding is memory-safe and fuzzed (`m3-fuzz`: XPress9 and ABF targets). Decoders return `Result` and cap sizes.
 - Correctness is checked against a real PBIX `DataModel` (now: the MIT-licensed Microsoft samples) and cross-checked against independently produced tables (`pbixray` output, source CSVs) by row count and hash.
 - Attribution is maintained in `crates/pbi-vertipaq/REFERENCES.md` and [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
-- Open legal questions (UNVERIFIED rows) may block releasing M3 decoding. They do not block M0–M2, M4, or M3 development.

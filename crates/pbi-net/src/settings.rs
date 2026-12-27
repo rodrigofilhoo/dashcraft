@@ -36,8 +36,8 @@ pub struct NetConsent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NetSettings {
-    /// Master switch. Off (`false`) by default.
-    #[serde(default)]
+    /// Master switch. Enabled (`true`) by default; can be disabled via `net.settings.set`.
+    #[serde(default = "default_enabled")]
     pub enabled: bool,
     /// Allow plain `http://` endpoints (not recommended outside local dev).
     #[serde(default)]
@@ -50,6 +50,10 @@ pub struct NetSettings {
     pub consents: Vec<NetConsent>,
 }
 
+fn default_enabled() -> bool {
+    true
+}
+
 fn default_timeout_seconds() -> u64 {
     30
 }
@@ -57,7 +61,7 @@ fn default_timeout_seconds() -> u64 {
 impl Default for NetSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             allow_http: false,
             timeout_seconds: default_timeout_seconds(),
             consents: Vec::new(),
@@ -187,6 +191,7 @@ pub struct NetHost {
     settings_path: Option<PathBuf>,
     secrets: Arc<dyn NetSecretStore>,
     transport: Arc<dyn NetTransport>,
+    connect_registry: Option<Arc<crate::connect::engine::Registry>>,
 }
 
 impl std::fmt::Debug for NetHost {
@@ -211,6 +216,7 @@ impl NetHost {
             settings_path: Some(settings_path),
             secrets: Arc::new(KeychainStore),
             transport: Arc::new(UreqTransport),
+            connect_registry: None,
         }
     }
 
@@ -225,7 +231,18 @@ impl NetHost {
             settings_path: Some(settings_path),
             secrets,
             transport,
+            connect_registry: None,
         }
+    }
+
+    /// Attaches a custom `openbi-connect` connector registry (e.g. with `ScriptedDriver` / `MockTransport` in tests).
+    #[must_use]
+    pub fn with_connect_registry(
+        mut self,
+        registry: Arc<crate::connect::engine::Registry>,
+    ) -> Self {
+        self.connect_registry = Some(registry);
+        self
     }
 
     /// Creates a mock host using [`MockNetTransport`] for deterministic tests.
@@ -235,7 +252,56 @@ impl NetHost {
         secrets: Arc<dyn NetSecretStore>,
         mock: Arc<MockNetTransport>,
     ) -> Self {
-        Self::with_adapters(settings_path, secrets, mock)
+        let http: Arc<dyn crate::connect::http::Transport> =
+            Arc::new(NetTransportToConnectBridge {
+                transport: mock.clone(),
+            });
+        let mut r = crate::connect::engine::Registry::default();
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::sql::SqlServerConnector::new(Arc::new(MockSqlDriverStub)),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::postgres::PostgreSqlConnector::new(Arc::new(
+                crate::connect::connectors::postgres::PgWireDriver,
+            )),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::mysql::MySqlConnector::new(Arc::new(
+                crate::connect::connectors::mysql::MySqlWireDriver,
+            )),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::cloud_sql::SnowflakeConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::cloud_sql::DatabricksConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::cloud_sql::BigQueryConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::cloud_sql::DataverseConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::xmla::XmlaConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::http_odata::ODataConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::azure_storage::AzureStorageConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::sharepoint::SharePointConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::gsheets::GoogleSheetsConnector::new(http.clone()),
+        ));
+        let _ = r.register(Arc::new(
+            crate::connect::connectors::rest::RestConnector::new(http),
+        ));
+        let _ = r.register(Arc::new(crate::connect::connectors::SampleConnector));
+        Self::with_adapters(settings_path, secrets, mock).with_connect_registry(Arc::new(r))
     }
 
     /// Installs this host process-wide (first call wins).
@@ -261,6 +327,7 @@ impl NetHost {
             settings_path: default_settings_path(),
             secrets: Arc::new(KeychainStore),
             transport: Arc::new(UreqTransport),
+            connect_registry: None,
         }
     }
 
@@ -286,7 +353,88 @@ impl NetHost {
     }
 
     #[must_use]
+    pub fn secrets_arc(&self) -> Arc<dyn NetSecretStore> {
+        Arc::clone(&self.secrets)
+    }
+
+    #[must_use]
     pub fn transport(&self) -> &dyn NetTransport {
         self.transport.as_ref()
+    }
+
+    /// Returns the `openbi-connect` connector registry (custom in tests, or the shared default registry).
+    #[must_use]
+    pub fn connect_registry(&self) -> Arc<crate::connect::engine::Registry> {
+        static DEFAULT_REG: OnceLock<Arc<crate::connect::engine::Registry>> = OnceLock::new();
+        if let Some(reg) = &self.connect_registry {
+            Arc::clone(reg)
+        } else {
+            Arc::clone(DEFAULT_REG.get_or_init(|| Arc::new(crate::connect::default_registry())))
+        }
+    }
+}
+
+struct MockSqlDriverStub;
+
+impl crate::connect::connectors::sql::driver::SqlDriver for MockSqlDriverStub {
+    fn query(
+        &self,
+        _cfg: &crate::connect::connectors::sql::conn::SqlConfig,
+        _cred: &crate::connect::credentials::Credential,
+        _sql: &str,
+        _params: &[crate::connect::value::Value],
+        _cancel: &crate::connect::sdk::CancellationToken,
+        _max_rows: Option<usize>,
+    ) -> crate::connect::connectors::sql::driver::DriverResult<crate::connect::value::Table> {
+        Err(crate::connect::connectors::sql::retry::SqlFailure {
+            number: None,
+            error: crate::connect::sdk::ConnectorError::DataSource(
+                "mock SQL driver stub: attach a ScriptedDriver for SQL execution tests".into(),
+            ),
+        })
+    }
+}
+
+struct NetTransportToConnectBridge {
+    transport: Arc<MockNetTransport>,
+}
+
+impl crate::connect::http::Transport for NetTransportToConnectBridge {
+    fn send(
+        &self,
+        req: &crate::connect::http::HttpRequest,
+    ) -> std::result::Result<crate::connect::http::HttpResponse, crate::connect::http::TransportError>
+    {
+        let headers = req
+            .headers
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let body = req
+            .body
+            .as_ref()
+            .map(|b| String::from_utf8_lossy(b).into_owned());
+        let net_req = crate::connectors::NetHttpRequest {
+            method: req.method.clone(),
+            url: req.url.clone(),
+            headers,
+            body,
+        };
+        let resp = self
+            .transport
+            .send(
+                net_req,
+                None,
+                req.timeout,
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .map_err(|e| crate::connect::http::TransportError::Other(e.to_string()))?;
+        let mut resp_headers = std::collections::BTreeMap::new();
+        resp_headers.insert("content-type".to_owned(), "application/json".to_owned());
+        Ok(crate::connect::http::HttpResponse {
+            status: resp.status,
+            headers: resp_headers,
+            body: resp.body.into_bytes(),
+        })
     }
 }

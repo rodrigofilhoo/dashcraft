@@ -57,6 +57,11 @@ pub fn write_pbir(report: &PbirReport) -> Vec<(String, Vec<u8>)> {
             let path = page.visual_path(visual);
             let bytes = styled(report, &path, &visual.visual);
             put(path, bytes);
+            if let Some(mobile) = &visual.mobile {
+                let mpath = page.visual_mobile_path(visual);
+                let bytes = styled(report, &mpath, mobile);
+                put(mpath, bytes);
+            }
         }
     }
     for theme in &report.themes {

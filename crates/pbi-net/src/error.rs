@@ -16,10 +16,8 @@ pub struct NetConsentScope {
 #[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum NetError {
-    /// Network connectors are disabled (the default).
-    #[error(
-        "network connectors are disabled (the default); enable them in Options or with `net.settings.set`"
-    )]
+    /// Network connectors are disabled.
+    #[error("network connectors are disabled; enable them in Options or with `net.settings.set`")]
     Disabled,
     /// Explicit consent is required for this connector + endpoint host.
     #[error(

@@ -340,7 +340,30 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
         {
             col = col.with_opacity(*op);
         }
-        col.push(RectNode::new(rect).fill(Paint::solid(colors.of(s.kind))));
+        let mut fill_color = colors.of(s.kind);
+        if let Some((series_idx, cat_idx)) = s.hit {
+            if let Some(cf) = data
+                .series
+                .get(series_idx)
+                .and_then(|sd| sd.conditional_fill(cat_idx))
+            {
+                fill_color = cf;
+            } else {
+                let mut fields = data.category_fields(cat_idx);
+                if let (Some(meta), Some(sv)) = (
+                    &data.series_meta,
+                    data.series
+                        .get(series_idx)
+                        .and_then(|sd| sd.series_value.as_ref()),
+                ) {
+                    fields.push((meta, sv));
+                }
+                if let Some(sc) = cc.data_point_colors().scoped_color(&fields) {
+                    fill_color = sc;
+                }
+            }
+        }
+        col.push(RectNode::new(rect).fill(Paint::solid(fill_color)));
         bars.push(col);
     }
     g.push(connectors);

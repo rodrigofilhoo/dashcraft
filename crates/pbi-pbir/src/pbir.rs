@@ -275,6 +275,21 @@ json_object! {
     }
 }
 
+/// Default `$schema` for `definition/pages/<id>/visuals/<id>/mobile.json`.
+pub const MOBILE_STATE_SCHEMA: &str = "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainerMobileState/2.7.0/schema.json";
+
+json_object! {
+    /// `definition/pages/<id>/visuals/<id>/mobile.json`.
+    pub struct VisualContainerMobileStateJson {
+        "$schema" => schema: String,
+        "position" => position: PositionJson,
+        /// Formatting objects overridden for mobile layout, verbatim.
+        "objects" => objects: Value,
+        /// Container formatting overridden for mobile layout, verbatim.
+        "visualContainerObjects" => visual_container_objects: Value,
+    }
+}
+
 json_object! {
     /// Visual container position in page units.
     pub struct PositionJson {

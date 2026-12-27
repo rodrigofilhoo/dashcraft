@@ -115,16 +115,31 @@ fn m_arrow_type(dt: &DataType) -> Option<ArrowType> {
     })
 }
 
+/// Result of evaluating a table's M partitions, including any cell-level errors.
+#[derive(Debug)]
+pub(crate) struct EvaluatedTable {
+    pub batch: RecordBatch,
+    pub error_row_count: usize,
+    pub sample_errors: Vec<crate::report::CellLoadError>,
+}
+
 /// Evaluates every partition expression and returns one batch with the
 /// model's data columns (model names, engine types). Extra query columns
 /// are ignored; a missing source column is an error, as in Power BI.
+/// Cell-level errors and scalar coercion failures become `NULL` and are
+/// recorded in `sample_errors`.
 pub(crate) fn evaluate_table(
     engine: &pbi_m::Engine,
     shared: &IndexMap<String, String>,
     exprs: &[String],
     columns: &[ColumnSpec],
-) -> Result<RecordBatch, MError> {
+) -> Result<EvaluatedTable, MError> {
+    const MAX_SAMPLE_ERRORS: usize = 1_000;
     let mut batches = Vec::with_capacity(exprs.len());
+    let mut error_row_count = 0usize;
+    let mut sample_errors = Vec::new();
+    let mut row_offset = 0usize;
+
     for src in exprs {
         let value = engine.evaluate_query(src, shared)?;
         let Some(table) = value.as_table() else {
@@ -133,20 +148,39 @@ pub(crate) fn evaluate_table(
                 value.kind().name()
             )));
         };
-        batches.push(to_model_batch(table, columns)?);
+        let res = to_model_batch(table, columns)?;
+        error_row_count += res.error_row_count;
+        for err in res.sample_errors {
+            if sample_errors.len() >= MAX_SAMPLE_ERRORS {
+                break;
+            }
+            sample_errors.push(crate::report::CellLoadError {
+                row_index: row_offset + err.row_index,
+                column: err.column,
+                reason: err.reason,
+                message: err.message,
+            });
+        }
+        row_offset += res.batch.num_rows();
+        batches.push(res.batch);
     }
-    match batches.len() {
+    let batch = match batches.len() {
         1 => batches
             .pop()
-            .ok_or_else(|| MError::Internal("no partition result".into())),
+            .ok_or_else(|| MError::Internal("no partition result".into()))?,
         _ => {
             let schema = batches
                 .first()
                 .map_or_else(|| Arc::new(model_schema(columns)), RecordBatch::schema);
             concat_batches(&schema, &batches)
-                .map_err(|e| MError::Internal(format!("cannot combine partitions: {e}")))
+                .map_err(|e| MError::Internal(format!("cannot combine partitions: {e}")))?
         }
-    }
+    };
+    Ok(EvaluatedTable {
+        batch,
+        error_row_count,
+        sample_errors,
+    })
 }
 
 /// Empty-table schema of the data columns.
@@ -160,7 +194,10 @@ fn model_schema(columns: &[ColumnSpec]) -> Schema {
 }
 
 /// Projects an M table onto the model's source columns and converts it.
-fn to_model_batch(table: &TableValue, columns: &[ColumnSpec]) -> Result<RecordBatch, MError> {
+fn to_model_batch(
+    table: &TableValue,
+    columns: &[ColumnSpec],
+) -> Result<pbi_m::TolerantBatchResult, MError> {
     let missing: Vec<&str> = columns
         .iter()
         .filter(|c| table.column_index(&c.source).is_none())
@@ -215,11 +252,11 @@ fn to_model_batch(table: &TableValue, columns: &[ColumnSpec]) -> Result<RecordBa
         .iter()
         .map(|(s, _, t)| (s.clone(), t.clone()))
         .collect();
-    let batch = pbi_m::table_to_record_batch(&projected, Some(&expected))?;
+    let tolerant = pbi_m::table_to_record_batch_tolerant(&projected, Some(&expected))?;
     let mut fields = Vec::with_capacity(columns.len());
     let mut arrays: Vec<ArrayRef> = Vec::with_capacity(columns.len());
     for c in columns {
-        let Some(array) = batch.column_by_name(&c.source) else {
+        let Some(array) = tolerant.batch.column_by_name(&c.source) else {
             continue;
         };
         let array = to_engine_type(array, &c.data_type).map_err(|e| {
@@ -232,9 +269,14 @@ fn to_model_batch(table: &TableValue, columns: &[ColumnSpec]) -> Result<RecordBa
         fields.push(Field::new(&c.name, array.data_type().clone(), true));
         arrays.push(array);
     }
-    let options = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
-    RecordBatch::try_new_with_options(Arc::new(Schema::new(fields)), arrays, &options)
-        .map_err(|e| MError::Internal(format!("building the table failed: {e}")))
+    let options = RecordBatchOptions::new().with_row_count(Some(tolerant.batch.num_rows()));
+    let batch = RecordBatch::try_new_with_options(Arc::new(Schema::new(fields)), arrays, &options)
+        .map_err(|e| MError::Internal(format!("building the table failed: {e}")))?;
+    Ok(pbi_m::TolerantBatchResult {
+        batch,
+        error_row_count: tolerant.error_row_count,
+        sample_errors: tolerant.sample_errors,
+    })
 }
 
 /// Casts an array to the engine's storage type for a model data type
@@ -283,8 +325,9 @@ mod tests {
             spec("Name", "a", DataType::String),
             spec("Name again", "a", DataType::String),
         ];
-        let batch =
-            evaluate_table(&engine, &IndexMap::new(), &[src.into(), src.into()], &cols).unwrap();
+        let batch = evaluate_table(&engine, &IndexMap::new(), &[src.into(), src.into()], &cols)
+            .unwrap()
+            .batch;
         assert_eq!(batch.num_rows(), 4);
         let names: Vec<&str> = batch
             .schema_ref()

@@ -1207,3 +1207,38 @@ const EXPECTED_ACME_EXTRAS: &[&str] = &[
     "model.dataAccessOptions",
     "Orders[Sales (Scaled)].formatStringDefinition",
 ];
+
+#[test]
+fn table_exclude_from_model_refresh_round_trips_in_tmsl() {
+    let text = r#"{
+  "compatibilityLevel": 1550,
+  "model": {
+    "culture": "en-US",
+    "tables": [
+      {
+        "name": "Static",
+        "excludeFromModelRefresh": true,
+        "columns": [
+          {
+            "name": "Id",
+            "dataType": "int64",
+            "sourceColumn": "Id"
+          }
+        ]
+      }
+    ]
+  }
+}"#;
+    let loaded = read_bim(text).unwrap();
+    let table = loaded.model.table("Static").unwrap();
+    assert!(table.exclude_from_model_refresh);
+    assert!(!table.extra.contains_key("excludeFromModelRefresh"));
+
+    let written = write_text(&loaded.model, &loaded.write_options());
+    assert!(written.contains("\"excludeFromModelRefresh\": true"));
+
+    let mut model2 = loaded.model.clone();
+    model2.tables[0].exclude_from_model_refresh = false;
+    let written2 = write_text(&model2, &loaded.write_options());
+    assert!(!written2.contains("excludeFromModelRefresh"));
+}

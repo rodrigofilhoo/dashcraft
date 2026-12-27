@@ -40,19 +40,23 @@ pub mod bookmarks;
 pub mod catalog;
 pub mod convert;
 pub mod error;
+pub mod filter_builder;
 pub mod format_catalog;
 pub mod json;
 pub mod legacy;
+pub mod mechanics_actions;
+pub mod mechanics_pagebinding;
 pub mod objects;
 pub mod pbir;
 pub mod query;
 pub mod reader;
 pub mod source;
+pub mod textbox;
 pub mod theme;
 pub mod themes_builtin;
 pub mod writer;
 
-pub use convert::{to_report_ast, visual_to_pbir};
+pub use convert::{mobile_to_pbir, to_report_ast, visual_to_pbir};
 pub use error::{PbirError, codes};
 pub use json::{JsonStyle, KeyOrder, json_identical};
 pub use legacy::{
@@ -60,8 +64,9 @@ pub use legacy::{
     visual_to_legacy,
 };
 pub use pbir::{
-    DefinitionPbir, FilterJson, PageJson, PagesJson, Platform, ReportExtensionsJson, ReportJson,
-    VersionJson, VisualContainerJson,
+    DefinitionPbir, FilterJson, MOBILE_STATE_SCHEMA, PageJson, PagesJson, Platform,
+    ReportExtensionsJson, ReportJson, VersionJson, VisualContainerJson,
+    VisualContainerMobileStateJson,
 };
 pub use query::{ConditionJson, ExprKind, FieldExprJson, QueryExpr};
 pub use reader::{PbirFile, PbirFileKind, PbirPage, PbirReport, PbirTheme, PbirVisual, read_pbir};

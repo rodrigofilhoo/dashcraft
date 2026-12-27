@@ -70,6 +70,7 @@ pub fn value_to_text(v: &Value) -> Option<String> {
     Some(match v.plain() {
         Value::Text(t) => t.to_string(),
         Value::Number(n) => number_to_text(*n),
+        Value::Decimal(d) => d.normalize().to_string(),
         Value::Logical(b) => b.to_string(),
         Value::Date(d) => date_to_text(*d),
         Value::Time(t) => time_to_text(*t),
@@ -155,6 +156,7 @@ fn render_into(v: &Value, depth: usize, max_items: usize, out: &mut String) {
         Value::Null => out.push_str("null"),
         Value::Logical(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => out.push_str(&number_literal(*n)),
+        Value::Decimal(d) => out.push_str(&d.normalize().to_string()),
         Value::Text(t) => {
             out.push('"');
             out.push_str(&t.replace('"', "\"\""));

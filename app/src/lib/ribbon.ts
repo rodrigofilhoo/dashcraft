@@ -6,7 +6,7 @@
 import type { BlobMapDto, ColumnDto, MeasureDto, ReportThemeDto, TableDto } from './bindings'
 import type { ClipboardStates } from './clipboard'
 import { dataTypeLabel } from './data'
-import type { RecentSourceEntry } from './ops.gen'
+import type { PageSizePresetParam, RecentSourceEntry } from './ops.gen'
 import type { HelpTopicId } from '../components/help/HelpDialog.svelte'
 import { button, field, group, small, stack, type MenuItem, type RibbonGroup, type RibbonTab, type ViewId, type ZoomMode } from './shell'
 import { BUTTON_PRESETS, SHAPE_PRESETS } from './visuals'
@@ -151,8 +151,13 @@ export interface RibbonActions {
   editorFind?: () => void
   editorReplace?: () => void
   openCommandPalette?: () => void
+  /** Design → Customize page: set page canvas preset or open canvas settings. */
+  setPageCanvasSize?: (preset: PageSizePresetParam) => void
+  openPageCanvasDialog?: (section: 'size' | 'background' | 'wallpaper') => void
+  /** Data/Drill → Analyze: toggle or configure Forecast / Find anomalies. */
+  toggleVisualAnalytics?: (kind: 'anomalies' | 'forecast') => void
   /** Wave 8 opt-in network/cloud connectors, publish, sensitivity & composite modeling. */
-  openNetworkConnector?: (kind?: 'web' | 'odata' | 'sqlServer' | 'dataverse' | 'analysisServices' | 'onelake' | 'dataflows') => void
+  openNetworkConnector?: (kind?: 'web' | 'odata' | 'sqlServer' | 'googleSheets' | 'dataverse' | 'analysisServices' | 'onelake' | 'dataflows') => void
   openPublish?: () => void
   openSensitivity?: () => void
   enableLocalModeling?: () => void
@@ -178,7 +183,7 @@ export interface RibbonContext {
   pageOptions?: { gridlines: boolean; snapToGrid: boolean; lockObjects: boolean }
   visualsPaused?: boolean
   optimizationPreset?: 'queryReduction' | 'interactivity' | 'customize'
-  selectedVisual?: { id: number; name: string; visualType: string; isGroup?: boolean } | null
+  selectedVisual?: { id: number; name: string; visualType: string; isGroup?: boolean; drillFilterOtherVisuals?: boolean } | null
   selectedVisualCount?: number
   editInteractionsMode?: boolean
   mobileLayoutMode?: boolean
@@ -259,6 +264,7 @@ function data(ctx: RibbonContext): RibbonGroup {
     { header: true, label: 'Cloud & Network (Opt-in)' },
     { label: 'OneLake catalog', icon: 'onelake', enabled: canImport, onclick: () => act.openNetworkConnector?.('onelake') },
     { label: 'SQL Server', icon: 'sqlServer', enabled: canImport, onclick: () => act.openNetworkConnector?.('sqlServer') },
+    { label: 'Google Sheets', icon: 'excel', enabled: canImport, onclick: () => act.openNetworkConnector?.('googleSheets') },
     { label: 'Dataverse', icon: 'dataverse', enabled: canImport, onclick: () => act.openNetworkConnector?.('dataverse') },
     { label: 'Analysis Services', icon: 'model', enabled: canImport, onclick: () => act.openNetworkConnector?.('analysisServices') },
     { label: 'OData feed', icon: 'getData', enabled: canImport, onclick: () => act.openNetworkConnector?.('odata') },
@@ -363,13 +369,25 @@ function queries(ctx: RibbonContext): RibbonGroup {
   )
 }
 
-function calculations(ctx: RibbonContext, full: boolean, table?: TableDto): RibbonGroup {
-  const canCreate = ctx.localModel && ctx.hasBackend
-  const targetTable =
-    table ??
+function defaultSelectedTable(ctx: RibbonContext, explicit?: TableDto): { target: TableDto | undefined; hasExplicit: boolean } {
+  const explicitTarget =
+    explicit ??
     (ctx.selection?.kind === 'measure' || ctx.selection?.kind === 'column' || ctx.selection?.kind === 'table'
       ? ctx.selection.table
-      : ctx.table ?? undefined)
+      : ctx.view === 'table'
+        ? (ctx.table ?? undefined)
+        : undefined)
+  if (explicitTarget) return { target: explicitTarget, hasExplicit: true }
+  const visible = ctx.modelTables
+    .filter((t) => !t.hidden)
+    .sort((a, b) => a.name.localeCompare(b.name))
+  return { target: visible[0] ?? ctx.modelTables[0], hasExplicit: false }
+}
+
+function calculations(ctx: RibbonContext, full: boolean, table?: TableDto): RibbonGroup {
+  const canCreate = ctx.localModel && ctx.hasBackend
+  const { target: targetTable, hasExplicit } = defaultSelectedTable(ctx, table)
+  const canCreateColumn = canCreate && (hasExplicit || ctx.modelTables.length === 1)
   return group(
     'calculations',
     'Calculations',
@@ -397,8 +415,10 @@ function calculations(ctx: RibbonContext, full: boolean, table?: TableDto): Ribb
     ...(full
       ? [
           button('new-column', 'New column', 'newColumn', {
-            enabled: canCreate,
-            title: canCreate ? 'Create a new calculated column' : 'Needs a local model',
+            enabled: canCreateColumn,
+            title: canCreateColumn
+              ? 'Create a new calculated column'
+              : 'Select a table in the Data pane (or open a single-table model)',
             onclick: () => ctx.act.newColumn(targetTable),
           }),
           button('new-table', 'New table', 'newTable', {
@@ -539,10 +559,29 @@ function homeTab(ctx: RibbonContext): RibbonTab {
   const groups: RibbonGroup[] = [clipboard(ctx)]
   switch (ctx.view) {
     case 'report':
+      const canInsert = ctx.hasReport && ctx.hasBackend
       groups.push(
         data(ctx),
         queries(ctx),
-        group('insert', 'Insert', off('new-visual', 'New visual', 'newVisual'), off('text-box', 'Text box', 'textBox'), off('more-visuals', 'More visuals', 'moreVisuals')),
+        group(
+          'insert',
+          'Insert',
+          button('new-visual', 'New visual', 'newVisual', {
+            enabled: canInsert,
+            title: 'Insert a clustered column chart on the current page',
+            onclick: () => ctx.act.newVisual('clusteredColumnChart'),
+          }),
+          button('text-box', 'Text box', 'textBox', {
+            enabled: canInsert,
+            title: 'Insert a text box',
+            onclick: () => ctx.act.newVisual('textbox'),
+          }),
+          button('more-visuals', 'More visuals', 'moreVisuals', {
+            enabled: canInsert,
+            title: 'Import a custom visual (.pbiviz) metadata container',
+            onclick: ctx.act.moreVisuals,
+          }),
+        ),
         calculations(ctx, false),
         aiGroup(ctx, selectedMeasure(ctx)),
         ...share(ctx),
@@ -711,6 +750,7 @@ function insertTab(ctx: RibbonContext): RibbonTab {
         button('add-sparkline', 'Add', 'sparklines', {
           enabled:
             ctx.hasReport &&
+            (ctx.selectedVisualCount ?? (ctx.selectedVisual ? 1 : 0)) === 1 &&
             Boolean(ctx.selectedVisual) &&
             ['tableEx', 'table', 'pivotTable', 'matrix', 'accessibleTable'].includes(
               ctx.selectedVisual?.visualType ?? '',
@@ -725,6 +765,8 @@ function insertTab(ctx: RibbonContext): RibbonTab {
 
 function modelingTab(ctx: RibbonContext): RibbonTab {
   const canCreate = ctx.localModel && ctx.hasBackend
+  const { target: targetTable, hasExplicit } = defaultSelectedTable(ctx)
+  const canCreateColumn = canCreate && (hasExplicit || ctx.modelTables.length === 1)
   return {
     id: 'modeling',
     label: 'Modeling',
@@ -736,7 +778,7 @@ function modelingTab(ctx: RibbonContext): RibbonTab {
         button('new-measure', 'New measure', 'newMeasure', {
           enabled: canCreate,
           title: canCreate ? 'Create a new DAX measure' : 'Needs a local model',
-          onclick: () => ctx.act.newMeasure(),
+          onclick: () => ctx.act.newMeasure(targetTable),
         }),
         button('quick-measure', 'Quick measure', 'quickMeasure', {
           enabled: canCreate,
@@ -744,9 +786,11 @@ function modelingTab(ctx: RibbonContext): RibbonTab {
           onclick: () => ctx.act.openQuickMeasure?.(),
         }),
         button('new-column', 'New column', 'newColumn', {
-          enabled: canCreate,
-          title: canCreate ? 'Create a new calculated column' : 'Needs a local model',
-          onclick: () => ctx.act.newColumn(),
+          enabled: canCreateColumn,
+          title: canCreateColumn
+            ? 'Create a new calculated column'
+            : 'Select a table in the Data pane (or open a single-table model)',
+          onclick: () => ctx.act.newColumn(targetTable),
         }),
         button('new-table', 'New table', 'newTable', {
           enabled: canCreate,
@@ -769,7 +813,15 @@ function modelingTab(ctx: RibbonContext): RibbonTab {
           onclick: () => ctx.act.openNewParameter?.(),
         }),
       ),
-      group('page-refresh', 'Page refresh', off('change-detection', 'Change detection', 'pageRefresh')),
+      group(
+        'page-refresh',
+        'Page refresh',
+        button('change-detection', 'Change detection', 'pageRefresh', {
+          enabled: canCreate,
+          title: canCreate ? 'Configure page change detection and sensitivity' : 'Needs a local model',
+          onclick: () => ctx.act.openSensitivity?.(),
+        }),
+      ),
       security(ctx),
       group(
         'qna',
@@ -832,7 +884,32 @@ function designTab(ctx: RibbonContext): RibbonTab {
           }),
         ),
       ),
-      group('customize-page', 'Customize page', off('page-size', 'Page size', 'pageSize'), off('page-background', 'Page background', 'pageBackground'), off('wallpaper', 'Wallpaper', 'wallpaper')),
+      group(
+        'customize-page',
+        'Customize page',
+        button('page-size', 'Page size', 'pageSize', {
+          enabled: canEdit,
+          title: 'Set page canvas size (16:9, 4:3, Letter, Tooltip, Custom)',
+          menu: [
+            { label: '16:9 (1280 × 720)', onclick: () => act.setPageCanvasSize?.('16:9') },
+            { label: '4:3 (960 × 720)', onclick: () => act.setPageCanvasSize?.('4:3') },
+            { label: 'Letter (816 × 1056)', onclick: () => act.setPageCanvasSize?.('letter') },
+            { label: 'Tooltip (320 × 240)', onclick: () => act.setPageCanvasSize?.('tooltip') },
+            { separator: true, label: '' },
+            { label: 'Custom…', onclick: () => act.openPageCanvasDialog?.('size') },
+          ],
+        }),
+        button('page-background', 'Page background', 'pageBackground', {
+          enabled: canEdit,
+          title: 'Configure page background color and transparency',
+          onclick: () => act.openPageCanvasDialog?.('background'),
+        }),
+        button('wallpaper', 'Wallpaper', 'wallpaper', {
+          enabled: canEdit,
+          title: 'Configure page wallpaper (outspace) color and transparency',
+          onclick: () => act.openPageCanvasDialog?.('wallpaper'),
+        }),
+      ),
       group('design-help', 'Help', off('theme-help', 'How to create a theme', 'help')),
     ],
   }
@@ -854,7 +931,16 @@ function viewTab(ctx: RibbonContext): RibbonTab {
           menu: [mode('fitPage', 'Fit to page'), mode('fitWidth', 'Fit to width'), mode('actual', 'Actual size')],
         }),
       ),
-      group('mobile', 'Mobile', off('mobile-layout', 'Mobile layout', 'mobileLayout')),
+      group(
+        'mobile',
+        'Mobile',
+        button('mobile-layout', 'Mobile layout', 'mobileLayout', {
+          enabled: ctx.hasReport,
+          pressed: Boolean(ctx.mobileLayoutMode),
+          title: 'Switch to 9:16 Mobile layout editor',
+          onclick: () => act.toggleMobileLayout?.(),
+        }),
+      ),
       group(
         'page-options',
         'Page options',
@@ -886,7 +972,12 @@ function viewTab(ctx: RibbonContext): RibbonTab {
         button('pane-filters', 'Filters', 'filter', { enabled: ctx.hasReport, pressed: ctx.panes.filters, title: 'Show or hide the Filters pane', onclick: () => act.togglePane('filters') }),
         button('pane-bookmarks', 'Bookmarks', 'bookmarks', { enabled: ctx.hasReport, pressed: ctx.panes.bookmarks, title: 'Show or hide the Bookmarks pane', onclick: () => act.togglePane('bookmarks') }),
         button('pane-selection', 'Selection', 'selection', { enabled: ctx.hasReport, pressed: ctx.panes.selection, title: 'Show or hide the Selection pane', onclick: () => act.togglePane('selection') }),
-        off('pane-performance', 'Performance analyzer', 'performance'),
+        button('pane-performance', 'Performance analyzer', 'performance', {
+          enabled: ctx.hasReport,
+          pressed: Boolean(ctx.panes.performanceAnalyzer),
+          title: 'Show or hide the Performance analyzer pane',
+          onclick: () => act.togglePane('performanceAnalyzer'),
+        }),
         button('pane-sync-slicers', 'Sync slicers', 'syncSlicers', { enabled: ctx.hasReport, pressed: Boolean(ctx.panes.syncSlicers), title: 'Show or hide the Sync slicers pane', onclick: () => act.togglePane('syncSlicers') }),
         button('mobile-layout', 'Mobile layout', 'mobileLayout', { enabled: ctx.hasReport, pressed: Boolean(ctx.mobileLayoutMode), title: 'Switch to 9:16 Mobile layout editor', onclick: () => act.toggleMobileLayout?.() }),
       ),
@@ -1431,8 +1522,9 @@ function visualFormattingTab(ctx: RibbonContext): RibbonTab {
         }),
         button('drill-filters-other-visuals', 'Drilling filters other visuals', 'chevronDown', {
           enabled: ctx.hasReport && count === 1,
+          pressed: Boolean(ctx.selectedVisual?.drillFilterOtherVisuals),
           title: 'Toggle whether drilling filters other visuals on this page',
-          onclick: () => act.setDrillFilterOtherVisuals?.(true),
+          onclick: () => act.setDrillFilterOtherVisuals?.(!ctx.selectedVisual?.drillFilterOtherVisuals),
         }),
       ),
       group(
@@ -1512,7 +1604,9 @@ function visualDataDrillTab(ctx: RibbonContext): RibbonTab {
         'Interactions',
         button('drill-filters-other-2', 'Drilling filters other visuals', 'filter', {
           enabled: hasOne,
-          onclick: () => act.setDrillFilterOtherVisuals?.(true),
+          pressed: Boolean(ctx.selectedVisual?.drillFilterOtherVisuals),
+          title: 'Toggle whether drilling filters other visuals on this page',
+          onclick: () => act.setDrillFilterOtherVisuals?.(!ctx.selectedVisual?.drillFilterOtherVisuals),
         }),
       ),
       group(
@@ -1538,8 +1632,16 @@ function visualDataDrillTab(ctx: RibbonContext): RibbonTab {
       group(
         'analyzeGroup',
         'Analyze',
-        off('find-anomalies', 'Find anomalies', 'analytics'),
-        off('forecast', 'Forecast', 'vLine'),
+        button('find-anomalies', 'Find anomalies', 'analytics', {
+          enabled: hasOne && ctx.hasBackend,
+          title: 'Detect anomalies in the selected visual (Analytics)',
+          onclick: () => act.toggleVisualAnalytics?.('anomalies'),
+        }),
+        button('forecast', 'Forecast', 'vLine', {
+          enabled: hasOne && ctx.hasBackend,
+          title: 'Add or configure forecast on the selected visual (Analytics)',
+          onclick: () => act.toggleVisualAnalytics?.('forecast'),
+        }),
       ),
     ],
   }

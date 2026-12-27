@@ -36,6 +36,8 @@ import {
   hasBackend,
   NO_BACKEND,
   ops,
+  type AnalyticsKindParam,
+  type AutoBindFieldOut,
   type BookmarkOut,
   type CanvasAction,
   type CanvasBookmarkOut,
@@ -60,6 +62,10 @@ import {
   type ObjectDiffOut,
   type OpsErrorKind,
   type OpsProgress,
+  type PageBindingFieldInput,
+  type PageBindingTypeParam,
+  type PageCanvasLayerParam,
+  type PageSizePresetParam,
   type PeoplePreviewOut,
   type RangeBound,
   type RecoveryJournalOut,
@@ -72,13 +78,18 @@ import {
   type SecurityRoleOut,
   type SecurityRolesOut,
   type SecurityViewAsOut,
+  type SortClauseInput,
   type SortOrder,
   type SourceParam,
   type TableRefreshOut,
+  type TextParagraphInput,
   type TooltipLineOut,
   type TooltipPageOut,
   type ViewAsOut,
+  type VisualAnalyticsListOut,
+  type VisualAnalyticsUpsertOut,
   type VisualDataMode,
+  type VisualTooltipModeParam,
 } from './ops'
 import type { RefreshEvent } from './data'
 import type { DaxService } from './daxEditor'
@@ -195,6 +206,28 @@ export async function openDocument(path: string): Promise<Outcome<LoadedDocument
     return views
   }
   void call(() => commands.addRecentFile(path))
+  return views
+}
+
+/**
+ * Creates a brand-new blank PBIP document in memory (`doc.new`, with `Page 1` 1280×720 and
+ * empty semantic model) and returns its views.
+ */
+export async function newBlankDocument(
+  opts: { name?: string; themeId?: string; pageWidth?: number; pageHeight?: number } = {},
+): Promise<Outcome<LoadedDocument>> {
+  const created = await ops.docNew({
+    name: opts.name ?? null,
+    themeId: opts.themeId ?? null,
+    pageWidth: opts.pageWidth ?? null,
+    pageHeight: opts.pageHeight ?? null,
+  })
+  if (!created.ok) return created
+  const views = await loadViews(created.value.docId)
+  if (!views.ok) {
+    void ops.docClose({ docId: created.value.docId, discardChanges: true })
+    return views
+  }
   return views
 }
 
@@ -799,9 +832,25 @@ export function renderPage(reportId: number, pageId: number): Promise<Outcome<Re
 }
 
 /** A click on a hit region (`null`: the empty canvas); returns the re-rendered page and / or a button action. */
-export function canvasClick(reportId: number, pageId: number, hitId: string | null, modifiers: { ctrl: boolean; shift: boolean }): Promise<Outcome<ClickResult>> {
+export function canvasClick(
+  reportId: number,
+  pageId: number,
+  hitId: string | null,
+  modifiers: { ctrl: boolean; shift: boolean; editMode?: boolean },
+): Promise<Outcome<ClickResult>> {
   return onPage(reportId, pageId, async (t) =>
-    map(await ops.canvasClick({ ...t, hitId, ctrl: modifiers.ctrl, shift: modifiers.shift, renderUnchanged: false }), (r) => ({ page: r.page, action: r.action ?? null })),
+    map(
+      await ops.canvasClick({
+        ...t,
+        hitId,
+        ctrl: modifiers.ctrl,
+        additive: modifiers.ctrl,
+        shift: modifiers.shift,
+        editMode: modifiers.editMode ?? false,
+        renderUnchanged: false,
+      }),
+      (r) => ({ page: r.page, action: r.action ?? null }),
+    ),
   )
 }
 
@@ -1006,6 +1055,192 @@ export async function redo(): Promise<Outcome<DocumentEditOut>> {
 export async function applyEdits(edits: EditOperation[], label: string): Promise<Outcome<DocumentEditOut>> {
   const doc = current?.docId
   return doc ? ops.docApplyEdits({ docId: doc, edits, label }) : NO_DOCUMENT
+}
+
+export type { AutoBindFieldOut, PageBindingFieldInput, PageBindingTypeParam, SortClauseInput, TextParagraphInput, VisualTooltipModeParam }
+
+/** Binds a field to the selected visual or creates a new auto-picked visual on the canvas (`report.visual.autoBindField`). */
+export function autoBindField(
+  reportId: number,
+  pageId: number,
+  params: {
+    visual?: string | null
+    table: string
+    field: string
+    fieldKind: 'column' | 'measure'
+    position?: { x: number; y: number } | null
+  },
+): Promise<Outcome<AutoBindFieldOut>> {
+  return onPage(reportId, pageId, (t) =>
+    ops.reportVisualAutoBindField({
+      ...t,
+      visual: params.visual ?? null,
+      table: params.table,
+      field: params.field,
+      fieldKind: params.fieldKind,
+      position: params.position ?? null,
+    }),
+  )
+}
+
+/** Replaces rich-text paragraphs on a `textbox` visual (`report.visual.textbox.set`). */
+export function setVisualTextbox(
+  reportId: number,
+  pageId: number,
+  visual: string,
+  paragraphs: TextParagraphInput[],
+): Promise<Outcome<DocumentEditOut>> {
+  return onPage(reportId, pageId, (t) => ops.reportVisualTextboxSet({ ...t, visual, paragraphs }))
+}
+
+/** Configures a visual's action button (`report.visual.action.set`). */
+export function setVisualAction(
+  reportId: number,
+  pageId: number,
+  visual: string,
+  params: {
+    enabled: boolean
+    actionType: string
+    targetPage?: string | null
+    bookmarkId?: string | null
+    webUrl?: string | null
+    tooltip?: string | null
+  },
+): Promise<Outcome<DocumentEditOut>> {
+  return onPage(reportId, pageId, (t) =>
+    ops.reportVisualActionSet({
+      ...t,
+      visual,
+      enabled: params.enabled,
+      actionType: params.actionType,
+      targetPage: params.targetPage ?? null,
+      bookmarkId: params.bookmarkId ?? null,
+      webUrl: params.webUrl ?? null,
+      tooltip: params.tooltip ?? null,
+    }),
+  )
+}
+
+/** Persists a visual's default sort definition (`report.visual.sort.set`). */
+export function setVisualSort(
+  reportId: number,
+  pageId: number,
+  visual: string,
+  clauses: SortClauseInput[],
+  isDefaultSort?: boolean,
+): Promise<Outcome<DocumentEditOut>> {
+  return onPage(reportId, pageId, (t) =>
+    ops.reportVisualSortSet({ ...t, visual, clauses, isDefaultSort: isDefaultSort ?? null }),
+  )
+}
+
+/** Sets page binding (`normal`, `tooltip`, `drillthrough`) and drillthrough fields (`report.page.setBinding`). */
+export function setPageBinding(
+  reportId: number,
+  pageId: number,
+  params: {
+    bindingType: PageBindingTypeParam
+    fields?: PageBindingFieldInput[]
+    crossReport?: boolean | null
+    keepAllFilters?: boolean | null
+  },
+): Promise<Outcome<DocumentEditOut>> {
+  return onPage(reportId, pageId, (t) =>
+    ops.reportPageSetBinding({
+      ...t,
+      bindingType: params.bindingType,
+      fields: params.fields ?? [],
+      crossReport: params.crossReport ?? null,
+      keepAllFilters: params.keepAllFilters ?? null,
+    }),
+  )
+}
+
+/** Configures a visual's tooltip mode (`default`, `reportPage`, `off`) (`report.visual.tooltip.set`). */
+export function setVisualTooltip(
+  reportId: number,
+  pageId: number,
+  visual: string,
+  params: { mode: VisualTooltipModeParam; tooltipPage?: string | null },
+): Promise<Outcome<DocumentEditOut>> {
+  return onPage(reportId, pageId, (t) =>
+    ops.reportVisualTooltipSet({
+      ...t,
+      visual,
+      mode: params.mode,
+      tooltipPage: params.tooltipPage ?? null,
+    }),
+  )
+}
+
+/** Returns whether a URL uses an allowed web link scheme (`http://`, `https://`, `mailto:`). */
+export function isSafeWebUrl(url: string): boolean {
+  const trimmed = url.trim().toLowerCase()
+  return trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('mailto:')
+}
+
+/** Configures a page's canvas size preset/dimensions, background, and wallpaper (`report.page.setCanvas`). */
+export function setPageCanvas(
+  reportId: number,
+  pageId: number,
+  params: {
+    preset?: PageSizePresetParam | null
+    width?: number | null
+    height?: number | null
+    background?: PageCanvasLayerParam | null
+    wallpaper?: PageCanvasLayerParam | null
+  },
+): Promise<Outcome<DocumentEditOut>> {
+  return onPage(reportId, pageId, (t) =>
+    ops.reportPageSetCanvas({
+      ...t,
+      preset: params.preset ?? null,
+      width: params.width ?? null,
+      height: params.height ?? null,
+      background: params.background ?? null,
+      wallpaper: params.wallpaper ?? null,
+    }),
+  )
+}
+
+/** Lists supported analytics features and configured entries for a visual (`report.visual.analytics.list`). */
+export function listVisualAnalytics(reportId: number, pageId: number, visual: string): Promise<Outcome<VisualAnalyticsListOut>> {
+  return onPage(reportId, pageId, (t) => ops.reportVisualAnalyticsList({ ...t, visual }))
+}
+
+/** Creates or updates an analytics entry on a visual (`report.visual.analytics.upsert`). */
+export function upsertVisualAnalytics(
+  reportId: number,
+  pageId: number,
+  visual: string,
+  params: { kind: AnalyticsKindParam; id?: string | null; config?: Record<string, unknown> },
+): Promise<Outcome<VisualAnalyticsUpsertOut>> {
+  return onPage(reportId, pageId, (t) =>
+    ops.reportVisualAnalyticsUpsert({
+      ...t,
+      visual,
+      kind: params.kind,
+      id: params.id ?? null,
+      config: (params.config ?? {}) as never,
+    }),
+  )
+}
+
+/** Removes an analytics entry from a visual (`report.visual.analytics.delete`). */
+export function deleteVisualAnalytics(
+  reportId: number,
+  pageId: number,
+  visual: string,
+  params: { kind: AnalyticsKindParam; id?: string | null },
+): Promise<Outcome<DocumentEditOut>> {
+  return onPage(reportId, pageId, (t) =>
+    ops.reportVisualAnalyticsDelete({
+      ...t,
+      visual,
+      kind: params.kind,
+      id: params.id ?? null,
+    }),
+  )
 }
 
 /**

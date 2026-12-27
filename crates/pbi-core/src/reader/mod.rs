@@ -38,9 +38,18 @@
 //! parsed leniently into [`OpenedDocument::parts`] after
 //! [redaction](crate::redact); `SecurityBindings` is never decoded.
 
+mod data_mashup;
 mod extension;
 mod files;
 mod mashup;
+#[rustfmt::skip]
+#[allow(
+    clippy::unwrap_used,
+    missing_debug_implementations,
+    dead_code,
+    unreachable_pub
+)]
+pub mod mashup_mechanics;
 mod model;
 pub mod outline;
 mod package;
@@ -71,6 +80,12 @@ use crate::detect::{DetectedFormat, Detection, detect_bytes, detect_container, d
 use crate::error::CoreError;
 use crate::redact::redact_json;
 
+pub use data_mashup::{
+    DataMashupError, DataMashupPackage, DataMashupSource, MashupMetadata, MashupMetadataEntry,
+    MashupMetadataItem, MashupPermissionEntry, MashupPermissions, MashupQueryGroup, MetadataValue,
+    PackageXmlConfig, parse_data_mashup, parse_metadata_section, parse_package_xml,
+    parse_permissions_xml, serialize_data_mashup,
+};
 pub(crate) use files::{BytesContainer, file_name, file_stem, item_name, join};
 pub(crate) use model::{strip_tmsl_shadows, without_storage_facts as model_for_writing};
 pub use outline::{Connector, CustomVisual, FormatOutline, Mashup, PaginatedReport, VpaxStats};
@@ -434,6 +449,225 @@ impl OpenedDocument {
 /// and [`CoreError::Unsupported`] if the format is not recognised.
 pub fn open_path(path: &Path, opts: &OpenOptions) -> Result<OpenedDocument, CoreError> {
     open_path_inner(path, opts, true)
+}
+
+/// Creates a brand-new blank PBIP project in memory (no disk path):
+/// an empty semantic model (compatibility level `1600`, culture `en-US`, zero tables)
+/// and a PBIR report with `Page 1` (default `1280×720`) and base theme `CY26SU08`
+/// (plus an optional built-in custom theme).
+///
+/// Follows the defaults and lifecycle steps from [`crate::mechanics_doc`].
+///
+/// # Errors
+/// [`CoreError::Save`] if page dimensions or theme id are invalid, or [`CoreError::Container`]
+/// if the in-memory PBIP skeleton fails validation.
+pub fn new_blank_pbip(
+    name: Option<&str>,
+    theme_id: Option<&str>,
+    page_width: Option<f64>,
+    page_height: Option<f64>,
+    untitled_index: u32,
+) -> Result<(OpenedDocument, Vec<crate::mechanics_doc::Step>), CoreError> {
+    use crate::container::MemContainer;
+    use crate::mechanics_doc::{self, NewDocOptions};
+
+    let spec = mechanics_doc::new_report(&NewDocOptions::default(), untitled_index);
+    let display_name = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| spec.name.clone(), str::to_owned);
+
+    let width = page_width.unwrap_or(f64::from(mechanics_doc::DEFAULT_PAGE_W));
+    let height = page_height.unwrap_or(f64::from(mechanics_doc::DEFAULT_PAGE_H));
+    if !width.is_finite() || width <= 0.0 || !height.is_finite() || height <= 0.0 {
+        return Err(CoreError::Save(
+            "page width and height must be positive finite numbers".into(),
+        ));
+    }
+
+    let custom_theme = match theme_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) if id.eq_ignore_ascii_case(mechanics_doc::DEFAULT_BASE_THEME) => None,
+        Some(id) => Some(
+            pbi_pbir::themes_builtin::find_builtin_theme(id)
+                .ok_or_else(|| CoreError::Save(format!("unknown built-in theme '{id}'")))?,
+        ),
+        None => None,
+    };
+
+    let safe_stem: String = display_name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect::<String>()
+        .trim()
+        .trim_end_matches('.')
+        .to_owned();
+    let stem = if safe_stem.is_empty() {
+        "Untitled".to_owned()
+    } else {
+        safe_stem
+    };
+
+    let model_dir = format!("{stem}.SemanticModel");
+    let report_dir = format!("{stem}.Report");
+    let pbip_name = format!("{stem}.pbip");
+
+    let pbip_json = serde_json::json!({
+        "version": "1.0",
+        "artifacts": [{ "report": { "path": report_dir } }],
+        "settings": { "enableAutoRecovery": true }
+    });
+    let pbism_json = serde_json::json!({ "version": "4.2", "settings": {} });
+    let database_tmdl = "database\n\tcompatibilityLevel: 1600\n";
+    let model_tmdl = "model Model\n\tculture: en-US\n\tdefaultPowerBIDataSourceVersion: powerBI_V3\n\tsourceQueryCulture: en-US\n";
+
+    let definition_pbir = serde_json::json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definitionProperties/2.0.0/schema.json",
+        "version": "4.0",
+        "datasetReference": {
+            "byPath": { "path": format!("../{model_dir}") }
+        }
+    });
+    let version_json = serde_json::json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/versionMetadata/1.0.0/schema.json",
+        "version": "2.0.0"
+    });
+
+    let base_theme_name = mechanics_doc::DEFAULT_BASE_THEME;
+    let base_theme_rel = format!("BaseThemes/{base_theme_name}.json");
+    let base_theme_json = pbi_pbir::themes_builtin::BASE_THEME_CY26SU08.to_theme_json();
+
+    let mut theme_collection = serde_json::Map::new();
+    theme_collection.insert(
+        "baseTheme".into(),
+        serde_json::json!({
+            "name": base_theme_name,
+            "reportVersionAtImport": mechanics_doc::DEFAULT_REPORT_VERSION,
+            "type": "SharedResources"
+        }),
+    );
+    let mut resource_packages = vec![serde_json::json!({
+        "name": "SharedResources",
+        "type": "SharedResources",
+        "items": [{
+            "name": base_theme_name,
+            "path": base_theme_rel,
+            "type": "BaseTheme"
+        }]
+    })];
+
+    let mut extra_theme_entry: Option<(String, Vec<u8>)> = None;
+    if let Some(theme) = custom_theme {
+        let rel = format!("BuiltInThemes/{}.json", theme.file);
+        theme_collection.insert(
+            "customTheme".into(),
+            serde_json::json!({
+                "name": theme.raw_name,
+                "reportVersionAtImport": mechanics_doc::DEFAULT_REPORT_VERSION,
+                "type": "RegisteredResources"
+            }),
+        );
+        resource_packages.push(serde_json::json!({
+            "name": "RegisteredResources",
+            "type": "RegisteredResources",
+            "items": [{
+                "name": theme.raw_name,
+                "path": rel,
+                "type": "CustomTheme"
+            }]
+        }));
+        let bytes = serde_json::to_vec_pretty(&theme.to_theme_json())
+            .map_err(|e| CoreError::Save(e.to_string()))?;
+        extra_theme_entry = Some((
+            format!("{report_dir}/StaticResources/RegisteredResources/{rel}"),
+            bytes,
+        ));
+    }
+
+    let report_json = serde_json::json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/report/3.1.0/schema.json",
+        "themeCollection": Value::Object(theme_collection),
+        "resourcePackages": resource_packages,
+        "settings": {
+            "useStylableVisualContainerHeader": true,
+            "defaultDrillFilterOtherVisuals": true
+        }
+    });
+    let pages_json = serde_json::json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/pagesMetadata/1.0.0/schema.json",
+        "pageOrder": ["ReportSection1"],
+        "activePageName": "ReportSection1"
+    });
+    let page_json = serde_json::json!({
+        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/2.0.0/schema.json",
+        "name": "ReportSection1",
+        "displayName": "Page 1",
+        "displayOption": "FitToPage",
+        "height": height,
+        "width": width
+    });
+
+    let to_bytes = |v: &Value| -> Result<Vec<u8>, CoreError> {
+        serde_json::to_vec_pretty(v).map_err(|e| CoreError::Save(e.to_string()))
+    };
+
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
+        (pbip_name.clone(), to_bytes(&pbip_json)?),
+        (
+            format!("{model_dir}/definition.pbism"),
+            to_bytes(&pbism_json)?,
+        ),
+        (
+            format!("{model_dir}/definition/database.tmdl"),
+            database_tmdl.as_bytes().to_vec(),
+        ),
+        (
+            format!("{model_dir}/definition/model.tmdl"),
+            model_tmdl.as_bytes().to_vec(),
+        ),
+        (
+            format!("{report_dir}/definition.pbir"),
+            to_bytes(&definition_pbir)?,
+        ),
+        (
+            format!("{report_dir}/definition/version.json"),
+            to_bytes(&version_json)?,
+        ),
+        (
+            format!("{report_dir}/definition/report.json"),
+            to_bytes(&report_json)?,
+        ),
+        (
+            format!("{report_dir}/definition/pages/pages.json"),
+            to_bytes(&pages_json)?,
+        ),
+        (
+            format!("{report_dir}/definition/pages/ReportSection1/page.json"),
+            to_bytes(&page_json)?,
+        ),
+        (
+            format!("{report_dir}/StaticResources/SharedResources/{base_theme_rel}"),
+            to_bytes(&base_theme_json)?,
+        ),
+    ];
+    if let Some(extra) = extra_theme_entry {
+        entries.push(extra);
+    }
+
+    let mem = MemContainer::from_files(display_name.clone(), entries)?;
+    let detection = detect_container(&mem, Some(&pbip_name));
+    let container: Arc<dyn Container> = Arc::new(mem);
+    let opts = OpenOptions::default();
+    let mut opened =
+        Builder::new(container, detection, String::new(), Some(&pbip_name), &opts).read()?;
+    opened.document.source.path.clear();
+    if let Some(report) = opened.document.reports.first_mut() {
+        report.name = display_name;
+    }
+    Ok((opened, spec.log))
 }
 
 fn open_path_inner(
@@ -871,7 +1105,8 @@ pub fn source_format_of(format: &DetectedFormat) -> SourceFormat {
 pub fn part_kind(path: &str) -> &'static str {
     let name = file_name(path);
     let lower = name.to_ascii_lowercase();
-    let in_static = path.contains("StaticResources/");
+    let path_lower = path.to_ascii_lowercase();
+    let in_static = path_lower.contains("staticresources/");
     match name {
         "DataModel" => return "dataModel",
         "DataModelSchema" => return "dataModelSchema",
@@ -883,14 +1118,33 @@ pub fn part_kind(path: &str) -> &'static str {
         "Metadata" => return "metadata",
         "Connections" => return "connections",
         "DiagramLayout" | "diagramLayout.json" => return "diagramLayout",
+        "DiagramState" => return "diagramState",
+        "UnappliedChanges" => return "unappliedChanges",
         "LinguisticSchema" => return "linguisticSchema",
         "Layout" => return "layout",
+        "MobileState" if path_lower == "report/mobilestate" => return "mobileState",
+        "custom.xml" if path_lower == "docprops/custom.xml" => return "customProperties",
         ".platform" => return "platform",
         "definition.pbism" | "definition.pbidataset" => return "pbism",
         "definition.pbir" => return "pbir",
         "localSettings.json" => return "localSettings",
         "cache.abf" => return "cacheAbf",
         _ => {}
+    }
+    if path_lower.starts_with("report/customvisuals/") {
+        return "customVisuals";
+    }
+    if path_lower.starts_with("daxqueries/") {
+        return "daxQueries";
+    }
+    if path_lower.starts_with("tmdlscripts/") {
+        return "tmdlScripts";
+    }
+    if path_lower.starts_with("copilot/") {
+        return "copilot";
+    }
+    if path_lower.starts_with("verifiedanswers/") {
+        return "verifiedAnswers";
     }
     if lower.ends_with(".pbip") {
         "pbip"

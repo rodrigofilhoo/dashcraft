@@ -15,6 +15,7 @@ use std::time::Instant;
 use anyhow::{Context as _, anyhow, bail};
 use chrono::{DateTime, FixedOffset, Utc};
 use pbi_model::{Page, Report, Visual, dax_column_ref, names_eq};
+use pbi_render::layout::{FrameOptions, RenderMode};
 use pbi_render::png::{PngOptions, render_png};
 use pbi_render::query::{
     InteractionState, QueryEnv, SlicerSelection, is_slicer_type, slicer_fields,
@@ -72,6 +73,9 @@ pub struct RenderArgs {
     /// Render every page of the report (with --out-dir).
     #[arg(long)]
     pub all_pages: bool,
+    /// Render the page using its 9:16 mobile layout.
+    #[arg(long)]
+    pub mobile: bool,
     /// Write the page as a PNG.
     #[arg(long, value_name = "FILE", conflicts_with = "out_dir")]
     pub png: Option<PathBuf>,
@@ -378,14 +382,18 @@ pub fn run(args: &RenderArgs, ctx: &Context) -> anyhow::Result<Status> {
     for ((&index, targets), (state, slicers)) in pages.iter().zip(&targets).zip(states) {
         let page = &report.pages[index];
         let started = Instant::now();
-        let rendered = render_report_page(
-            &env,
-            report,
-            page,
-            &theme,
-            &state,
-            &PageRenderOptions::default(),
-        );
+        let render_opts = PageRenderOptions {
+            frames: FrameOptions {
+                mode: if args.mobile {
+                    RenderMode::Mobile
+                } else {
+                    RenderMode::Desktop
+                },
+                ..FrameOptions::default()
+            },
+            ..PageRenderOptions::default()
+        };
+        let rendered = render_report_page(&env, report, page, &theme, &state, &render_opts);
         let outputs = write_outputs(&rendered, targets, args.scale)?;
         let duration_ms = millis(started);
         report_visuals(ctx, page, &rendered);

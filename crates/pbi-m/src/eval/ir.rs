@@ -196,7 +196,16 @@ impl Compiler {
             ExprKind::Literal(lit) => match lit {
                 Literal::Null => NodeKind::Const(Value::Null),
                 Literal::Logical(b) => NodeKind::Const(Value::Logical(*b)),
-                Literal::Number(n) => NodeKind::Const(Value::Number(n.value)),
+                Literal::Number(n) => {
+                    let val = match crate::value::decimal::parse_number(&n.raw) {
+                        Some(crate::value::decimal::Number::Decimal(d))
+                        | Some(crate::value::decimal::Number::DoubleDecimal(d, _)) => {
+                            Value::Decimal(d)
+                        }
+                        _ => Value::Number(n.value),
+                    };
+                    NodeKind::Const(val)
+                }
                 Literal::Text(t) => NodeKind::Const(Value::Text(t.as_str().into())),
                 Literal::Verbatim(_) => NodeKind::Verbatim,
             },

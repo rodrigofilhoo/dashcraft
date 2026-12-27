@@ -617,12 +617,25 @@ string_enum! {
         Categorical = "Categorical",
         Advanced = "Advanced",
         TopN = "TopN",
+        VisualTopN = "VisualTopN",
         RelativeDate = "RelativeDate",
         RelativeTime = "RelativeTime",
         Include = "Include",
         Exclude = "Exclude",
+        Range = "Range",
         Passthrough = "Passthrough",
         Tuple = "Tuple",
+    }
+}
+
+string_enum! {
+    /// PBIR `filterConfig.filterSortOrder`.
+    #[derive(Default)]
+    pub enum FilterSortOrder {
+        #[default]
+        Ascending = "Ascending",
+        Descending = "Descending",
+        Custom = "Custom",
     }
 }
 
@@ -647,6 +660,12 @@ pub struct Filter {
     pub is_hidden_in_view_mode: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub is_locked_in_view_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ordinal: Option<i64>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub require_single_select: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub is_inverted_selection_mode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub how_created: Option<String>,
     /// The source filter JSON, verbatim, for lossless writing. Writers

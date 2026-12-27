@@ -38,8 +38,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::dataview::DataView;
 use crate::fingerprint::Fingerprint;
-use crate::layout::frames::{PAGE_CLASS, VISUAL_CLASS};
-use crate::layout::{FrameOptions, LayoutOptions, PageLayout, render_page_with};
+use crate::layout::frames::{PAGE_CLASS, VISUAL_CLASS, render_subtitle, subtitle_box};
+use crate::layout::{
+    FrameOptions, LayoutOptions, PageLayout, apply_container_cf, render_page_with_frames,
+};
 use crate::query::{InteractionState, QueryEnv, QueryLimits, VisualQueryError};
 use crate::scene::{Group, HitId, Node, Rect, Scene};
 use crate::text::FontBook;
@@ -273,6 +275,35 @@ fn spotlight(scene: &mut Scene, name: &str) {
     }
 }
 
+/// Inserts rendered `subTitle` groups into each visual's container group.
+fn attach_subtitles(scene: &mut Scene, subtitles: Vec<(String, Group)>) {
+    let mut by_name: HashMap<String, Group> = subtitles.into_iter().collect();
+    let pages = scene.root.children.iter_mut().filter_map(|n| match n {
+        Node::Group(g) if g.class.as_deref() == Some(PAGE_CLASS) => Some(g),
+        _ => None,
+    });
+    for page in pages {
+        for node in &mut page.children {
+            let Node::Group(g) = node else {
+                continue;
+            };
+            if g.class.as_deref() != Some(VISUAL_CLASS) {
+                continue;
+            }
+            let Some(HitId {
+                kind: crate::scene::HitKind::Visual,
+                visual,
+            }) = &g.id
+            else {
+                continue;
+            };
+            if let Some(sub) = by_name.remove(visual) {
+                g.push(sub);
+            }
+        }
+    }
+}
+
 /// Queries every visible visual of `page` (page order) on one snapshot.
 pub fn query_page_data(
     env: &QueryEnv,
@@ -464,7 +495,8 @@ fn render_prepared_grid(
             cache.insert_grid(key, prepared)
         }
     };
-    let (content, metrics) = grid.render(table::env(ctx), scroll);
+    let (mut content, metrics) = grid.render(table::env(ctx), scroll);
+    table::apply_cell_overlays(&mut content, &grid.model);
     Some(CachedVisual {
         content: Some(content),
         interaction: Some(VisualInteraction {
@@ -496,11 +528,18 @@ fn render_page_data(
     let mut popups: Vec<Group> = Vec::new();
     let mut interactions: Vec<VisualInteraction> = Vec::new();
     let mut reused: Vec<String> = Vec::new();
+    let mut subtitles: Vec<(String, Group)> = Vec::new();
     let nav = Navigation::new(report, page, opts.active_bookmark.as_deref());
-    let mut scene = render_page_with(report, page, theme, &opts.frames, |frame, visual| {
+    let mut scene = render_page_with_frames(report, page, theme, &opts.frames, |frame, visual| {
         let start = Instant::now();
+        let dv_ok = data.get(&visual.name).and_then(|r| r.as_ref().ok());
+        let mut cf_frame = frame.clone();
+        apply_container_cf(&mut cf_frame, visual, dv_ok, theme);
+        if let Some(sub) = subtitle_box(&cf_frame, visual, dv_ok, theme) {
+            subtitles.push((visual.name.clone(), render_subtitle(&sub)));
+        }
         let ctx = VisualCtx {
-            frame,
+            frame: &cf_frame,
             visual,
             theme,
             fonts,
@@ -543,8 +582,11 @@ fn render_page_data(
             None => render_visual(&ctx),
         };
         render_times.insert(visual.name.clone(), micros(start));
-        group
+        (Some(cf_frame), group)
     });
+    if !subtitles.is_empty() {
+        attach_subtitles(&mut scene, subtitles);
+    }
     if let Some(name) = state.spotlight.as_deref()
         && page.visual(name).is_some()
         && !hidden.contains(name)
@@ -552,11 +594,9 @@ fn render_page_data(
         spotlight(&mut scene, name);
     }
     let overlay = (!popups.is_empty()).then(|| {
-        let layout = PageLayout::compute_with(
-            page,
-            theme,
-            &LayoutOptions::for_report(report, opts.frames.viewport),
-        );
+        let mut layout_opts = LayoutOptions::for_report(report, opts.frames.viewport);
+        layout_opts.mode = opts.frames.mode;
+        let layout = PageLayout::compute_with(page, theme, &layout_opts);
         let mut overlay = Scene::new(scene.width, scene.height);
         let mut root = Group::new()
             .with_transform(layout.page_transform())
@@ -588,7 +628,10 @@ fn render_page_data(
                 None => (Vec::new(), None, None, false),
             };
             let is_button = v.visual_type == "actionButton";
-            let action = is_button.then(|| button::action(v, theme)).flatten();
+            let dv_ok = result.and_then(|r| r.as_ref().ok());
+            let action = is_button
+                .then(|| button::action_with_data(v, theme, dv_ok))
+                .flatten();
             if tooltip.is_none() && is_button {
                 tooltip = button::tooltip(v, theme);
             }

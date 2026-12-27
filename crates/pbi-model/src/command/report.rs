@@ -8,6 +8,8 @@ use super::{Applied, ChangeEvent, Command, CommandError, expect_kind};
 use crate::document::{Document, ObjectKind, ObjectPath};
 use crate::ids::ObjectId;
 use crate::names::names_eq;
+use crate::props::PropValue;
+use crate::query::{Filter, SortItem};
 use crate::report::{Page, Projection, ResourceItem, ResourcePackage, ThemeRef};
 
 fn unique_page_internal_name(pages: &[Page], prefix: &str) -> String {
@@ -475,7 +477,9 @@ impl Command for SetVisualType {
             .ok_or(CommandError::NotFound(self.visual))?;
         let old_type = mem::replace(&mut slot.visual_type, self.visual_type.clone());
         let old_projections = mem::replace(&mut slot.projections, self.projections.clone());
-        let changed = old_type != self.visual_type || old_projections != self.projections;
+        let cleared_auto = slot.extra.shift_remove("autoSelectVisualType").is_some();
+        let changed =
+            old_type != self.visual_type || old_projections != self.projections || cleared_auto;
         let events = if changed {
             vec![ChangeEvent::ObjectChanged { id: self.visual }]
         } else {
@@ -701,5 +705,710 @@ impl Command for SetReportExtra {
 
     fn label(&self) -> String {
         self.label.clone()
+    }
+}
+
+/// Replaces `visual.objects["general"][0]["properties"]["paragraphs"]` while preserving
+/// other keys of `visual.objects`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetVisualTextRuns {
+    pub visual: ObjectId,
+    pub paragraphs: Option<serde_json::Value>,
+}
+
+impl Command for SetVisualTextRuns {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .and_then(|p| p.visuals.get_mut(visual))
+            .ok_or(CommandError::NotFound(self.visual))?;
+        let old_objects = slot.objects.clone();
+        set_object_card_property(
+            &mut slot.objects,
+            "general",
+            "paragraphs",
+            self.paragraphs.clone(),
+        );
+        let changed = old_objects != slot.objects;
+        let events = if changed {
+            vec![ChangeEvent::ObjectChanged { id: self.visual }]
+        } else {
+            Vec::new()
+        };
+        Ok(Applied::new(
+            RestoreVisualObjectsRaw {
+                visual: self.visual,
+                container: false,
+                value: old_objects,
+                label: "Edit textbox".to_owned(),
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Edit textbox".to_owned()
+    }
+}
+
+/// Replaces `visual.container_objects["visualLink"]` while preserving other container objects.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetVisualAction {
+    pub visual: ObjectId,
+    /// The `visualLink` array value (e.g. `[{"properties": {...}}]`), or `None` to remove it.
+    pub action: Option<serde_json::Value>,
+}
+
+impl Command for SetVisualAction {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .and_then(|p| p.visuals.get_mut(visual))
+            .ok_or(CommandError::NotFound(self.visual))?;
+        let old_container = slot.container_objects.clone();
+        set_object_card(
+            &mut slot.container_objects,
+            "visualLink",
+            self.action.clone(),
+        );
+        let changed = old_container != slot.container_objects;
+        let events = if changed {
+            vec![ChangeEvent::ObjectChanged { id: self.visual }]
+        } else {
+            Vec::new()
+        };
+        Ok(Applied::new(
+            RestoreVisualObjectsRaw {
+                visual: self.visual,
+                container: true,
+                value: old_container,
+                label: "Set visual action".to_owned(),
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Set visual action".to_owned()
+    }
+}
+
+/// Replaces `visual.container_objects["visualTooltip"]` while preserving other container objects.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetVisualTooltipConfig {
+    pub visual: ObjectId,
+    /// The `visualTooltip` array value (e.g. `[{"properties": {...}}]`), or `None` to remove it.
+    pub tooltip: Option<serde_json::Value>,
+}
+
+impl Command for SetVisualTooltipConfig {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .and_then(|p| p.visuals.get_mut(visual))
+            .ok_or(CommandError::NotFound(self.visual))?;
+        let old_container = slot.container_objects.clone();
+        set_object_card(
+            &mut slot.container_objects,
+            "visualTooltip",
+            self.tooltip.clone(),
+        );
+        let changed = old_container != slot.container_objects;
+        let events = if changed {
+            vec![ChangeEvent::ObjectChanged { id: self.visual }]
+        } else {
+            Vec::new()
+        };
+        Ok(Applied::new(
+            RestoreVisualObjectsRaw {
+                visual: self.visual,
+                container: true,
+                value: old_container,
+                label: "Set visual tooltip".to_owned(),
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Set visual tooltip".to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct RestoreVisualObjectsRaw {
+    visual: ObjectId,
+    container: bool,
+    value: serde_json::Value,
+    label: String,
+}
+
+impl Command for RestoreVisualObjectsRaw {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .and_then(|p| p.visuals.get_mut(visual))
+            .ok_or(CommandError::NotFound(self.visual))?;
+        let target = if self.container {
+            &mut slot.container_objects
+        } else {
+            &mut slot.objects
+        };
+        let prev = mem::replace(target, self.value.clone());
+        let events = if prev != *target {
+            vec![ChangeEvent::ObjectChanged { id: self.visual }]
+        } else {
+            Vec::new()
+        };
+        Ok(Applied::new(
+            RestoreVisualObjectsRaw {
+                visual: self.visual,
+                container: self.container,
+                value: prev,
+                label: self.label.clone(),
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        self.label.clone()
+    }
+}
+
+/// Replaces `visual.sort` (and `visual.extra["isDefaultSort"]`) atomically.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetVisualSortDefinition {
+    pub visual: ObjectId,
+    pub sort: Vec<SortItem>,
+    pub is_default_sort: Option<bool>,
+}
+
+impl Command for SetVisualSortDefinition {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .and_then(|p| p.visuals.get_mut(visual))
+            .ok_or(CommandError::NotFound(self.visual))?;
+        let old_sort = mem::replace(&mut slot.sort, self.sort.clone());
+        let old_is_default = slot.extra.get("isDefaultSort").and_then(PropValue::as_bool);
+        let old_extra_entry = if self.sort.is_empty() {
+            slot.extra.shift_remove("isDefaultSort")
+        } else {
+            match self.is_default_sort {
+                Some(b) => slot
+                    .extra
+                    .insert("isDefaultSort".to_owned(), PropValue::Bool(b)),
+                None => slot.extra.shift_remove("isDefaultSort"),
+            }
+        };
+        let new_is_default = slot.extra.get("isDefaultSort").and_then(PropValue::as_bool);
+        let changed = old_sort != slot.sort || old_is_default != new_is_default;
+        let events = if changed {
+            vec![ChangeEvent::ObjectChanged { id: self.visual }]
+        } else {
+            Vec::new()
+        };
+        Ok(Applied::new(
+            RestoreVisualSortDefinition {
+                visual: self.visual,
+                sort: old_sort,
+                extra_is_default: old_extra_entry,
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Set visual sort".to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct RestoreVisualSortDefinition {
+    visual: ObjectId,
+    sort: Vec<SortItem>,
+    extra_is_default: Option<PropValue>,
+}
+
+impl Command for RestoreVisualSortDefinition {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Visual {
+            report,
+            page,
+            visual,
+        } = expect_kind(doc, self.visual, ObjectKind::Visual)?
+        else {
+            return Err(CommandError::NotFound(self.visual));
+        };
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .and_then(|p| p.visuals.get_mut(visual))
+            .ok_or(CommandError::NotFound(self.visual))?;
+        let prev_sort = mem::replace(&mut slot.sort, self.sort.clone());
+        let prev_extra = match &self.extra_is_default {
+            Some(v) => slot.extra.insert("isDefaultSort".to_owned(), v.clone()),
+            None => slot.extra.shift_remove("isDefaultSort"),
+        };
+        let events = vec![ChangeEvent::ObjectChanged { id: self.visual }];
+        Ok(Applied::new(
+            RestoreVisualSortDefinition {
+                visual: self.visual,
+                sort: prev_sort,
+                extra_is_default: prev_extra,
+            },
+            events,
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Restore visual sort".to_owned()
+    }
+}
+
+/// Updates a page's binding (`page.extra["type"]`, `page.extra["pageBinding"]`),
+/// optionally updating its bound page filters, visibility, and dimensions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetPageBinding {
+    pub page: ObjectId,
+    /// `None` removes `"type"` (normal page); `Some("Tooltip")` / `Some("Drillthrough")`.
+    pub page_type: Option<String>,
+    /// `None` removes `"pageBinding"`; `Some(json)` sets `"pageBinding"`.
+    pub page_binding: Option<serde_json::Value>,
+    /// Replacement page filters when provided (`None` leaves `page.filters` unchanged).
+    pub filters: Option<Vec<Filter>>,
+    /// Replacement `is_hidden` when provided.
+    pub is_hidden: Option<bool>,
+    /// Replacement page width when provided.
+    pub width: Option<f64>,
+    /// Replacement page height when provided.
+    pub height: Option<f64>,
+}
+
+impl Command for SetPageBinding {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Page { report, page } = expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        if let Some(w) = self.width
+            && (!w.is_finite() || w <= 0.0)
+        {
+            return Err(CommandError::Rejected("page width must be positive".into()));
+        }
+        if let Some(h) = self.height
+            && (!h.is_finite() || h <= 0.0)
+        {
+            return Err(CommandError::Rejected(
+                "page height must be positive".into(),
+            ));
+        }
+
+        let mut assigned_filters = self.filters.clone();
+        if let Some(list) = &mut assigned_filters {
+            for f in list.iter_mut() {
+                if !f.id.is_assigned() {
+                    f.id = doc.ids.next_id();
+                }
+            }
+        }
+
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .ok_or(CommandError::NotFound(self.page))?;
+
+        let old_type = match &self.page_type {
+            Some(t) => slot
+                .extra
+                .insert("type".to_owned(), PropValue::from(t.clone())),
+            None => slot.extra.shift_remove("type"),
+        };
+        let old_binding = match &self.page_binding {
+            Some(b) => slot
+                .extra
+                .insert("pageBinding".to_owned(), PropValue::Json(b.clone())),
+            None => slot.extra.shift_remove("pageBinding"),
+        };
+        let old_filters = assigned_filters.map(|f| mem::replace(&mut slot.filters, f));
+        let old_hidden = self.is_hidden.map(|h| mem::replace(&mut slot.is_hidden, h));
+        let old_width = self.width.map(|w| mem::replace(&mut slot.width, w));
+        let old_height = self.height.map(|h| mem::replace(&mut slot.height, h));
+
+        Ok(Applied::new(
+            RestorePageBinding {
+                page: self.page,
+                old_type,
+                old_binding,
+                old_filters,
+                old_hidden,
+                old_width,
+                old_height,
+            },
+            vec![ChangeEvent::ObjectChanged { id: self.page }],
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Set page binding".to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct RestorePageBinding {
+    page: ObjectId,
+    old_type: Option<PropValue>,
+    old_binding: Option<PropValue>,
+    old_filters: Option<Vec<Filter>>,
+    old_hidden: Option<bool>,
+    old_width: Option<f64>,
+    old_height: Option<f64>,
+}
+
+impl Command for RestorePageBinding {
+    fn apply(&self, doc: &mut Document) -> Result<Applied, CommandError> {
+        let ObjectPath::Page { report, page } = expect_kind(doc, self.page, ObjectKind::Page)?
+        else {
+            return Err(CommandError::NotFound(self.page));
+        };
+        let slot = doc
+            .reports
+            .get_mut(report)
+            .and_then(|r| r.pages.get_mut(page))
+            .ok_or(CommandError::NotFound(self.page))?;
+        let prev_type = match &self.old_type {
+            Some(v) => slot.extra.insert("type".to_owned(), v.clone()),
+            None => slot.extra.shift_remove("type"),
+        };
+        let prev_binding = match &self.old_binding {
+            Some(v) => slot.extra.insert("pageBinding".to_owned(), v.clone()),
+            None => slot.extra.shift_remove("pageBinding"),
+        };
+        let prev_filters = self
+            .old_filters
+            .as_ref()
+            .map(|f| mem::replace(&mut slot.filters, f.clone()));
+        let prev_hidden = self
+            .old_hidden
+            .map(|h| mem::replace(&mut slot.is_hidden, h));
+        let prev_width = self.old_width.map(|w| mem::replace(&mut slot.width, w));
+        let prev_height = self.old_height.map(|h| mem::replace(&mut slot.height, h));
+
+        Ok(Applied::new(
+            RestorePageBinding {
+                page: self.page,
+                old_type: prev_type,
+                old_binding: prev_binding,
+                old_filters: prev_filters,
+                old_hidden: prev_hidden,
+                old_width: prev_width,
+                old_height: prev_height,
+            },
+            vec![ChangeEvent::ObjectChanged { id: self.page }],
+        ))
+    }
+
+    fn label(&self) -> String {
+        "Restore page binding".to_owned()
+    }
+}
+
+fn set_object_card(root: &mut serde_json::Value, card: &str, value: Option<serde_json::Value>) {
+    match value {
+        Some(v) => {
+            if !root.is_object() {
+                *root = serde_json::Value::Object(serde_json::Map::new());
+            }
+            if let Some(obj) = root.as_object_mut() {
+                obj.insert(card.to_owned(), v);
+            }
+        }
+        None => {
+            if let Some(obj) = root.as_object_mut() {
+                obj.remove(card);
+                if obj.is_empty() {
+                    *root = serde_json::Value::Null;
+                }
+            }
+        }
+    }
+}
+
+fn set_object_card_property(
+    root: &mut serde_json::Value,
+    card: &str,
+    property: &str,
+    value: Option<serde_json::Value>,
+) {
+    if value.is_none() {
+        let Some(obj) = root.as_object_mut() else {
+            return;
+        };
+        if let Some(entries) = obj.get_mut(card).and_then(serde_json::Value::as_array_mut) {
+            for entry in entries.iter_mut() {
+                if entry.get("selector").is_none()
+                    && let Some(props) = entry
+                        .get_mut("properties")
+                        .and_then(serde_json::Value::as_object_mut)
+                {
+                    props.remove(property);
+                }
+            }
+            entries.retain(|e| {
+                e.get("properties")
+                    .and_then(serde_json::Value::as_object)
+                    .is_some_and(|p| !p.is_empty())
+            });
+            if entries.is_empty() {
+                obj.remove(card);
+            }
+        }
+        if obj.is_empty() {
+            *root = serde_json::Value::Null;
+        }
+        return;
+    }
+
+    let Some(val) = value else {
+        return;
+    };
+    if !root.is_object() {
+        *root = serde_json::Value::Object(serde_json::Map::new());
+    }
+    let Some(obj) = root.as_object_mut() else {
+        return;
+    };
+    let entries = obj
+        .entry(card.to_owned())
+        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+    if !entries.is_array() {
+        *entries = serde_json::Value::Array(Vec::new());
+    }
+    let Some(arr) = entries.as_array_mut() else {
+        return;
+    };
+    if let Some(existing) = arr.iter_mut().find(|e| e.get("selector").is_none()) {
+        if !existing.is_object() {
+            *existing = serde_json::json!({});
+        }
+        if let Some(entry_obj) = existing.as_object_mut() {
+            let props = entry_obj
+                .entry("properties".to_owned())
+                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+            if !props.is_object() {
+                *props = serde_json::Value::Object(serde_json::Map::new());
+            }
+            if let Some(props_obj) = props.as_object_mut() {
+                props_obj.insert(property.to_owned(), val);
+            }
+        }
+    } else {
+        let mut props = serde_json::Map::new();
+        props.insert(property.to_owned(), val);
+        let mut entry = serde_json::Map::new();
+        entry.insert("properties".to_owned(), serde_json::Value::Object(props));
+        arr.push(serde_json::Value::Object(entry));
+    }
+}
+
+#[cfg(test)]
+mod authoring_tests {
+    use super::*;
+    use crate::command::History;
+    use crate::query::{FieldExpr, SortDirection};
+    use crate::report::{Report, Visual};
+
+    fn sample_doc() -> (Document, ObjectId, ObjectId) {
+        let mut doc = Document::default();
+        let report_id = doc.ids.next_id();
+        let page_id = doc.ids.next_id();
+        let visual_id = doc.ids.next_id();
+        doc.reports.push(Report {
+            id: report_id,
+            name: "Report".into(),
+            pages: vec![Page {
+                id: page_id,
+                name: "ReportSection1".into(),
+                display_name: "Page 1".into(),
+                visuals: vec![Visual {
+                    id: visual_id,
+                    name: "v1".into(),
+                    visual_type: "textbox".into(),
+                    ..Visual::default()
+                }],
+                ..Page::default()
+            }],
+            ..Report::default()
+        });
+        (doc, page_id, visual_id)
+    }
+
+    #[test]
+    fn spec01_commands_roundtrip_undo_redo() {
+        let (mut doc, page_id, visual_id) = sample_doc();
+        let baseline = doc.clone();
+        let mut history = History::new();
+
+        // 1. SetVisualTextRuns
+        let para = serde_json::json!([{"textRuns": [{"value": "Hello"}]}]);
+        history
+            .execute(
+                &mut doc,
+                SetVisualTextRuns {
+                    visual: visual_id,
+                    paragraphs: Some(para.clone()),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            doc.reports[0].pages[0].visuals[0].objects["general"][0]["properties"]["paragraphs"],
+            para
+        );
+        history.undo(&mut doc).unwrap();
+        assert_eq!(doc, baseline);
+        history.redo(&mut doc).unwrap();
+        assert_eq!(
+            doc.reports[0].pages[0].visuals[0].objects["general"][0]["properties"]["paragraphs"],
+            para
+        );
+
+        // 2. SetVisualAction
+        let before_action = doc.clone();
+        let link =
+            serde_json::json!([{"properties": {"show": {"expr": {"Literal": {"Value": "true"}}}}}]);
+        history
+            .execute(
+                &mut doc,
+                SetVisualAction {
+                    visual: visual_id,
+                    action: Some(link.clone()),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            doc.reports[0].pages[0].visuals[0].container_objects["visualLink"],
+            link
+        );
+        history.undo(&mut doc).unwrap();
+        assert_eq!(doc, before_action);
+
+        // 3. SetVisualTooltipConfig
+        let before_tip = doc.clone();
+        let tip = serde_json::json!([{"properties": {"type": {"expr": {"Literal": {"Value": "'ReportPage'"}}}}}]);
+        history
+            .execute(
+                &mut doc,
+                SetVisualTooltipConfig {
+                    visual: visual_id,
+                    tooltip: Some(tip.clone()),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            doc.reports[0].pages[0].visuals[0].container_objects["visualTooltip"],
+            tip
+        );
+        history.undo(&mut doc).unwrap();
+        assert_eq!(doc, before_tip);
+
+        // 4. SetVisualSortDefinition
+        let before_sort = doc.clone();
+        history
+            .execute(
+                &mut doc,
+                SetVisualSortDefinition {
+                    visual: visual_id,
+                    sort: vec![SortItem {
+                        field: FieldExpr::measure("Sales", "Total"),
+                        direction: SortDirection::Descending,
+                    }],
+                    is_default_sort: Some(false),
+                },
+            )
+            .unwrap();
+        assert_eq!(doc.reports[0].pages[0].visuals[0].sort.len(), 1);
+        history.undo(&mut doc).unwrap();
+        assert_eq!(doc, before_sort);
+
+        // 5. SetPageBinding
+        let before_binding = doc.clone();
+        history
+            .execute(
+                &mut doc,
+                SetPageBinding {
+                    page: page_id,
+                    page_type: Some("Tooltip".into()),
+                    page_binding: Some(serde_json::json!({"name": "Pod", "type": "Tooltip"})),
+                    filters: Some(vec![Filter {
+                        name: "Filter_1".into(),
+                        how_created: Some("Tooltip".into()),
+                        ..Filter::default()
+                    }]),
+                    is_hidden: Some(true),
+                    width: Some(320.0),
+                    height: Some(240.0),
+                },
+            )
+            .unwrap();
+        assert!(doc.reports[0].pages[0].is_hidden);
+        assert_eq!(doc.reports[0].pages[0].width, 320.0);
+        assert_eq!(doc.reports[0].pages[0].filters.len(), 1);
+        history.undo(&mut doc).unwrap();
+        let mut expected = before_binding;
+        expected.ids = doc.ids.clone();
+        assert_eq!(doc, expected);
     }
 }

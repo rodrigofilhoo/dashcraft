@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Button, Dialog, Text, TextField } from '../../lib/craft'
+  import type { ReportThemeDto } from '../../lib/bindings'
+  import { Button, Dialog, DialogFooter, Text, TextField } from '../../lib/craft'
 
   export interface BuiltInThemeItem {
     id: string
@@ -17,6 +18,7 @@
     customizeOpen = $bindable(false),
     builtInThemes = [],
     currentThemeName = 'CY26SU08',
+    activeTheme = null,
     onapplybuiltin,
     oncustomize,
   }: {
@@ -24,10 +26,12 @@
     customizeOpen?: boolean
     builtInThemes?: BuiltInThemeItem[]
     currentThemeName?: string
+    activeTheme?: ReportThemeDto | null
     onapplybuiltin?: (themeId: string) => void
     oncustomize?: (name: string, patch: Record<string, unknown>) => void
   } = $props()
 
+  /* design: allow-start(raw-colour/literal, paleta padrão de tema de relatório Power BI CY26SU08) */
   let customName = $state('Custom Theme')
   let color1 = $state('#118DFF')
   let color2 = $state('#12239E')
@@ -37,8 +41,21 @@
   let fgHex = $state('#252423')
   let accentHex = $state('#118DFF')
 
-  function submitCustomize(e: SubmitEvent) {
-    e.preventDefault()
+  $effect(() => {
+    if (!customizeOpen) return
+    const colors = activeTheme?.dataColors ?? []
+    customName = activeTheme?.name ?? (currentThemeName || 'Custom Theme')
+    color1 = colors[0] ?? '#118DFF'
+    color2 = colors[1] ?? '#12239E'
+    color3 = colors[2] ?? '#E66C37'
+    color4 = colors[3] ?? '#6B007B'
+    bgHex = activeTheme?.background ?? '#FFFFFF'
+    fgHex = activeTheme?.foreground ?? '#252423'
+    accentHex = activeTheme?.tableAccent ?? colors[0] ?? '#118DFF'
+  })
+  /* design: allow-end */
+
+  function submitCustomizeForm() {
     oncustomize?.(customName.trim() || 'Custom Theme', {
       dataColors: [color1, color2, color3, color4],
       background: bgHex,
@@ -50,13 +67,14 @@
 </script>
 
 {#if galleryOpen}
-  <Dialog title="Theme gallery" size="wide" onclose={() => (galleryOpen = false)}>
+  <Dialog title="Theme gallery" width={840} onclose={() => (galleryOpen = false)}>
     <div class="gallery-wrap">
       <Text role="label" shade="muted">
         Select a built-in Power BI theme (layered over CY26SU08). Active: {currentThemeName}
       </Text>
       <div class="theme-grid">
         {#each builtInThemes as t (t.id)}
+          <!-- design: allow(primitive/bypass, cartão da galeria de temas com amostras de cor) -->
           <button
             type="button"
             class="theme-card dc-focus-ring"
@@ -76,12 +94,18 @@
         {/each}
       </div>
     </div>
+
+    {#snippet footer()}
+      <DialogFooter>
+        <Button variant="secondary" onclick={() => (galleryOpen = false)}>Close</Button>
+      </DialogFooter>
+    {/snippet}
   </Dialog>
 {/if}
 
 {#if customizeOpen}
-  <Dialog title="Customize theme" size="wrap" onclose={() => (customizeOpen = false)}>
-    <form class="custom-form" onsubmit={submitCustomize}>
+  <Dialog title="Customize theme" width={540} onclose={() => (customizeOpen = false)}>
+    <form class="custom-form" onsubmit={(e) => { e.preventDefault(); submitCustomizeForm() }}>
       <div class="field-row">
         <Text role="label" as="span">Theme name</Text>
         <TextField ariaLabel="Theme name" bind:value={customName} />
@@ -116,11 +140,14 @@
           <TextField ariaLabel="Table accent" bind:value={accentHex} />
         </div>
       </div>
-      <div class="actions">
-        <Button variant="secondary" onclick={() => (customizeOpen = false)}>Cancel</Button>
-        <Button variant="primary" type="submit">Apply</Button>
-      </div>
     </form>
+
+    {#snippet footer()}
+      <DialogFooter>
+        <Button variant="secondary" onclick={() => (customizeOpen = false)}>Cancel</Button>
+        <Button variant="primary" onclick={submitCustomizeForm}>Apply</Button>
+      </DialogFooter>
+    {/snippet}
   </Dialog>
 {/if}
 
@@ -153,7 +180,7 @@
 
   .theme-card:hover {
     border-color: var(--dc-accent-border);
-    background: var(--dc-surface-hover);
+    background: var(--dc-state-hover);
   }
 
   .theme-card.active {
@@ -162,7 +189,7 @@
   }
 
   .theme-name {
-    color: var(--dc-text-primary);
+    color: var(--dc-text-normal);
     font-family: var(--dc-type-body-strong-family);
     font-size: var(--dc-type-body-strong-size);
     font-weight: var(--dc-type-body-strong-weight);
@@ -195,12 +222,6 @@
   .color-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--dc-space-gap-item);
-  }
-
-  .actions {
-    display: flex;
-    justify-content: flex-end;
     gap: var(--dc-space-gap-item);
   }
 </style>

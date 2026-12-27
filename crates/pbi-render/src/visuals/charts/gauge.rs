@@ -29,6 +29,7 @@
 //! Hit id: the arc is `DataPoint{series of Y, 0}` (tooltip only: a gauge
 //! has no category to cross-filter by).
 
+use crate::conditional::{ExtendedCfSpec, evaluate_dataview_paint};
 use crate::dataview::DataView;
 use crate::scene::{Color, Group, Paint, PathBuilder, PathData, PathNode, Stroke, TextAnchor};
 use crate::text::TextStyle;
@@ -332,9 +333,13 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
         (cx + radius * s, cy - radius * c)
     };
 
-    let fill = cc
-        .data_point_colors()
-        .default_color()
+    let ext = ExtendedCfSpec::parse(cc.visual.visual);
+    let dv_opt = cc.dataview();
+    let fill = ext
+        .visual_rule("dataPoint", "fill", None)
+        .and_then(|r| dv_opt.and_then(|dv| evaluate_dataview_paint(r, dv, resolver)))
+        .map(|p| p.color)
+        .or_else(|| cc.data_point_colors().default_color())
         .or_else(|| o.color("dataPoint", "fill"))
         .unwrap_or_else(|| resolver.data_color(0));
     let mut arc = Group::new().with_id(cc.hit(gd.series, 0));
@@ -377,8 +382,11 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
     let mut lg = Group::new().with_class("pbi-data-labels");
     if let Some(t) = &gd.target {
         let deg = START_DEG + SWEEP_DEG * gd.fraction(t.value);
-        let color = o
-            .color("dataPoint", "target")
+        let color = ext
+            .visual_rule("target", "color", None)
+            .and_then(|r| dv_opt.and_then(|dv| evaluate_dataview_paint(r, dv, resolver)))
+            .map(|p| p.color)
+            .or_else(|| o.color("dataPoint", "target"))
             .unwrap_or_else(|| resolver.foreground());
         let (x0, y0) = at(inner, deg);
         let (x1, y1) = at(r, deg);
@@ -437,6 +445,12 @@ pub fn render(cc: &ChartCtx<'_>) -> Group {
             None => crate::dataview::BLANK_LABEL.to_owned(),
         };
         let mut style = o.text_style("calloutValue", "callout");
+        if let Some(paint) = ext
+            .visual_rule("callouts", "color", None)
+            .and_then(|r| dv_opt.and_then(|dv| evaluate_dataview_paint(r, dv, resolver)))
+        {
+            style.color = paint.color;
+        }
         if o.number("calloutValue", "fontSize").is_none() {
             // Sized to the hole (about 45% of the inner radius in px).
             style.size_pt = (inner * 0.45 * 0.75).clamp(6.0, 200.0);

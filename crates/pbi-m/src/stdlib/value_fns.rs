@@ -51,6 +51,25 @@ pub(super) fn register(b: &mut Builder) {
         &["value1", "value2", "?precision"],
         compare,
     );
+    b.func("Value.Add", &["value1", "value2", "?precision"], |_, a| {
+        value_arith(crate::ast::BinaryOp::Add, a)
+    });
+    b.func(
+        "Value.Subtract",
+        &["value1", "value2", "?precision"],
+        |_, a| value_arith(crate::ast::BinaryOp::Subtract, a),
+    );
+    b.func(
+        "Value.Multiply",
+        &["value1", "value2", "?precision"],
+        |_, a| value_arith(crate::ast::BinaryOp::Multiply, a),
+    );
+    b.func(
+        "Value.Divide",
+        &["value1", "value2", "?precision"],
+        |_, a| value_arith(crate::ast::BinaryOp::Divide, a),
+    );
+    b.consts(&[("Precision.Double", 0.0), ("Precision.Decimal", 1.0)]);
     b.func("Type.Is", &["type1", "type2"], type_is);
     b.func("Type.IsNullable", &["type"], type_is_nullable);
     b.func("Type.NonNullable", &["type"], type_non_nullable);
@@ -355,6 +374,31 @@ fn compare(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     ))
 }
 
+fn value_arith(op: crate::ast::BinaryOp, args: &[Value]) -> Result<Value, MError> {
+    use crate::ast::BinaryOp;
+    use crate::value::decimal::{decimal_add, decimal_div, decimal_mul, decimal_sub};
+    let a = arg(args, 0);
+    let b = arg(args, 1);
+    if a.is_null() || b.is_null() {
+        return Ok(Value::Null);
+    }
+    let precision = super::args::num_arg(args, 2)?;
+    let use_decimal = precision == Some(1.0);
+    if use_decimal && let (Some(dx), Some(dy)) = (a.as_decimal(), b.as_decimal()) {
+        let res = match op {
+            BinaryOp::Add => decimal_add(dx, dy),
+            BinaryOp::Subtract => decimal_sub(dx, dy),
+            BinaryOp::Multiply => decimal_mul(dx, dy),
+            BinaryOp::Divide => decimal_div(dx, dy),
+            _ => None,
+        };
+        if let Some(d) = res {
+            return Ok(Value::Decimal(d));
+        }
+    }
+    crate::value::ops::arithmetic(op, a, b)
+}
+
 fn type_is(_: &Interp, args: &[Value]) -> Result<Value, MError> {
     let (a, b) = (type_arg(args, 0)?, type_arg(args, 1)?);
     Ok(Value::Logical(type_compatible(a, b)))
@@ -489,6 +533,7 @@ fn placeholder_text(it: &Interp, v: &Value) -> Result<String, MError> {
         Value::Null => "null".into(),
         Value::Logical(b) => b.to_string(),
         Value::Number(n) => number_to_text(*n),
+        Value::Decimal(d) => d.normalize().to_string(),
         Value::Text(t) => t.to_string(),
         Value::Date(d) => d.format("%m/%d/%Y").to_string(),
         Value::DateTime(dt) => dt.format("%m/%d/%Y %H:%M:%S").to_string(),

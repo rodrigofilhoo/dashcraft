@@ -313,9 +313,11 @@
     </div>
   </div>
 
-  <DialogFooter>
-    <Button variant="primary" onclick={onclose}>Close</Button>
-  </DialogFooter>
+  {#snippet footer()}
+    <DialogFooter>
+      <Button variant="primary" onclick={onclose}>Close</Button>
+    </DialogFooter>
+  {/snippet}
 </Dialog>
 
 <style>

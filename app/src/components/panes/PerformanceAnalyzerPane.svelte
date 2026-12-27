@@ -137,19 +137,22 @@
       {#each latest.visuals as v (v.name)}
         {@const open = expandedVisual === v.name}
         <div class="row">
-          <button
-            type="button"
-            class="row-head"
-            onclick={() => (expandedVisual = open ? null : v.name)}
-          >
-            <span class="title">
-              <Icon name={open ? 'chevronDown' : 'chevron'} size="sm" />
-              <Text role="body-strong" truncate>{v.title}</Text>
-            </span>
+          <div class="row-head">
+            <Button
+              size="sm"
+              variant="subtle"
+              ariaExpanded={open}
+              onclick={() => (expandedVisual = open ? null : v.name)}
+            >
+              <span class="title">
+                <Icon name={open ? 'chevronDown' : 'chevron'} size="sm" />
+                <Text role="body-strong" truncate>{v.title}</Text>
+              </span>
+            </Button>
             <span class="ms">
               <Text role="mono">{v.totalMs.toFixed(1)} ms</Text>
             </span>
-          </button>
+          </div>
           {#if open}
             <div class="details">
               <div class="metric">
@@ -179,57 +182,49 @@
   .perf-pane {
     display: flex;
     flex-direction: column;
-    gap: var(--dc-space-2);
-    padding: var(--dc-space-2);
+    gap: var(--dc-space-gap-inline);
+    padding: var(--dc-space-pad-control);
     height: 100%;
     overflow: auto;
   }
   .toolbar {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--dc-space-1);
+    gap: var(--dc-space-gap-tight);
   }
   .banner {
     display: flex;
     align-items: center;
-    gap: var(--dc-space-2);
-    padding: var(--dc-space-1) var(--dc-space-2);
+    gap: var(--dc-space-gap-inline);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-control);
     border-radius: var(--dc-radius-sm);
-    background: var(--dc-surface-subtle);
+    background: var(--dc-surface-panel);
   }
   .summary {
-    padding: 0 var(--dc-space-1);
+    padding: 0 var(--dc-space-gap-tight);
   }
   .list {
     display: flex;
     flex-direction: column;
-    gap: var(--dc-space-1);
+    gap: var(--dc-space-gap-tight);
   }
   .row {
-    border: var(--dc-border-w) solid var(--dc-border-subtle);
+    border: var(--dc-stroke-thin) solid var(--dc-line-border);
     border-radius: var(--dc-radius-sm);
-    background: var(--dc-surface-base);
+    background: var(--dc-surface-sunken);
   }
   .row-head {
     width: 100%;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--dc-space-2);
-    padding: var(--dc-space-1) var(--dc-space-2);
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    text-align: left;
-    color: inherit;
-  }
-  .row-head:hover {
-    background: var(--dc-surface-hover);
+    gap: var(--dc-space-gap-inline);
+    padding: var(--dc-space-gap-tight) var(--dc-space-pad-control);
   }
   .title {
     display: flex;
     align-items: center;
-    gap: var(--dc-space-1);
+    gap: var(--dc-space-gap-tight);
     min-width: 0;
     flex: 1;
   }
@@ -239,14 +234,14 @@
   .details {
     display: flex;
     flex-direction: column;
-    gap: var(--dc-space-1);
-    padding: var(--dc-space-2);
-    border-top: var(--dc-border-w) solid var(--dc-border-subtle);
-    background: var(--dc-surface-subtle);
+    gap: var(--dc-space-gap-tight);
+    padding: var(--dc-space-pad-control);
+    border-top: var(--dc-stroke-thin) solid var(--dc-line-border);
+    background: var(--dc-surface-panel);
   }
   .metric {
     display: flex;
     justify-content: space-between;
-    gap: var(--dc-space-2);
+    gap: var(--dc-space-gap-inline);
   }
 </style>

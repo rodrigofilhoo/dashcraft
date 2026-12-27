@@ -23,6 +23,7 @@ serde_json = { workspace = true }
 zip = { workspace = true }
 roxmltree = { workspace = true }
 parquet = { workspace = true }
+bytes = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

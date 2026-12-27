@@ -1,4 +1,4 @@
-//! XPress9, ABF and VertiPaq decoding to Arrow (clean-room).
+//! XPress9, ABF and VertiPaq decoding to Arrow.
 //!
 //! * [`xpress9`]: decompression of PBIX `DataModel` streams into ABF backups.
 //! * [`xpress8`]: decompression of files stored compressed inside a backup

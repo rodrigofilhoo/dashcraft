@@ -16,7 +16,7 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use crate::connectors::{LocalFileEntry, LocalFileResolver};
 use crate::eval::arrow::record_batch_to_table;
 use crate::eval::interp::Interp;
-use crate::merror::{DATA_ACCESS_HINT, LOAD_MANUALLY_HINT, MError};
+use crate::merror::{DATA_ACCESS_HINT, MError};
 use crate::stdlib::args::{arg, bool_arg};
 use crate::value::{BinarySource, BinaryValue, Lazy, RecordValue, TableValue, Value};
 
@@ -186,7 +186,6 @@ fn folder_entry_row(
 // ---------------------------------------------------------------------------
 
 pub(crate) fn excel_workbook(it: &Interp, args: &[Value]) -> Result<Value, MError> {
-    require_local_files(it, "Excel.Workbook", LOAD_MANUALLY_HINT)?;
     let bytes = match arg(args, 0) {
         Value::Binary(b) => b.bytes(it.opts.limits.max_binary_bytes)?,
         Value::Null => {
@@ -202,6 +201,34 @@ pub(crate) fn excel_workbook(it: &Interp, args: &[Value]) -> Result<Value, MErro
     };
     let use_headers = bool_arg(args, 1)?.unwrap_or(false);
 
+    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        let nav = super::excel_legacy::parse_xls_biff8(
+            bytes.as_ref(),
+            use_headers,
+            it.opts.limits.max_rows,
+        )?;
+        let columns = vec![
+            "Name".to_owned(),
+            "Data".to_owned(),
+            "Item".to_owned(),
+            "Kind".to_owned(),
+            "Hidden".to_owned(),
+        ];
+        let rows = nav
+            .into_iter()
+            .map(|item| {
+                vec![
+                    Value::text(item.name),
+                    Value::Table(item.table),
+                    Value::text(item.item),
+                    Value::text(item.kind),
+                    Value::Logical(item.hidden),
+                ]
+            })
+            .collect();
+        return Ok(Value::Table(make_table(columns, rows)?));
+    }
+
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_ref())).map_err(|e| {
         MError::expression(format!("DataFormat.Error: invalid Excel workbook: {e}"))
     })?;
@@ -209,6 +236,34 @@ pub(crate) fn excel_workbook(it: &Interp, args: &[Value]) -> Result<Value, MErro
         return Err(MError::expression(
             "DataFormat.Error: Excel workbook has too many entries.",
         ));
+    }
+    if archive.by_name("xl/workbook.bin").is_ok() {
+        drop(archive);
+        let nav = super::excel_legacy::parse_xlsb_biff12(
+            bytes.as_ref(),
+            use_headers,
+            it.opts.limits.max_rows,
+        )?;
+        let columns = vec![
+            "Name".to_owned(),
+            "Data".to_owned(),
+            "Item".to_owned(),
+            "Kind".to_owned(),
+            "Hidden".to_owned(),
+        ];
+        let rows = nav
+            .into_iter()
+            .map(|item| {
+                vec![
+                    Value::text(item.name),
+                    Value::Table(item.table),
+                    Value::text(item.item),
+                    Value::text(item.kind),
+                    Value::Logical(item.hidden),
+                ]
+            })
+            .collect();
+        return Ok(Value::Table(make_table(columns, rows)?));
     }
 
     let shared_strings = read_zip_text_opt(&mut archive, "xl/sharedStrings.xml")?
@@ -235,29 +290,81 @@ pub(crate) fn excel_workbook(it: &Interp, args: &[Value]) -> Result<Value, MErro
         "Hidden".to_owned(),
     ];
     let mut rows = Vec::with_capacity(sheets.len());
-    for sheet in sheets {
+    let mut sheet_grids: HashMap<String, Vec<Vec<Value>>> = HashMap::new();
+
+    for sheet in &sheets {
         let target = sheet.target.trim_start_matches('/');
         let entry_path = if target.starts_with("xl/") {
             target.to_owned()
         } else {
             format!("xl/{target}")
         };
-        let table = match read_zip_text_opt(&mut archive, &entry_path)? {
-            Some(ws_xml) => parse_worksheet(
-                &ws_xml,
-                &shared_strings,
-                use_headers,
-                it.opts.limits.max_rows,
-            )?,
-            None => make_table(Vec::new(), Vec::new())?,
+        let raw_grid = match read_zip_text_opt(&mut archive, &entry_path)? {
+            Some(ws_xml) => {
+                parse_worksheet_grid(&ws_xml, &shared_strings, it.opts.limits.max_rows)?
+            }
+            None => Vec::new(),
         };
+        let table = grid_to_table(raw_grid.clone(), use_headers, it.opts.limits.max_rows)?;
+        sheet_grids.insert(sheet.name.clone(), raw_grid.clone());
         rows.push(vec![
             Value::text(sheet.name.clone()),
             Value::Table(table),
-            Value::text(sheet.name),
+            Value::text(sheet.name.clone()),
             Value::text("Sheet"),
             Value::Logical(sheet.hidden),
         ]);
+
+        // Structured tables (ListObjects) linked via worksheets/_rels/sheet*.xml.rels
+        if let Some(ws_file) = entry_path.rsplit('/').next() {
+            let ws_rels_path = format!("xl/worksheets/_rels/{ws_file}.rels");
+            if let Some(ws_rels_xml) = read_zip_text_opt(&mut archive, &ws_rels_path)?
+                && let Ok(ws_rels) = parse_workbook_rels(&ws_rels_xml)
+            {
+                for target_rel in ws_rels.values() {
+                    if !target_rel.contains("tables/") {
+                        continue;
+                    }
+                    let tbl_path = if let Some(rest) = target_rel.strip_prefix("../") {
+                        format!("xl/{rest}")
+                    } else if target_rel.starts_with("xl/") {
+                        target_rel.clone()
+                    } else {
+                        format!("xl/{target_rel}")
+                    };
+                    if let Some(tbl_xml) = read_zip_text_opt(&mut archive, &tbl_path)?
+                        && let Some((tbl_name, range_ref)) = parse_excel_table_xml(&tbl_xml)
+                    {
+                        let sliced = slice_grid_by_a1(&raw_grid, &range_ref);
+                        let tbl_val = grid_to_table(sliced, true, it.opts.limits.max_rows)?;
+                        rows.push(vec![
+                            Value::text(tbl_name.clone()),
+                            Value::Table(tbl_val),
+                            Value::text(tbl_name),
+                            Value::text("Table"),
+                            Value::Logical(false),
+                        ]);
+                    }
+                }
+            }
+        }
+    }
+
+    // Defined names (<definedNames><definedName>)
+    for (def_name, formula) in parse_defined_names(&wb_xml) {
+        if let Some((sheet_name, a1_ref)) = split_sheet_range(&formula)
+            && let Some(grid) = sheet_grids.get(&sheet_name)
+        {
+            let sliced = slice_grid_by_a1(grid, &a1_ref);
+            let tbl_val = grid_to_table(sliced, use_headers, it.opts.limits.max_rows)?;
+            rows.push(vec![
+                Value::text(def_name.clone()),
+                Value::Table(tbl_val),
+                Value::text(def_name),
+                Value::text("DefinedName"),
+                Value::Logical(false),
+            ]);
+        }
     }
     Ok(Value::Table(make_table(columns, rows)?))
 }
@@ -383,12 +490,11 @@ fn col_ref_to_index(cell_ref: &str) -> Option<usize> {
     col.checked_sub(1)
 }
 
-fn parse_worksheet(
+fn parse_worksheet_grid(
     xml: &str,
     shared: &[String],
-    use_headers: bool,
     max_rows: usize,
-) -> Result<TableValue, MError> {
+) -> Result<Vec<Vec<Value>>, MError> {
     let doc = roxmltree::Document::parse(xml)
         .map_err(|e| MError::expression(format!("DataFormat.Error: worksheet XML: {e}")))?;
     let mut raw_rows: Vec<Vec<Value>> = Vec::new();
@@ -464,6 +570,19 @@ fn parse_worksheet(
         raw_rows.push(row);
     }
 
+    for row in &mut raw_rows {
+        row.resize(max_cols, Value::Null);
+    }
+    Ok(raw_rows)
+}
+
+fn grid_to_table(
+    mut raw_rows: Vec<Vec<Value>>,
+    use_headers: bool,
+    max_rows: usize,
+) -> Result<TableValue, MError> {
+    raw_rows.truncate(max_rows);
+    let max_cols = raw_rows.iter().map(Vec::len).max().unwrap_or(0);
     if max_cols == 0 {
         return make_table(Vec::new(), Vec::new());
     }
@@ -490,12 +609,82 @@ fn parse_worksheet(
     }
 }
 
+fn parse_excel_table_xml(xml: &str) -> Option<(String, String)> {
+    let doc = roxmltree::Document::parse(xml).ok()?;
+    let root = doc.root_element();
+    if !root.has_tag_name("table") {
+        return None;
+    }
+    let name = root
+        .attribute("displayName")
+        .or_else(|| root.attribute("name"))?
+        .to_owned();
+    let range_ref = root.attribute("ref")?.to_owned();
+    Some((name, range_ref))
+}
+
+fn parse_defined_names(wb_xml: &str) -> Vec<(String, String)> {
+    let Ok(doc) = roxmltree::Document::parse(wb_xml) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for node in doc.descendants().filter(|n| n.has_tag_name("definedName")) {
+        let Some(name) = node.attribute("name") else {
+            continue;
+        };
+        if name.starts_with("_xlnm.") {
+            continue;
+        }
+        if let Some(formula) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
+            out.push((name.to_owned(), formula.to_owned()));
+        }
+    }
+    out
+}
+
+fn split_sheet_range(formula: &str) -> Option<(String, String)> {
+    let (sheet_part, range_part) = formula.split_once('!')?;
+    let sheet_name = sheet_part.trim().trim_matches('\'').to_owned();
+    Some((sheet_name, range_part.trim().to_owned()))
+}
+
+fn parse_a1_coord(cell: &str) -> Option<(usize, usize)> {
+    let clean: String = cell.chars().filter(|&c| c != '$').collect();
+    let col = col_ref_to_index(&clean)?;
+    let digits: String = clean
+        .chars()
+        .skip_while(|c| c.is_ascii_alphabetic())
+        .collect();
+    let row = digits.parse::<usize>().ok()?.checked_sub(1)?;
+    Some((row, col))
+}
+
+fn slice_grid_by_a1(grid: &[Vec<Value>], a1_range: &str) -> Vec<Vec<Value>> {
+    let (start_s, end_s) = a1_range.split_once(':').unwrap_or((a1_range, a1_range));
+    let (Some((r0, c0)), Some((r1, c1))) = (parse_a1_coord(start_s), parse_a1_coord(end_s)) else {
+        return Vec::new();
+    };
+    let (r_lo, r_hi) = (r0.min(r1), r0.max(r1));
+    let (c_lo, c_hi) = (c0.min(c1), c0.max(c1));
+    let mut out = Vec::new();
+    for r in r_lo..=r_hi {
+        let Some(src_row) = grid.get(r) else {
+            break;
+        };
+        let mut row = Vec::with_capacity(c_hi - c_lo + 1);
+        for c in c_lo..=c_hi {
+            row.push(src_row.get(c).cloned().unwrap_or(Value::Null));
+        }
+        out.push(row);
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Xml.Tables / Xml.Document
 // ---------------------------------------------------------------------------
 
 pub(crate) fn xml_tables(it: &Interp, args: &[Value]) -> Result<Value, MError> {
-    require_local_files(it, "Xml.Tables", DATA_ACCESS_HINT)?;
     let bytes = req_binary_or_text(it, args, "Xml.Tables")?;
     let text = String::from_utf8_lossy(&bytes);
     let doc = roxmltree::Document::parse(&text)
@@ -518,7 +707,6 @@ pub(crate) fn xml_tables(it: &Interp, args: &[Value]) -> Result<Value, MError> {
 }
 
 pub(crate) fn xml_document(it: &Interp, args: &[Value]) -> Result<Value, MError> {
-    require_local_files(it, "Xml.Document", DATA_ACCESS_HINT)?;
     let bytes = req_binary_or_text(it, args, "Xml.Document")?;
     let text = String::from_utf8_lossy(&bytes);
     let doc = roxmltree::Document::parse(&text)
@@ -617,7 +805,6 @@ fn xml_element_to_table(elem: roxmltree::Node<'_, '_>) -> Result<TableValue, MEr
 // ---------------------------------------------------------------------------
 
 pub(crate) fn parquet_document(it: &Interp, args: &[Value]) -> Result<Value, MError> {
-    let resolver = require_local_files(it, "Parquet.Document", DATA_ACCESS_HINT)?;
     let bin = match arg(args, 0) {
         Value::Binary(b) => b,
         Value::Null => {
@@ -627,11 +814,19 @@ pub(crate) fn parquet_document(it: &Interp, args: &[Value]) -> Result<Value, MEr
         }
         _ => return Err(MError::expression("Parquet.Document: expected binary.")),
     };
-    let path = bin.path_hint().ok_or_else(|| {
-        MError::expression("Parquet.Document: expected File.Contents(...) binary.")
-    })?;
-    let file = resolver.open_file(path)?;
-    let builder = ParquetRecordBatchReaderBuilder::try_new(file)
+    if let (Some(resolver), Some(path)) = (it.opts.local_files.as_ref(), bin.path_hint()) {
+        let file = resolver.open_file(path)?;
+        return read_parquet_table(it, file);
+    }
+    let raw = bin.bytes(it.opts.limits.max_binary_bytes)?;
+    read_parquet_table(it, bytes::Bytes::copy_from_slice(&raw))
+}
+
+fn read_parquet_table<R: parquet::file::reader::ChunkReader + 'static>(
+    it: &Interp,
+    source: R,
+) -> Result<Value, MError> {
+    let builder = ParquetRecordBatchReaderBuilder::try_new(source)
         .map_err(|e| MError::expression(format!("DataFormat.Error: invalid Parquet: {e}")))?;
     let reader = builder
         .build()

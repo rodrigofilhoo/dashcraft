@@ -49,7 +49,8 @@ use pbi_model::{
 };
 use pbi_pbir::pbir::VisualInteractionJson;
 use pbi_pbir::{
-    JsonStyle, PbirFile, PbirFileKind, PbirReport, PbirVisual, ReportExtensionsJson, visual_to_pbir,
+    JsonStyle, PbirFile, PbirFileKind, PbirReport, PbirVisual, ReportExtensionsJson,
+    mobile_to_pbir, visual_to_pbir,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -351,7 +352,7 @@ pub fn edited_document(
         _ => Vec::new(),
     };
     let renamed = renamed_reports(&baseline.document, &renames);
-    let expected = expected_reports(&renamed, current);
+    let expected = expected_reports(&renamed, current, &baseline.report_sources);
     check_reports(&expected, &current.reports)?;
     let mut edited = baseline.clone();
     edited.report_sources = sync_reports(baseline, &renamed, &expected, &renames)?;
@@ -819,17 +820,22 @@ fn refresh_sources(synced: &mut OpenedDocument, after: &PbipOutput) {
         };
         let prefix = format!("{folder}/");
         report.files.retain(|rel, _| {
-            !matches!(PbirFileKind::of(rel), PbirFileKind::Visual { .. })
-                || after
-                    .files
-                    .iter()
-                    .any(|(p, _)| p.strip_prefix(&prefix) == Some(rel.as_str()))
+            !matches!(
+                PbirFileKind::of(rel),
+                PbirFileKind::Visual { .. } | PbirFileKind::Mobile { .. }
+            ) || after
+                .files
+                .iter()
+                .any(|(p, _)| p.strip_prefix(&prefix) == Some(rel.as_str()))
         });
         for (path, bytes) in &after.files {
             if let Some(rel) = path.strip_prefix(&prefix) {
                 if let Some(file) = report.files.get_mut(rel) {
                     bytes.clone_into(&mut file.bytes);
-                } else if matches!(PbirFileKind::of(rel), PbirFileKind::Visual { .. }) {
+                } else if matches!(
+                    PbirFileKind::of(rel),
+                    PbirFileKind::Visual { .. } | PbirFileKind::Mobile { .. }
+                ) {
                     report.files.insert(
                         rel.to_owned(),
                         PbirFile {
@@ -1103,7 +1109,11 @@ fn visual_key(v: &Visual) -> VisualKey {
 /// formatting (`objects`, `container_objects`), filter definitions,
 /// visual additions/deletions and `visualInteractions`: what the current
 /// reports must be for the save to write all of their changes.
-fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
+fn expected_reports(
+    renamed: &[Report],
+    current: &Document,
+    report_sources: &[ReportSource],
+) -> Vec<Report> {
     let filters: HashMap<ObjectId, &Filter> = current
         .reports
         .iter()
@@ -1116,7 +1126,83 @@ fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
         let Some(now_report) = current.reports.get(i) else {
             continue;
         };
-        if report.pages.len() == now_report.pages.len() {
+        let is_legacy = matches!(report_sources.get(i), Some(ReportSource::Legacy { .. }));
+        if !is_legacy {
+            let mut old_pages: HashMap<String, pbi_model::Page> = std::mem::take(&mut report.pages)
+                .into_iter()
+                .map(|p| (p.name.clone(), p))
+                .collect();
+            for cp in &now_report.pages {
+                if let Some(mut rp) = old_pages.remove(&cp.name) {
+                    let mut old_visuals: HashMap<VisualKey, Visual> =
+                        std::mem::take(&mut rp.visuals)
+                            .into_iter()
+                            .map(|v| (visual_key(&v), v))
+                            .collect();
+                    for cv in &cp.visuals {
+                        if let Some(mut rv) = old_visuals.remove(&visual_key(cv)) {
+                            cv.position.clone_into(&mut rv.position);
+                            cv.objects.clone_into(&mut rv.objects);
+                            cv.container_objects.clone_into(&mut rv.container_objects);
+                            cv.visual_type.clone_into(&mut rv.visual_type);
+                            cv.projections.clone_into(&mut rv.projections);
+                            cv.sort.clone_into(&mut rv.sort);
+                            rv.is_hidden = cv.is_hidden;
+                            cv.parent_group_name.clone_into(&mut rv.parent_group_name);
+                            cv.display_name.clone_into(&mut rv.display_name);
+                            cv.mobile.clone_into(&mut rv.mobile);
+                            if cv.filters != rv.filters {
+                                cv.filters.clone_into(&mut rv.filters);
+                            }
+                            for key in
+                                ["isDefaultSort", "groupMode", "syncGroup", "filterSortOrder"]
+                            {
+                                if let Some(val) = cv.extra.get(key) {
+                                    rv.extra.insert(key.to_owned(), val.clone());
+                                } else {
+                                    rv.extra.shift_remove(key);
+                                }
+                            }
+                            rp.visuals.push(rv);
+                        } else {
+                            rp.visuals.push(cv.clone());
+                        }
+                    }
+                    cp.visual_interactions
+                        .clone_into(&mut rp.visual_interactions);
+                    cp.display_name.clone_into(&mut rp.display_name);
+                    rp.is_hidden = cp.is_hidden;
+                    rp.width = cp.width;
+                    rp.height = cp.height;
+                    cp.objects.clone_into(&mut rp.objects);
+                    for key in ["pageBinding", "type", "filterSortOrder"] {
+                        if let Some(val) = cp.extra.get(key) {
+                            rp.extra.insert(key.to_owned(), val.clone());
+                        } else {
+                            rp.extra.shift_remove(key);
+                        }
+                    }
+                    if cp.filters != rp.filters {
+                        cp.filters.clone_into(&mut rp.filters);
+                    }
+                    report.pages.push(rp);
+                } else {
+                    report.pages.push(cp.clone());
+                }
+            }
+            report.active_page.clone_from(&now_report.active_page);
+            now_report.bookmarks.clone_into(&mut report.bookmarks);
+            if now_report.filters != report.filters {
+                now_report.filters.clone_into(&mut report.filters);
+            }
+            if let Some(val) = now_report.extra.get("filterSortOrder") {
+                report
+                    .extra
+                    .insert("filterSortOrder".to_owned(), val.clone());
+            } else {
+                report.extra.shift_remove("filterSortOrder");
+            }
+        } else if report.pages.len() == now_report.pages.len() {
             for (page, cp) in report.pages.iter_mut().zip(&now_report.pages) {
                 let mut old_visuals: HashMap<VisualKey, Visual> = std::mem::take(&mut page.visuals)
                     .into_iter()
@@ -1127,6 +1213,9 @@ fn expected_reports(renamed: &[Report], current: &Document) -> Vec<Report> {
                         cv.position.clone_into(&mut rv.position);
                         cv.objects.clone_into(&mut rv.objects);
                         cv.container_objects.clone_into(&mut rv.container_objects);
+                        cv.visual_type.clone_into(&mut rv.visual_type);
+                        cv.projections.clone_into(&mut rv.projections);
+                        cv.mobile.clone_into(&mut rv.mobile);
                         page.visuals.push(rv);
                     } else {
                         page.visuals.push(cv.clone());
@@ -1534,6 +1623,14 @@ fn patch_position(
         .visual
         .position
         .get_or_insert_with(Default::default);
+    patch_position_json(pos, old, new)
+}
+
+fn patch_position_json(
+    pos: &mut pbi_pbir::pbir::PositionJson,
+    old: &Position,
+    new: &Position,
+) -> Result<(), CoreError> {
     for (slot, a, b) in [
         (&mut pos.x, old.x, new.x),
         (&mut pos.y, old.y, new.y),
@@ -1564,15 +1661,125 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
             "report `{name}`: {what} is not in the report files"
         ))
     };
-    if before.filters != after.filters {
+    if before.filters != after.filters
+        || before.extra.get("filterSortOrder") != after.extra.get("filterSortOrder")
+    {
         let json = report
             .report
             .as_mut()
             .ok_or_else(|| missing("report.json".into()))?;
-        patch_filters(&mut json.filter_config, &before.filters, &after.filters)
-            .map_err(|f| missing(format!("report filter `{f}`")))?;
+        if before.filters != after.filters {
+            patch_filters(&mut json.filter_config, &before.filters, &after.filters)
+                .map_err(|f| missing(format!("report filter `{f}`")))?;
+        }
+        patch_filter_sort_order(&mut json.filter_config, &before.extra, &after.extra);
     }
-    for (bp, ap) in before.pages.iter().zip(&after.pages) {
+    if before.bookmarks != after.bookmarks {
+        pbi_pbir::bookmarks::patch_bookmarks_in_files(
+            &mut report.files,
+            &before.bookmarks,
+            &after.bookmarks,
+        )
+        .map_err(|e| CoreError::Save(e.to_string()))?;
+    }
+    let before_pages: HashMap<&str, &pbi_model::Page> =
+        before.pages.iter().map(|p| (p.name.as_str(), p)).collect();
+    let after_page_names: HashSet<&str> = after.pages.iter().map(|p| p.name.as_str()).collect();
+
+    // Remove deleted pages and their files.
+    let mut removed_page_paths = Vec::new();
+    report.pages.retain(|pbir_page| {
+        let pname = pbir_page.page.name.as_deref().unwrap_or(&pbir_page.dir);
+        if after_page_names.contains(pname) {
+            true
+        } else {
+            removed_page_paths.push(pbir_page.path());
+            for v in &pbir_page.visuals {
+                removed_page_paths.push(pbir_page.visual_path(v));
+            }
+            false
+        }
+    });
+    for path in removed_page_paths {
+        report.files.shift_remove(&path);
+    }
+
+    // Update pages.json pageOrder / activePageName if page list or active page changed.
+    let before_order: Vec<&str> = before.pages.iter().map(|p| p.name.as_str()).collect();
+    let after_order: Vec<&str> = after.pages.iter().map(|p| p.name.as_str()).collect();
+    if before_order != after_order || before.active_page != after.active_page {
+        let meta = report.pages_meta.get_or_insert_with(Default::default);
+        meta.page_order = Some(after.pages.iter().map(|p| p.name.clone()).collect());
+        if before.active_page != after.active_page {
+            meta.active_page_name.clone_from(&after.active_page);
+        }
+    }
+
+    for ap in &after.pages {
+        let Some(&bp) = before_pages.get(ap.name.as_str()) else {
+            // Newly added page: construct a PbirPage from `ap`.
+            let mut pj = pbi_pbir::PageJson {
+                schema: ap.schema.clone().or_else(|| {
+                    Some("https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/2.0.0/schema.json".to_owned())
+                }),
+                name: Some(ap.name.clone()),
+                display_name: Some(ap.display_name.clone()),
+                display_option: Some(ap.display_option.as_str().to_owned()),
+                width: Some(number(ap.width)?),
+                height: Some(number(ap.height)?),
+                visibility: ap.is_hidden.then(|| "HiddenInViewMode".to_owned()),
+                objects: (!ap.objects.is_null()).then(|| ap.objects.clone()),
+                page_type: ap
+                    .extra
+                    .get("type")
+                    .and_then(pbi_model::PropValue::as_str)
+                    .map(str::to_owned),
+                page_binding: match ap.extra.get("pageBinding") {
+                    Some(v) => Some(serde_json::from_value(v.to_json()).map_err(|e| {
+                        CoreError::Save(format!("page `{}` pageBinding: {e}", ap.name))
+                    })?),
+                    None => None,
+                },
+                ..pbi_pbir::PageJson::default()
+            };
+            if !ap.filters.is_empty() || ap.extra.contains_key("filterSortOrder") {
+                if !ap.filters.is_empty() {
+                    patch_filters(&mut pj.filter_config, &[], &ap.filters)
+                        .map_err(|f| missing(format!("filter `{f}` of page `{}`", ap.name)))?;
+                }
+                patch_filter_sort_order(
+                    &mut pj.filter_config,
+                    &pbi_model::PropertyBag::default(),
+                    &ap.extra,
+                );
+            }
+            let mut visuals = Vec::with_capacity(ap.visuals.len());
+            for av in &ap.visuals {
+                let vc = visual_to_pbir(av).map_err(|e| CoreError::Save(e.to_string()))?;
+                let mobile = av
+                    .mobile
+                    .as_ref()
+                    .map(|m| {
+                        mobile_to_pbir(
+                            m,
+                            &format!("page `{}` visual `{}` mobile", ap.name, av.name),
+                        )
+                    })
+                    .transpose()
+                    .map_err(|e| CoreError::Save(e.to_string()))?;
+                visuals.push(PbirVisual {
+                    dir: av.name.clone(),
+                    visual: vc,
+                    mobile,
+                });
+            }
+            report.pages.push(pbi_pbir::PbirPage {
+                dir: ap.name.clone(),
+                page: pj,
+                visuals,
+            });
+            continue;
+        };
         if bp == ap {
             continue;
         }
@@ -1582,9 +1789,46 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
             .iter_mut()
             .find(|p| p.page.name.as_deref().unwrap_or(&p.dir) == page_name)
             .ok_or_else(|| missing(format!("page `{page_name}`")))?;
+        if bp.display_name != ap.display_name {
+            pbir_page.page.display_name = Some(ap.display_name.clone());
+        }
+        if bp.objects != ap.objects {
+            pbir_page.page.objects = (!ap.objects.is_null()).then(|| ap.objects.clone());
+        }
         if bp.filters != ap.filters {
             patch_filters(&mut pbir_page.page.filter_config, &bp.filters, &ap.filters)
                 .map_err(|f| missing(format!("filter `{f}` of page `{page_name}`")))?;
+        }
+        if bp.extra.get("filterSortOrder") != ap.extra.get("filterSortOrder") {
+            patch_filter_sort_order(&mut pbir_page.page.filter_config, &bp.extra, &ap.extra);
+        }
+        if bp.is_hidden != ap.is_hidden {
+            pbir_page.page.visibility = if ap.is_hidden {
+                Some("HiddenInViewMode".to_owned())
+            } else {
+                None
+            };
+        }
+        if bp.width != ap.width {
+            pbir_page.page.width = Some(number(ap.width)?);
+        }
+        if bp.height != ap.height {
+            pbir_page.page.height = Some(number(ap.height)?);
+        }
+        if bp.extra.get("type") != ap.extra.get("type") {
+            pbir_page.page.page_type = ap
+                .extra
+                .get("type")
+                .and_then(pbi_model::PropValue::as_str)
+                .map(str::to_owned);
+        }
+        if bp.extra.get("pageBinding") != ap.extra.get("pageBinding") {
+            pbir_page.page.page_binding = match ap.extra.get("pageBinding") {
+                Some(v) => Some(serde_json::from_value(v.to_json()).map_err(|e| {
+                    CoreError::Save(format!("page `{page_name}` pageBinding: {e}"))
+                })?),
+                None => None,
+            };
         }
         if bp.visual_interactions != ap.visual_interactions {
             pbir_page.page.visual_interactions = (!ap.visual_interactions.is_empty()).then(|| {
@@ -1617,6 +1861,9 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
             {
                 let removed = pbir_page.visuals.remove(pos);
                 removed_paths.push(pbir_page.visual_path(&removed));
+                if removed.mobile.is_some() {
+                    removed_paths.push(pbir_page.visual_mobile_path(&removed));
+                }
             }
         }
         for path in removed_paths {
@@ -1626,15 +1873,38 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
         for av in &ap.visuals {
             let Some(bv) = old_visuals.get(&visual_key(av)) else {
                 let vc = visual_to_pbir(av).map_err(|e| CoreError::Save(e.to_string()))?;
+                let mobile = av
+                    .mobile
+                    .as_ref()
+                    .map(|m| {
+                        mobile_to_pbir(
+                            m,
+                            &format!("page `{page_name}` visual `{}` mobile", av.name),
+                        )
+                    })
+                    .transpose()
+                    .map_err(|e| CoreError::Save(e.to_string()))?;
                 pbir_page.visuals.push(PbirVisual {
                     dir: av.name.clone(),
                     visual: vc,
+                    mobile,
                 });
                 continue;
             };
             if bv.objects == av.objects
                 && bv.container_objects == av.container_objects
                 && bv.filters == av.filters
+                && bv.visual_type == av.visual_type
+                && bv.projections == av.projections
+                && bv.sort == av.sort
+                && bv.is_hidden == av.is_hidden
+                && bv.parent_group_name == av.parent_group_name
+                && bv.display_name == av.display_name
+                && bv.mobile == av.mobile
+                && bv.extra.get("isDefaultSort") == av.extra.get("isDefaultSort")
+                && bv.extra.get("groupMode") == av.extra.get("groupMode")
+                && bv.extra.get("syncGroup") == av.extra.get("syncGroup")
+                && bv.extra.get("filterSortOrder") == av.extra.get("filterSortOrder")
             {
                 continue;
             }
@@ -1644,6 +1914,39 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
                 .iter_mut()
                 .find(|v| v.visual.name.as_deref().unwrap_or(&v.dir) == visual_name)
                 .ok_or_else(|| missing(format!("visual `{visual_name}`")))?;
+            if (bv.visual_type != av.visual_type
+                || bv.projections != av.projections
+                || bv.sort != av.sort
+                || bv.extra.get("isDefaultSort") != av.extra.get("isDefaultSort"))
+                && !av.is_group()
+            {
+                let rebuilt = visual_to_pbir(av).map_err(|e| CoreError::Save(e.to_string()))?;
+                if let (Some(dst), Some(src)) = (pbir_visual.visual.visual.as_mut(), rebuilt.visual)
+                {
+                    if bv.visual_type != av.visual_type {
+                        dst.visual_type = src.visual_type;
+                    }
+                    if bv.projections != av.projections
+                        || bv.sort != av.sort
+                        || bv.extra.get("isDefaultSort") != av.extra.get("isDefaultSort")
+                    {
+                        match (dst.query.as_mut(), src.query) {
+                            (Some(dst_q), Some(src_q)) => {
+                                if bv.projections != av.projections {
+                                    dst_q.query_state = src_q.query_state;
+                                }
+                                if bv.sort != av.sort
+                                    || bv.extra.get("isDefaultSort")
+                                        != av.extra.get("isDefaultSort")
+                                {
+                                    dst_q.sort_definition = src_q.sort_definition;
+                                }
+                            }
+                            (_, src_q) => dst.query = src_q,
+                        }
+                    }
+                }
+            }
             if bv.objects != av.objects {
                 if av.is_group() {
                     let group = pbir_visual.visual.visual_group.as_mut().ok_or_else(|| {
@@ -1671,6 +1974,72 @@ fn patch_state(report: &mut PbirReport, before: &Report, after: &Report) -> Resu
                     &av.filters,
                 )
                 .map_err(|f| missing(format!("filter `{f}` of visual `{visual_name}`")))?;
+            }
+            if bv.extra.get("filterSortOrder") != av.extra.get("filterSortOrder") {
+                patch_filter_sort_order(
+                    &mut pbir_visual.visual.filter_config,
+                    &bv.extra,
+                    &av.extra,
+                );
+            }
+            if bv.is_hidden != av.is_hidden {
+                pbir_visual.visual.is_hidden = av.is_hidden.then_some(true);
+            }
+            if bv.parent_group_name != av.parent_group_name {
+                pbir_visual.visual.parent_group_name = av.parent_group_name.clone();
+            }
+            if bv.mobile != av.mobile {
+                match (&bv.mobile, &av.mobile, &mut pbir_visual.mobile) {
+                    (Some(bm), Some(am), Some(existing)) => {
+                        if bm.position != am.position {
+                            let pos = existing.position.get_or_insert_with(Default::default);
+                            patch_position_json(pos, &bm.position, &am.position)?;
+                        }
+                        if bm.objects != am.objects {
+                            existing.objects = (!am.objects.is_null()).then(|| am.objects.clone());
+                        }
+                        if bm.container_objects != am.container_objects {
+                            existing.visual_container_objects = (!am.container_objects.is_null())
+                                .then(|| am.container_objects.clone());
+                        }
+                    }
+                    (_, Some(am), _) => {
+                        pbir_visual.mobile = Some(
+                            mobile_to_pbir(
+                                am,
+                                &format!("page `{page_name}` visual `{visual_name}` mobile"),
+                            )
+                            .map_err(|e| CoreError::Save(e.to_string()))?,
+                        );
+                    }
+                    (_, None, _) => {
+                        pbir_visual.mobile = None;
+                    }
+                }
+            }
+            if av.is_group() {
+                if bv.display_name != av.display_name
+                    || bv.extra.get("groupMode") != av.extra.get("groupMode")
+                {
+                    let group = pbir_visual.visual.visual_group.as_mut().ok_or_else(|| {
+                        missing(format!("the group configuration of visual `{visual_name}`"))
+                    })?;
+                    if bv.display_name != av.display_name {
+                        group.display_name = av.display_name.clone();
+                    }
+                    if bv.extra.get("groupMode") != av.extra.get("groupMode") {
+                        group.group_mode = av
+                            .extra
+                            .get("groupMode")
+                            .and_then(pbi_model::PropValue::as_str)
+                            .map(str::to_owned);
+                    }
+                }
+            } else if bv.extra.get("syncGroup") != av.extra.get("syncGroup") {
+                let json = pbir_visual.visual.visual.as_mut().ok_or_else(|| {
+                    missing(format!("the configuration of visual `{visual_name}`"))
+                })?;
+                json.sync_group = av.extra.get("syncGroup").map(pbi_model::PropValue::to_json);
             }
         }
     }
@@ -1709,6 +2078,18 @@ fn sync_legacy_state(
                 legacy.add_visual(&ap.name, av).map_err(err)?;
                 continue;
             };
+            let visual_type_changed = bv.visual_type != av.visual_type;
+            let projections_changed = bv.projections != av.projections;
+            if visual_type_changed || projections_changed {
+                legacy
+                    .sync_visual_type_and_projections(
+                        &ap.name,
+                        av,
+                        visual_type_changed,
+                        projections_changed,
+                    )
+                    .map_err(err)?;
+            }
             let objects_changed = bv.objects != av.objects;
             let container_objects_changed = bv.container_objects != av.container_objects;
             let filters_changed = bv.filters != av.filters;
@@ -1723,6 +2104,9 @@ fn sync_legacy_state(
                     )
                     .map_err(err)?;
             }
+            if bv.mobile != av.mobile {
+                legacy.sync_visual_mobile(&ap.name, av).map_err(err)?;
+            }
         }
         if bp.visual_interactions != ap.visual_interactions {
             legacy
@@ -1733,27 +2117,137 @@ fn sync_legacy_state(
     Ok(())
 }
 
-/// Writes the `filter` definition of every filter in `after` that differs
-/// from `before`; the error is the name of a filter not in `config`.
+/// Updates `filterConfig.filterSortOrder` when `extra["filterSortOrder"]` changed.
+fn patch_filter_sort_order(
+    config: &mut Option<pbi_pbir::pbir::FilterConfigJson>,
+    before_extra: &pbi_model::PropertyBag,
+    after_extra: &pbi_model::PropertyBag,
+) {
+    if before_extra.get("filterSortOrder") == after_extra.get("filterSortOrder") {
+        return;
+    }
+    let order = after_extra
+        .get("filterSortOrder")
+        .and_then(pbi_model::PropValue::as_str)
+        .map(str::to_owned);
+    if let Some(order) = order {
+        let cfg = config.get_or_insert_with(Default::default);
+        cfg.filter_sort_order = Some(order);
+    } else if let Some(cfg) = config {
+        cfg.filter_sort_order = None;
+        if cfg.filters.is_none() && cfg.extra.is_empty() && cfg.schema.is_none() {
+            *config = None;
+        }
+    }
+}
+
+/// Patches one existing [`pbi_pbir::pbir::FilterJson`] from `after`, preserving
+/// unknown keys in `extra` and untouched fields.
+fn patch_single_filter(
+    json: &mut pbi_pbir::pbir::FilterJson,
+    before: &Filter,
+    after: &Filter,
+) -> Result<(), String> {
+    if before.display_name != after.display_name {
+        json.display_name = after.display_name.clone();
+    }
+    if before.kind != after.kind {
+        json.filter_type = Some(after.kind.as_str().to_owned());
+    }
+    if before.ordinal != after.ordinal {
+        json.ordinal = after.ordinal.map(Number::from);
+    }
+    if before.is_hidden_in_view_mode != after.is_hidden_in_view_mode {
+        json.is_hidden_in_view_mode = after.is_hidden_in_view_mode.then_some(true);
+    }
+    if before.is_locked_in_view_mode != after.is_locked_in_view_mode {
+        json.is_locked_in_view_mode = after.is_locked_in_view_mode.then_some(true);
+    }
+    if before.require_single_select != after.require_single_select
+        || before.is_inverted_selection_mode != after.is_inverted_selection_mode
+    {
+        json.objects = pbi_pbir::filter_builder::build_filter_objects(
+            after.require_single_select,
+            after.is_inverted_selection_mode,
+            json.objects.as_ref(),
+        );
+    }
+    if before.condition != after.condition || before.raw != after.raw {
+        json.filter = match after.raw.get("filter") {
+            Some(def) => Some(serde_json::from_value(def.clone()).map_err(|_| after.name.clone())?),
+            None => after
+                .condition
+                .as_ref()
+                .map(pbi_pbir::filter_builder::wrap_condition),
+        };
+    }
+    Ok(())
+}
+
+/// Writes the `filter` definition and metadata of every filter in `after` that
+/// differs from `before`; the error is the name of a filter not in `config`.
 fn patch_filters(
     config: &mut Option<pbi_pbir::pbir::FilterConfigJson>,
     before: &[Filter],
     after: &[Filter],
 ) -> Result<(), String> {
-    for (b, a) in before.iter().zip(after) {
-        if b.condition == a.condition && b.raw == a.raw {
-            continue;
+    let same_names = before.len() == after.len()
+        && before
+            .iter()
+            .zip(after)
+            .all(|(b, a)| b.name == a.name && b.field == a.field && b.how_created == a.how_created);
+    if same_names {
+        for (b, a) in before.iter().zip(after) {
+            if b == a {
+                continue;
+            }
+            let json = config
+                .as_mut()
+                .and_then(|c| c.filters.as_mut())
+                .and_then(|list| list.iter_mut().find(|f| f.name.as_deref() == Some(&a.name)))
+                .ok_or_else(|| a.name.clone())?;
+            patch_single_filter(json, b, a)?;
         }
-        let json = config
-            .as_mut()
-            .and_then(|c| c.filters.as_mut())
-            .and_then(|list| list.iter_mut().find(|f| f.name.as_deref() == Some(&a.name)))
-            .ok_or_else(|| a.name.clone())?;
-        json.filter = match a.raw.get("filter") {
-            Some(def) => Some(serde_json::from_value(def.clone()).map_err(|_| a.name.clone())?),
-            None => None,
-        };
+        return Ok(());
     }
+
+    // Filters were added, removed, reordered, or replaced: preserve existing matching
+    // FilterJson entries and serialize new ones via `pbi_pbir::convert::filter_to_json`.
+    let existing: HashMap<String, pbi_pbir::pbir::FilterJson> = config
+        .as_mut()
+        .and_then(|c| c.filters.take())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|f| Some((f.name.clone()?, f)))
+        .collect();
+    if after.is_empty() {
+        if let Some(c) = config
+            && c.filter_sort_order.is_none()
+            && c.extra.is_empty()
+        {
+            *config = None;
+        }
+        return Ok(());
+    }
+    let mut rebuilt = Vec::with_capacity(after.len());
+    for (idx, a) in after.iter().enumerate() {
+        if let Some(mut old) = existing.get(&a.name).cloned()
+            && let Some(b) = before
+                .iter()
+                .find(|b| b.name == a.name && b.field == a.field && b.how_created == a.how_created)
+        {
+            if b != a {
+                patch_single_filter(&mut old, b, a)?;
+            }
+            rebuilt.push(old);
+        } else {
+            let fj = pbi_pbir::convert::filter_to_json(a, false, &format!("filter #{idx}"))
+                .map_err(|_| a.name.clone())?;
+            rebuilt.push(fj);
+        }
+    }
+    let cfg = config.get_or_insert_with(Default::default);
+    cfg.filters = Some(rebuilt);
     Ok(())
 }
 

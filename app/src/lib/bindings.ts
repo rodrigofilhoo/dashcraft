@@ -93,12 +93,18 @@ export const commands = {
 	 *  files of open documents; existing ones of earlier sessions stay listed.
 	 */
 	setAutoRecovery: (enabled: boolean) => typedError<AutoRecoveryDto, AppError>(__TAURI_INVOKE("set_auto_recovery", { enabled })),
+	/**  Opens the native Power Query Editor window (or focuses it if already open). */
+	openPowerQueryWindow: (docId: string, title: string, initialQuery: string | null) => typedError<null, AppError>(__TAURI_INVOKE("open_power_query_window", { docId, title, initialQuery })),
+	/**  Notifies the main window that the Power Query Editor applied or discarded changes. */
+	notifyPowerQueryApplied: (docId: string, applied: boolean) => typedError<null, AppError>(__TAURI_INVOKE("notify_power_query_applied", { docId, applied })),
 };
 
 /** Events */
 export const events = {
 	openFileRequested: makeEvent<OpenFileRequested, OpenFileRequested>("open-file-requested"),
 	opsProgress: makeEvent<OpsProgress, OpsProgress>("ops://progress"),
+	powerQueryApplied: makeEvent<PowerQueryApplied, PowerQueryApplied>("power-query://applied"),
+	powerQueryFocus: makeEvent<PowerQueryFocus, PowerQueryFocus>("power-query://focus"),
 };
 
 /* Types */
@@ -339,6 +345,8 @@ export type DocumentSummary = {
 	cache: CacheInfoDto | null,
 	/**  What the UI loads right after opening, as Power BI Desktop does. */
 	onOpen: OpenLoad,
+	/**  `true` when the document has a backing file/folder on disk (`false` for `doc.new`). */
+	hasDiskPath: boolean,
 };
 
 /**  Everything the panes need about an open document (`document_views`). */
@@ -396,6 +404,28 @@ export type FieldKindDto = "column" | "measure" |
 /**  Implicit aggregation of a column (`Sum(T[C])`). */
 "aggregation" | "hierarchyLevel" | "literal" | "unknown";
 
+export type FilterAdvancedClauseDto = {
+	operator: string,
+	value: JsonValue | null,
+};
+
+export type FilterConfigDto = {
+	values: JsonValue[],
+	inverted: boolean,
+	logical: string | null,
+	clauses: FilterAdvancedClauseDto[],
+	isTop: boolean | null,
+	itemCount: number | null,
+	orderByTable: string | null,
+	orderByField: string | null,
+	orderByKind: string | null,
+	qualifier: string | null,
+	count: number | null,
+	unit: string | null,
+	includeToday: boolean | null,
+	anchor: string | null,
+};
+
 export type FilterDto = {
 	id: number,
 	name: string,
@@ -404,12 +434,19 @@ export type FilterDto = {
 	displayName: string | null,
 	/**  Filtered field, e.g. `Stores[Channel]`. */
 	field: string | null,
+	table: string | null,
+	fieldName: string | null,
+	fieldKind: string | null,
 	/**  `Categorical`, `Advanced`, `TopN`, `RelativeDate`, ... */
 	filterType: string,
 	/**  DAX-like condition, e.g. `Stores[Channel] IN {"Retail"}`. */
 	summary: string,
 	hidden: boolean,
 	locked: boolean,
+	ordinal: number | null,
+	requireSingleSelect: boolean,
+	isInvertedSelectionMode: boolean,
+	config: FilterConfigDto | null,
 };
 
 /**  Where a filter applies. */
@@ -599,6 +636,20 @@ export type OpsProgress = {
 	data: JsonValue | null,
 };
 
+export type PageBindingDto = {
+	/**  `"normal"`, `"tooltip"`, or `"drillthrough"`. */
+	bindingType: string,
+	crossReport: boolean,
+	keepAllFilters: boolean,
+	fields: PageBindingFieldDto[],
+};
+
+export type PageBindingFieldDto = {
+	table: string,
+	field: string,
+	fieldKind: string,
+};
+
 export type PageDto = {
 	id: number,
 	/**  Internal name (PBIR folder name). */
@@ -609,10 +660,14 @@ export type PageDto = {
 	hidden: boolean,
 	/**  `FitToPage`, `FitToWidth`, `ActualSize`. */
 	displayOption: string,
+	/**  Page binding metadata (Normal / Tooltip / Drillthrough). */
+	binding: PageBindingDto,
 	/**  Page-level filters. */
 	filters: FilterDto[],
 	/**  Visuals in source order. */
 	visuals: VisualDto[],
+	/**  Filter pane sort order (`Ascending`, `Descending`, `Custom`). */
+	filterSortOrder: string,
 };
 
 /**  A container part listed for the explorer (metadata, theme, image, `DataModel`, ...). */
@@ -655,6 +710,27 @@ export type PositionDto = {
 	z: number,
 	width: number,
 	height: number,
+};
+
+/**  Sent to the `main` window when the Power Query Editor applies or discards changes. */
+export type PowerQueryApplied = {
+	/**  Open document id in the shared `Workspace`. */
+	docId: string,
+	/**  `true` when changes were applied (*Close & Apply* or *Apply*), `false` when discarded. */
+	applied: boolean,
+};
+
+/**
+ *  Sent to the `power-query` window when it is already open and the user clicks *Transform data*
+ *  again in the main window, so it updates its active document/query and comes to the front.
+ */
+export type PowerQueryFocus = {
+	/**  Open document id in the shared `Workspace`. */
+	docId: string,
+	/**  Document title shown in the window titlebar. */
+	title: string,
+	/**  Optional query name to select when focusing. */
+	initialQuery: string | null,
 };
 
 /**  One row of the property sheet. */
@@ -708,6 +784,8 @@ export type ReportDto = {
 	origin: string | null,
 	/**  The report theme (Design ribbon → Themes gallery, read-only). */
 	theme: ReportThemeDto,
+	/**  Filter pane sort order (`Ascending`, `Descending`, `Custom`). */
+	filterSortOrder: string,
 };
 
 /**  Base and custom theme of a report, with the colors of the effective theme file. */
@@ -727,6 +805,12 @@ export type ReportThemeDto = {
 };
 
 export type SeverityDto = "error" | "warning" | "info";
+
+export type SyncGroupDto = {
+	groupName: string,
+	fieldChanges: boolean,
+	filterChanges: boolean,
+};
 
 export type TableDto = {
 	id: number,
@@ -751,6 +835,26 @@ export type TableKindDto =
 "calculatedTable" | "calculationGroup" | 
 /**  Entity / DirectQuery / Direct Lake partitions: data not available offline. */
 "remote";
+
+export type TextParagraphDto = {
+	textRuns: TextRunDto[],
+	horizontalTextAlignment: string | null,
+	listType: string | null,
+	indentLevel: number | null,
+};
+
+export type TextRunDto = {
+	value: string,
+	url: string | null,
+	fontFamily: string | null,
+	fontSize: string | null,
+	fontWeight: string | null,
+	fontStyle: string | null,
+	textDecoration: string | null,
+	color: string | null,
+	daxExpression: string | null,
+	formatString: string | null,
+};
 
 /**  One TMDL document of the TMDL view. */
 export type TmdlFileDto = {
@@ -779,6 +883,15 @@ export type TmdlViewDto = {
 	files: TmdlFileDto[],
 };
 
+export type VisualActionDto = {
+	enabled: boolean,
+	actionType: string,
+	targetPage: string | null,
+	bookmarkId: string | null,
+	webUrl: string | null,
+	tooltip: string | null,
+};
+
 export type VisualDto = {
 	id: number,
 	/**  Internal name (PBIR folder name). */
@@ -790,11 +903,24 @@ export type VisualDto = {
 	title: string | null,
 	position: PositionDto,
 	hidden: boolean,
+	effectivelyHidden: boolean,
+	tabOrder: number | null,
 	parentGroup: string | null,
+	/**  Whether drilling in this visual filters other visuals on the page. */
+	drillFilterOtherVisuals: boolean,
 	/**  Projections (data roles → fields). */
 	fields: FieldDto[],
 	/**  Visual-level filters. */
 	filters: FilterDto[],
+	/**  Filter pane sort order (`Ascending`, `Descending`, `Custom`). */
+	filterSortOrder: string,
+	syncGroup: SyncGroupDto | null,
+	/**  Configured `visualLink` action, if any. */
+	action: VisualActionDto | null,
+	/**  Configured `visualTooltip`, if any. */
+	tooltipConfig: VisualTooltipDto | null,
+	/**  Rich text paragraphs for `textbox` visuals. */
+	paragraphs: TextParagraphDto[],
 };
 
 /**
@@ -806,6 +932,12 @@ export type VisualFormatDto = {
 	general: FormatCardDto[],
 	/**  Properties of the container that are not formatting objects (position, size, layer). */
 	layout: PropertyDto[],
+};
+
+export type VisualTooltipDto = {
+	/**  `"default"`, `"reportPage"`, or `"off"`. */
+	mode: string,
+	tooltipPage: string | null,
 };
 
 /* Tauri Specta runtime */
